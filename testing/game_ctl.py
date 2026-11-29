@@ -778,13 +778,30 @@ class Game:
             if line and not wait_log(self.cfg.loader_log(self.slot), line, timeout, off, ident=ident):
                 raise GameCtlError(f"timed out after {timeout:g} s waiting for {line!r} in the loader log")
         hwnd = wait_for(self.window, 60, 1.0, "the game window")
-        self.show_owner(hwnd)
         send_to_back(hwnd)
+        self.settle_window()
+        return True
+
+    def settle_window(self, timeout: float = 30.0, stable: int = 5) -> None:
+        """Fit the window to client_size and tag its title until both hold for STABLE checks in a row: D2R applies
+        the shared Settings.json window mode (full screen) after the window first appears and recreates it untitled."""
         g = self.cfg["game"]
         ox, oy = g["window_origin"]
         dx, dy = g["window_step"]
-        fit_window(hwnd, g["client_size"][0], g["client_size"][1], ox + dx * (self.slot - 1), oy + dy * (self.slot - 1))
-        return True
+        w, h = g["client_size"]
+        x, y = ox + dx * (self.slot - 1), oy + dy * (self.slot - 1)
+        ok, end = 0, time.time() + timeout
+        while ok < stable and time.time() < end:
+            hwnd = self.window()
+            if hwnd and client_size(hwnd) == (w, h) and self.show_owner(hwnd) == window_title(hwnd):
+                ok += 1
+            elif hwnd:
+                ok = 0
+                self.show_owner(hwnd)
+                fit_window(hwnd, w, h, x, y)
+            time.sleep(1.0)
+        if ok < stable:
+            raise GameCtlError(f"the slot {self.slot} window did not stay at {w}x{h} with its tagged title")
 
     def require_lock(self) -> None:
         """Refuses unless this run's owner holds the slot's lock: a run whose lock failed must not drive another run's game."""
