@@ -202,6 +202,10 @@ inline constexpr uint8_t MonsterSpawnedEntry[] = {0x48, 0x89, 0x5c, 0x24, 0x18, 
 inline constexpr uint64_t PlayerRegenEvent = 0x42e600;
 inline constexpr uint8_t PlayerRegenEventEntry[] = {0x48, 0x89, 0x5c, 0x24, 0x20, 0x55, 0x48, 0x83, 0xec, 0x40, 0x41,
                                                     0x8b, 0xc1, 0xc7, 0x44, 0x24, 0x30, 0x00, 0x00, 0x00, 0x00};
+// (game, player) -> al: the player mana step, run once per frame for every live player (Cartographer hooks it,
+// so its pattern starts past the 14-byte hook cut).
+// mov [rsp+0x10],rbx / mov [rsp+0x18],rbp / push rsi / push rdi / push r15 / sub rsp,0x20
+inline constexpr uint64_t PlayerTick = 0x42e350;
 inline constexpr uint64_t IsPet = 0x3af240;  // (unit) -> non-zero for a pet monster (D2R's leech tests it at 0x450e31)
 
 }  // namespace d2r::rva

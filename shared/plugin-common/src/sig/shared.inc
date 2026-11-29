@@ -365,4 +365,5 @@ D2R_SIG(NestHold, units, Code, -16, 0, "48 81 ec c0 01 00 00 48 8b 05 ?? ?? ?? ?
 D2R_SIG(SpawnMonsterAt, units, Code, -15, 0, "44 89 4c 24 20 55 41 54 41 55 41 56 41 57 48 8b ec")
 D2R_SIG(MonsterSpawned, units, Code, -14, 0, "48 83 ec 30 8b 69 18")
 D2R_SIG(PlayerRegenEvent, units, Code, -21, 0, "44 8b 89 70 01 00 00 48 8b da")
+D2R_SIG(PlayerTick, units, Code, -14, 0, "48 83 ec 20 48 8b fa 4c 8b f9 48 85 d2 0f 84 ?? ?? ?? ?? 45 33 c0 48 8b cf 41 8d 50 08 e8 ?? ?? ?? ?? 48 8b cf 8b f0 e8 ?? ?? ?? ?? 33 db 48 8b cf 8b e8 8d 53 55 e8 ?? ?? ?? ?? 85 c0 0f 85 ?? ?? ?? ??")
 D2R_SIG(IsPet, units, Code, 0, 0, "40 56 48 83 ec 20 48 8b f1 e8 ?? ?? ?? ?? 83 f8 01")

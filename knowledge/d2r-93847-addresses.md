@@ -659,6 +659,7 @@ function (bytes in the header, checked before the patch); **D** data: a variable
 | `0x42d808` | HitRecoveryWindowRefuse | - | Patch address: the refuse-window immediate of the hit recovery gate | P |
 | `0x42d840` | BusyModeGate | - | Mode-change gate for a busy player | H |
 | `0x42e600` | PlayerRegenEvent | (game, player, a, b) | the player's life regen event (unit event 3, D2Game\src\Player\PlrModes.cpp). It adds itself again for the next frame first, so it runs every frame for every player, dead or alive. mov [rsp+0x20],rbx / push rbp / sub rsp,0x40 / mov eax,r9d / mov dword [rsp+0x30],0 | H |
+| `0x42e350` | PlayerTick | (game, player) -> al | the player mana step, once per frame per live player; Cartographer hooks it (first 14 bytes), so its pattern starts past them. mov [rsp+0x10],rbx / mov [rsp+0x18],rbp / push rsi / push rdi / push r15 / sub rsp,0x20 | H |
 | `0x42eea0` | AuraEvent32D2R | - | D2R's own function in aura event slot 32 | R |
 | `0x42fa90` | RegisterSkillEvents | - | srvstfunc 66: (game, unit, skill, level) -> 1, registers the skill's auraevent1-4 / auraeventfunc1-4 on the unit for good (no stat list, no source), through 0x588670 and 0x438230 per event | R |
 | `0x4331d0` | NearestTarget | (game, owner, x, y, range, flags, skip unit id, 0) -> nearest target to x/y other than the skipped unit, or null | Returns nearest target to x/y other than the skipped unit, or null | R |
