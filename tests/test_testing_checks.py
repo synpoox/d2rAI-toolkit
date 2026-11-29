@@ -733,3 +733,18 @@ class GameTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FitOnceTests(unittest.TestCase):
+    def test_fits_a_full_screen_window_then_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = game_ctl.Game(make_cfg(tmp), 2, "o")
+            size, fits = [(3440, 1440)], []
+            want = tuple(g.cfg["game"]["client_size"])
+            with mock.patch.object(g, "window", return_value=7), mock.patch.object(g, "show_owner", return_value="t"), \
+                    mock.patch.object(game_ctl, "window_title", return_value="t"), \
+                    mock.patch.object(game_ctl, "client_size", side_effect=lambda h: size[0]), \
+                    mock.patch.object(game_ctl, "fit_window", side_effect=lambda *a: (fits.append(a), size.__setitem__(0, want))):
+                self.assertFalse(g.fit_once())
+                self.assertTrue(g.fit_once())
+            self.assertEqual(len(fits), 1)
