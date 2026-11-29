@@ -84,10 +84,20 @@ def file_size(p: str) -> int:
         return 0
 
 
-def read_from(p: str, offset: int = 0) -> str:
-    """Text of file p from byte `offset` (0 again when the file was truncated since)."""
+def file_id(p: str):
+    """Identity of file p (inode and creation time), or None when missing: changes when the file is recreated."""
     try:
-        if file_size(p) < offset:
+        st = os.stat(p)
+        return (st.st_ino, st.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def read_from(p: str, offset: int = 0, ident=None) -> str:
+    """Text of file p from byte `offset` (0 again when the file was truncated, or recreated when `ident` is
+    the file_id taken with the offset, since)."""
+    try:
+        if file_size(p) < offset or (ident is not None and file_id(p) != ident):
             offset = 0
         with open(p, "rb") as f:
             f.seek(offset)
@@ -97,10 +107,10 @@ def read_from(p: str, offset: int = 0) -> str:
 
 
 def wait_log(path: str, needle: str, timeout: float = 90, offset: int = 0, sleep=time.sleep,
-             clock=time.monotonic) -> bool:
+             clock=time.monotonic, ident=None) -> bool:
     """True when `needle` shows up in the file after byte `offset` (False on timeout, never raises)."""
     try:
-        wait_for(lambda: needle in read_from(path, offset), timeout, 1.0, f"{needle!r} in {path}", sleep, clock)
+        wait_for(lambda: needle in read_from(path, offset, ident), timeout, 1.0, f"{needle!r} in {path}", sleep, clock)
         return True
     except WaitTimeout:
         return False
@@ -757,6 +767,7 @@ class Game:
         if not self.is_running():
             loader = self.owner_loader()
             off = self.log_mark()
+            ident = file_id(self.cfg.loader_log(self.slot))
             self.harness_switch(True)
             si = subprocess.STARTUPINFO()
             si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -764,7 +775,7 @@ class Game:
             subprocess.Popen([loader], cwd=self.cfg.slot_dir(self.slot), startupinfo=si)
             self.log(f"launched {os.path.basename(loader)} in slot {self.slot}")
             line = self.cfg["logs"]["startup_line"]
-            if line and not wait_log(self.cfg.loader_log(self.slot), line, timeout, off):
+            if line and not wait_log(self.cfg.loader_log(self.slot), line, timeout, off, ident=ident):
                 raise GameCtlError(f"timed out after {timeout:g} s waiting for {line!r} in the loader log")
         hwnd = wait_for(self.window, 60, 1.0, "the game window")
         self.show_owner(hwnd)

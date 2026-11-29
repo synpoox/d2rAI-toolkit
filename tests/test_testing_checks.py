@@ -536,6 +536,17 @@ class WaitTests(unittest.TestCase):
             Path(p).write_text("x")  # truncated below the mark: read from the start
             self.assertEqual(game_ctl.read_from(p, 500), "x")
 
+    def test_read_from_log_recreated_larger_than_mark(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "l.log")
+            Path(p).write_bytes(b"old\n")
+            mark, ident = game_ctl.file_size(p), game_ctl.file_id(p)
+            os.remove(p)
+            Path(p).write_bytes(b"D2R startup complete.\n")  # recreated, already past the old mark
+            self.assertGreater(game_ctl.file_size(p), mark)
+            self.assertEqual(game_ctl.read_from(p, mark, ident), "D2R startup complete.\n")
+            self.assertTrue(game_ctl.wait_log(p, "startup complete", 1, mark, ident=ident))
+
 
 class HarnessTests(unittest.TestCase):
     def setUp(self):
