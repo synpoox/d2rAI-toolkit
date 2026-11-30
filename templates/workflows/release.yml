@@ -38,6 +38,7 @@ jobs:
       MODKIT_GAME: ${{ vars.D2R_GAME }}
       D2R_TOOLKIT: ${{ vars.D2R_TOOLKIT }}
       VERSION_FILE: ${{ vars.VERSION_FILE || 'mod.json' }}
+      GH_TOKEN: ${{ github.token }}  # read-only: [packs] checks earlier releases' assets through the release API
     steps:
       - name: Check the repository variables
         run: |

@@ -151,11 +151,14 @@ class Served:
     releases list them with a digest unless the URL is in `no_digest`); 404 for anything else."""
 
     def __init__(self):
-        self.assets, self.fetched, self.no_digest = {}, [], set()
+        self.assets, self.fetched, self.no_digest, self.status, self.headers = {}, [], set(), None, []
 
     def __call__(self, req, timeout=None):
         url = req.full_url if isinstance(req, urllib.request.Request) else req
         self.fetched.append(url)
+        self.headers.append(dict(req.header_items()) if isinstance(req, urllib.request.Request) else {})
+        if self.status:  # every request answers with this HTTP status
+            raise urllib.error.HTTPError(url, self.status, "rate limit exceeded", {}, None)
         api = re.fullmatch(r"https://api\.github\.com/repos/([^/]+)/([^/]+)/releases/tags/(.+)", url)
         if api:
             base = f"https://github.com/{api[1]}/{api[2]}/releases/download/{api[3]}/"
@@ -283,6 +286,23 @@ class ReuseTests(PackBase):
         self.assertEqual(again["layouts"]["content_id"], layouts["content_id"])  # same content, new URL on this tag
         self.assertIn("/v1.0.1/", again["layouts"]["archive"]["url"])
         self.assertEqual(len(self.log), 2)
+
+    def test_an_unclear_api_answer_fails_instead_of_rebuilding(self):
+        r1, _, _ = self.release("1.0.0")
+        self.served.status = 403
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "", "GITHUB_TOKEN": ""}), \
+                self.assertRaisesRegex(RuntimeError, "HTTP 403.*nothing is rebuilt"):
+            self.release("1.0.1", earlier=[r1])
+        self.assertEqual(list((self.tmp / "dist-1.0.1").glob("pack-*.7z")), [])
+        self.assertNotIn("Authorization", self.served.headers[-1])
+
+    def test_the_token_goes_to_the_release_api(self):
+        r1, _, _ = self.release("1.0.0")
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "t0ken", "GITHUB_TOKEN": ""}):
+            _, states, _ = self.release("1.0.1", earlier=[r1])
+        self.assertEqual(set(states.values()), {"reused"})
+        self.assertEqual({h.get("Authorization") for u, h in zip(self.served.fetched, self.served.headers)
+                          if u.startswith("https://api.github.com/")}, {"Bearer t0ken"})
 
     def test_oversize_pack_fails(self):
         self.cfg["packs"]["max_archive_size"] = 100

@@ -445,20 +445,32 @@ GITHUB_ASSET = re.compile(r"https://github\.com/([^/]+)/([^/]+)/releases/downloa
 
 
 def _release_by_tag(owner, repo, tag, opener, releases) -> dict:
-    """GET /repos/<owner>/<repo>/releases/tags/<tag> once per tag (memo in `releases`); {"error": why} on failure."""
+    """GET /repos/<owner>/<repo>/releases/tags/<tag> once per tag (memo in `releases`); {"error": why} when GitHub
+    says there is no such public release (404). Any other failure (rate limit, 5xx, no network) is a RuntimeError: only
+    a definite answer may make the caller build a pack again. $GH_TOKEN or $GITHUB_TOKEN (read-only is enough) is sent
+    as a bearer token when set: 5000 calls an hour instead of 60, and private repositories."""
     key = (owner, repo, tag)
     if key not in releases:
         import urllib.parse
         import urllib.request
         from github_release import USER_AGENT
         api = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
-        # shortcut: unauthenticated (60 calls an hour, one per referenced tag), add a token if releases hit the limit
+        import urllib.error
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        # shortcut: without a token, 60 calls an hour per IP (one per referenced tag); set GH_TOKEN on the build job
+        if token:
+            headers["Authorization"] = f"Bearer {token}"  # only to api.github.com, never logged
         try:
-            with (opener or urllib.request.urlopen)(urllib.request.Request(api, headers={
-                    "User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}), timeout=60) as r:
+            with (opener or urllib.request.urlopen)(urllib.request.Request(api, headers=headers), timeout=60) as r:
                 releases[key] = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise RuntimeError(f"{api}: HTTP {e.code} {e.reason}: cannot tell whether the earlier packs of {tag} "
+                                   "are there; nothing is rebuilt on a guess (set GH_TOKEN for the rate limit, retry)")
+            releases[key] = {"error": f"{api}: no public release {tag} (404)"}
         except (OSError, ValueError) as e:
-            releases[key] = {"error": f"{api}: {e}"}
+            raise RuntimeError(f"{api}: {e}: cannot tell whether the earlier packs of {tag} are there; retry")
     return releases[key]
 
 
@@ -1373,7 +1385,8 @@ def main(argv=None) -> int:
     out = a.out or Path(pkg["dist"])
     out.mkdir(parents=True, exist_ok=True)
     # a dry run reads the mod folder itself when staging would change nothing: no copy of the whole mod
-    plain = a.dry_run and not a.plugin and not a.game_extract
+    plain = a.dry_run and not a.plugin and not a.game_extract and \
+        not any(p.is_symlink() or p.is_junction() for p in Path(a.mod_dir).rglob("*"))  # the copy follows links
     mod = Path(a.mod_dir) if plain else stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])
     if a.game_extract:
         dropped = drop_game_copies(mod, a.game_extract, pkg["data_dir"].format(folder=folder), pkg["keep_identical"])

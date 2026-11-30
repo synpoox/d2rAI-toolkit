@@ -374,7 +374,7 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
             if packed:
                 up = sum((dist / n).stat().st_size for n in (*whole, *to_send, *names))
                 log(f"packs: {len(new)} new ({len(to_send)} to upload), {len(reused)} reused from earlier releases "
-                    "(checked through the release API first); upload {up} B")
+                    f"(checked through the release API first); upload {up} B")
             for c in steps:
                 log("would run: gh " + subprocess.list2cmdline(c))
             log(f"dry run: {dist} passes every check; nothing was sent")
@@ -383,8 +383,11 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
             return ""
         releases = {}
         for p in reused:  # every referenced asset must be there before anything points at this release
-            why = pr.asset_problem(p["archive"]["url"], p["archive"]["size"], p["archive"]["sha256"], opener, full=False,
-                                   releases=releases)
+            try:
+                why = pr.asset_problem(p["archive"]["url"], p["archive"]["size"], p["archive"]["sha256"], opener,
+                                       full=False, releases=releases)
+            except RuntimeError as e:
+                raise PublishFailed(f"reused pack {p['name']}: {e}\nnothing was uploaded") from None
             if why:
                 raise PublishFailed(f"reused pack {p['name']} is not available: {why}\nnothing was uploaded; package "
                                     "again (it builds the pack anew for this tag) and publish that")

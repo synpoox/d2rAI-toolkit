@@ -402,13 +402,16 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   earlier manifest has is checked against that manifest's size and sha256 through the GitHub release API (one call
   per referenced tag: the release is public and the asset is `uploaded` with that size and `digest` `sha256:<sha256>`);
   if it matches, its `archive` object is copied verbatim. Only an asset without a digest (older uploads) or on another
-  host is downloaded and hashed, once, here. If not (deleted, changed, unreachable), the pack is built again from the staged
+  host is downloaded and hashed, once, here. Set `GH_TOKEN` (or `GITHUB_TOKEN`; read-only is enough, the build job's
+  `${{ github.token }}`) where packaging runs: without it the API allows 60 calls an hour and sees no private
+  repository. Only a definite answer (no such public release, asset missing, not uploaded, other size or digest)
+  rebuilds a pack; a rate limit, a server error or no network fails the run instead. If not (deleted, changed, unreachable), the pack is built again from the staged
   files and goes up under this release's tag (a warning says so). Never delete an old release whose packs a published
   manifest references.
 - **Dry run.** `package_release.py ... --dry-run` (or `stage.py ... --dry-run`) prints, per pack, its name,
   `content_id`, file count, unpacked bytes, 7z bytes (`-` when not built) and whether it is reused or new, plus the
-  upload total. It builds, downloads and writes nothing (without `--plugin` or `--game-extract` it does not even stage
-  a copy of the mod); reuse is by `content_id` alone there. A real run prints the
+  upload total. It builds, downloads and writes nothing (without `--plugin`, `--game-extract` or links in the mod
+  folder it does not even stage a copy of the mod); reuse is by `content_id` alone there. A real run prints the
   same table with the built sizes.
 - **Output.** `dist/` holds the new `pack-<content_id>.7z` files, `release-manifest.json` (compact JSON, so ~30k files
   stay under the 8 MiB limit), `feed.json`, notes and `SHA256SUMS` (the new packs, the manifest and the per-release
