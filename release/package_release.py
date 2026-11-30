@@ -52,7 +52,8 @@ no downloader-manifest.json unless packs.complete_archive. --dry-run prints the 
 
 Nothing else goes in: no test harness files, saves or logs (the run stops if one is in the folder; the patterns are
 package.forbidden in the config). The folder you give is never changed: it is copied to dist/stage/ first, except in
-a pack-only run of a folder named mod.folder without --plugin, --game-extract or --nexus, which only reads it.
+a pack-only run of a folder named mod.folder without --plugin, --game-extract, --nexus or links in it, with --out
+outside it, which only reads it.
 
   py -3 release/package_release.py --mod-dir path/to/MyMod --version 1.0.0 [--config release.toml]
         [--plugin build/mymod-core.dll [--plugin-version 1.0.0]] [--game-extract DIR] [--incomplete] [--nexus] [--out dist]
@@ -71,6 +72,7 @@ import copy
 import datetime
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -521,7 +523,7 @@ def asset_problem(url, size, sha, opener=None, full=True, releases=None) -> str:
         if e.code not in (404, 410):  # only a definite "not there" may make the caller build the pack again
             raise RuntimeError(f"{url}: HTTP {e.code} {e.reason}: cannot tell whether the asset is there; retry")
         return f"{url}: HTTP {e.code} {e.reason}"
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:  # HTTPException: IncompleteRead mid-body and the like
         raise RuntimeError(f"{url}: {e}: cannot tell whether the asset is there; retry")
     if n != size or h.hexdigest() != sha:
         return f"{url}: {n} B with sha256 {h.hexdigest()}, the manifest says {size} B with {sha}"
@@ -1390,9 +1392,13 @@ def main(argv=None) -> int:
     elif cfg["catalog"]["product_id"]:
         print("note: --incomplete: no release-manifest.json or feed.json (schema 3) for the launcher")
 
-    if packs_on and not a.dry_run and not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
+    if packs_on and not a.dry_run and earlier_packs(earlier, f"mods/{folder}") and \
+            not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
         print("warning: no GH_TOKEN or GITHUB_TOKEN: a private repository's earlier packs look absent and are built again")
     out = a.out or Path(pkg["dist"])
+    if Path(a.mod_dir).resolve().is_relative_to((out / "stage").resolve()):
+        print(f"error: {a.mod_dir} is inside {out / 'stage'}, which this run empties and removes: copy it elsewhere first")
+        return 1
     out.mkdir(parents=True, exist_ok=True)
     whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
     # the mod folder is read in place when staging would change nothing and nothing writes to the tree (the complete

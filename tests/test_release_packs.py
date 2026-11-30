@@ -4,6 +4,7 @@ SOURCE), reuse across releases, and the publish order of github_release.py --ass
 download opener. No network. Run: python -m unittest discover tests"""
 import contextlib
 import hashlib
+import http.client
 import io
 import json
 import re
@@ -378,6 +379,13 @@ class OtherHostTests(unittest.TestCase):
                 with self.subTest(e=e, full=full), self.assertRaisesRegex(RuntimeError, "cannot tell.*retry"):
                     self.problem(e, full)
 
+    def test_a_body_cut_short_fails_instead_of_rebuilding(self):
+        class Cut(io.BytesIO):
+            def read(self, n=-1):
+                raise http.client.IncompleteRead(b"pack", 6)
+        with self.assertRaisesRegex(RuntimeError, "IncompleteRead.*cannot tell.*retry"):
+            pr.asset_problem(self.URL, len(self.BODY), hashlib.sha256(self.BODY).hexdigest(), lambda r, timeout=None: Cut())
+
 
 class MainBase(PackBase):
     """package_release.py main() in pack mode, in process, so the download opener is the fake host."""
@@ -446,15 +454,36 @@ class PackageMainTests(MainBase):
         self.assertIn("1 unbuilt new packs", text)
         self.assertIn("reuse (not verified: dry run)", text)
 
-    def test_no_token_warns(self):
-        for env, warned in (({"GH_TOKEN": "", "GITHUB_TOKEN": ""}, True), ({"GH_TOKEN": "", "GITHUB_TOKEN": "t"}, False)):
-            with self.subTest(env=env), mock.patch.dict("os.environ", env):
-                code, text, _ = self.main("1.0.0")
-                self.assertEqual((code, "warning: no GH_TOKEN or GITHUB_TOKEN" in text), (0, warned), text)
+    def test_no_token_warns_when_earlier_packs_are_looked_up(self):
+        warning = "warning: no GH_TOKEN or GITHUB_TOKEN"
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "", "GITHUB_TOKEN": ""}):
+            code, text, out1 = self.main("1.0.0")  # a first release looks nothing up
+            self.assertEqual((code, warning in text), (0, False), text)
+            self.publish_to_host(out1, "1.0.0")
+            prev = ("--previous-manifest", str(out1 / pr.CATALOG_MANIFEST))
+            code, text, _ = self.main("1.0.1", None, *prev)
+            self.assertEqual((code, warning in text), (0, True), text)
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "", "GITHUB_TOKEN": "t"}):
+            code, text, _ = self.main("1.0.2", None, *prev)
+            self.assertEqual((code, warning in text), (0, False), text)
+
+    def test_a_mod_dir_inside_the_stage_folder_is_refused(self):
+        out = self.tmp / "dist-1.0.0"
+        src = make_mod(out / "stage", "MyMod", DATA)
+        before = sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns) for q in src.rglob("*"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = pr.main([*self.config(), "--mod-dir", str(src), "--version", "1.0.0", "--out", str(out)])
+        self.assertEqual(code, 1)
+        self.assertIn("which this run empties and removes", buf.getvalue())
+        self.assertEqual(sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns) for q in src.rglob("*")), before)
 
     def test_reading_the_mod_in_place_gives_the_same_release(self):
         """A pack-only run reads a folder named mod.folder in place (no dist/stage copy); the output is the same."""
         src = self.mod("1.0.0", DATA)
+        tree = lambda: sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns,  # noqa: E731
+                               pr.sha256(q) if q.is_file() else None) for q in [src, *src.rglob("*")])
+        before = tree()
         other = self.tmp / "renamed" / "OtherName"
         shutil.copytree(src, other)  # same bytes and mtimes; the other name makes the packager stage a copy
         outs = []
@@ -472,8 +501,7 @@ class PackageMainTests(MainBase):
             self.assertEqual((outs[0] / name).read_bytes(), (outs[1] / name).read_bytes(), name)
         for pack in outs[0].glob("pack-*.7z"):
             self.assertEqual(pr.archive_entries(pack), pr.archive_entries(outs[1] / pack.name), pack.name)
-        self.assertEqual(sorted(q.relative_to(src).as_posix() for q in src.rglob("*")),
-                         sorted(q.relative_to(other).as_posix() for q in other.rglob("*")))  # the source is untouched
+        self.assertEqual(tree(), before)  # the source read in place is untouched: paths, mtimes and bytes
 
     def test_dry_run_needs_pack_mode(self):
         code, text, _ = self.main("1.0.0", None, "--incomplete", "--dry-run")

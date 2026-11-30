@@ -153,7 +153,8 @@ Writes into `dist/` (`package.dist`):
 | `SHA256SUMS` | sha256 of the files above (`sha256sum -c` format). With `[catalog]` set, only of the GitHub release assets: the 7z, `release-manifest.json` and `feed.json`. |
 
 It copies the folder to `dist/stage/` first and works on the copy (a pack-only run of a folder named `mod.folder`,
-without `--plugin`, `--game-extract` or `--nexus`, only reads it and makes no copy). It **refuses** to package files that match
+without `--plugin`, `--game-extract`, `--nexus` or links in it, and with `--out` outside it, only reads it and makes
+no copy). A `--mod-dir` inside `<out>/stage/` is refused. It **refuses** to package files that match
 `package.forbidden`: test-harness files, `imgui.ini`, `debugsettings.json`, `input-bindings.toml`, saves and their
 sidecars (`.d2s .d2i .d2x ...`), logs and dumps. `--incomplete` makes a CI package without the game data: the manifest
 says `complete: false`, the 7z gets `-incomplete` in its name, and publishing it to `stable` is refused.
