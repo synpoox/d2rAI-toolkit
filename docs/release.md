@@ -154,8 +154,9 @@ Writes into `dist/` (`package.dist`):
 
 It copies the folder to `dist/stage/` first and works on the copy (a pack-only run of a folder named `mod.folder`,
 without `--plugin`, `--game-extract`, `--nexus` or links in it, only reads it and makes no copy). A `--mod-dir` inside
-`<out>/stage/`, or an `--out` inside the mod folder (for `stage.py`: inside `out/data/` or `generated/companions/`),
-is refused before anything is written. It **refuses** to package files that match
+`<out>/stage/`, or an `--out` inside the mod folder or a folder linked from it (for `stage.py`: inside `out/data/`, or
+`generated/companions/` when `stage.companions` is on, or a folder linked from them), is refused before anything is
+written. It **refuses** to package files that match
 `package.forbidden`: test-harness files, `imgui.ini`, `debugsettings.json`, `input-bindings.toml`, saves and their
 sidecars (`.d2s .d2i .d2x ...`), logs and dumps. `--incomplete` makes a CI package without the game data: the manifest
 says `complete: false`, the 7z gets `-incomplete` in its name, and publishing it to `stable` is refused.

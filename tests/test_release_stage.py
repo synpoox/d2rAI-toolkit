@@ -518,9 +518,35 @@ class MainTests(unittest.TestCase):
             with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
                 root, code, log = self.run_main(lambda *a, **k: seen.append(a), prepare=prepare, out_dir=out_dir)
             self.assertEqual((code, seen), (1, []), out_dir)
-            self.assertIn("which is copied into it", err.getvalue())
+            self.assertIn("which is copied from", err.getvalue())
             self.staged.assert_not_called()
             self.assertEqual(tree(root), before, out_dir)  # nothing written, created or deleted: no dist/, no .stage-mod/
+
+    @unittest.skipUnless(os.name == "nt", "junctions are Windows only")
+    def test_an_out_behind_a_link_in_a_copied_source_is_refused(self):
+        import _winapi
+        tree = lambda root: sorted((q.relative_to(root).as_posix(), q.stat().st_mtime_ns,  # noqa: E731
+                                    hashlib.sha256(q.read_bytes()).hexdigest() if q.is_file() else None)
+                                   for q in root.rglob("*"))
+        before = []
+        for src, companions in (("out/data", "false"), ("generated/companions", "true")):
+            def prepare(root):
+                for d in ("out/data/global", "generated/companions"):
+                    (root / d).mkdir(parents=True)
+                (root.parent / "ext").mkdir()
+                _winapi.CreateJunction(str(root.parent / "ext"), str(root / src / "lnk"))  # copytree follows it
+                self.addCleanup(os.rmdir, root / src / "lnk")  # the junction alone, before the temp folder goes
+                (root / "release.toml").write_text('[mod]\nfolder = "M"\n[stage]\nitem_type_check = false\n'
+                                                   f'companions = {companions}\n', "utf-8")
+                before[:] = tree(root)
+            seen = []
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                root, code, log = self.run_main(lambda *a, **k: seen.append(a), prepare=prepare, out_dir="../ext/dist")
+            self.assertEqual((code, seen), (1, []), src)
+            ext = (root.parent / "ext").resolve()
+            self.assertIn(f"is inside {ext}, which is copied from {(root / src).resolve()}", err.getvalue())
+            self.staged.assert_not_called()
+            self.assertEqual((tree(root), list(ext.iterdir())), (before, []), src)  # nothing written or created
 
     def test_a_broken_mod_json_is_a_clean_error(self):
         root, code, log = self.run_main(lambda *a, **k: mock.Mock(returncode=0))

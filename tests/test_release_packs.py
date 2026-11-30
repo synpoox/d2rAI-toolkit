@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import re
 import shutil
 import unittest
@@ -488,9 +489,28 @@ class PackageMainTests(MainBase):
             with contextlib.redirect_stdout(buf):
                 code = pr.main([*self.config(), "--mod-dir", str(src), "--version", "1.0.0", "--out", str(out)])
             self.assertEqual(code, 1)
-            self.assertIn("is inside the mod folder", buf.getvalue())
+            self.assertIn("which is copied from the mod folder", buf.getvalue())
             self.assertEqual(tree(), before)  # nothing written, created or deleted: no dist/, no stage/
         self.assertFalse((src / "dist").exists())
+
+    @unittest.skipUnless(os.name == "nt", "junctions are Windows only")
+    def test_an_out_behind_a_link_in_the_mod_dir_is_refused(self):
+        import _winapi
+        src = make_mod(self.tmp / "src", "MyMod", DATA)
+        ext = self.tmp / "ext"
+        ext.mkdir()
+        _winapi.CreateJunction(str(ext), str(src / "dist"))  # copytree follows it into --out
+        self.addCleanup(os.rmdir, src / "dist")  # the junction alone, before the temp folder goes
+        tree = lambda: sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns,  # noqa: E731
+                               pr.sha256(q) if q.is_file() else None) for q in [src, *src.rglob("*")])
+        before = tree()
+        for out in (src / "dist", ext, ext / "sub"):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = pr.main([*self.config(), "--mod-dir", str(src), "--version", "1.0.0", "--out", str(out)])
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"is inside {ext.resolve()}, which is copied from the mod folder", buf.getvalue())
+            self.assertEqual((tree(), list(ext.iterdir())), (before, []))  # nothing written, created or deleted
 
     def test_reading_the_mod_in_place_gives_the_same_release(self):
         """A pack-only run reads a folder named mod.folder in place (no dist/stage copy); the output is the same."""

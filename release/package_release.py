@@ -205,6 +205,23 @@ def drop_game_copies(mod: Path, extract: Path, data_dir: str, keep=()) -> int:
     return n
 
 
+def copied_from(out: Path, tree: Path):
+    """The real folder that a copy of `tree` following its links (copytree does) reads and that holds `out`, or None."""
+    out, seen, todo = out.resolve(), set(), [tree.resolve()]
+    while todo:
+        d = todo.pop()
+        if d in seen:  # a link back up the tree
+            continue
+        if out.is_relative_to(d):
+            return d
+        seen.add(d)
+        if d.is_dir():
+            with os.scandir(d) as it:
+                todo += [Path(e.path).resolve() if e.is_symlink() or e.is_junction() else Path(e.path)
+                         for e in it if e.is_dir()]
+    return None
+
+
 def stage(mod_dir: Path, stage_dir: Path, plugin: Path = None, plugin_dir="d2rloader/plugins") -> Path:
     """Copy the finished mod folder to stage_dir (named like the mod folder), then the plugin DLL in. -> the staged folder."""
     if stage_dir.exists():
@@ -1399,8 +1416,10 @@ def main(argv=None) -> int:
     if Path(a.mod_dir).resolve().is_relative_to((out / "stage").resolve()):
         print(f"error: {a.mod_dir} is inside {out / 'stage'}, which this run empties and removes: copy it elsewhere first")
         return 1
-    if out.resolve().is_relative_to(Path(a.mod_dir).resolve()):  # the stage copy would copy itself without end
-        print(f"error: --out {out} is inside the mod folder {a.mod_dir}: pick an output folder outside it")
+    held = copied_from(out, Path(a.mod_dir))  # the stage copy would copy itself without end
+    if held:
+        print(f"error: --out {out.resolve()} is inside {held}, which is copied from the mod folder "
+              f"{Path(a.mod_dir).resolve()}: pick an output folder outside it")
         return 1
     out.mkdir(parents=True, exist_ok=True)
     whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
