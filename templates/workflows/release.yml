@@ -38,7 +38,6 @@ jobs:
       MODKIT_GAME: ${{ vars.D2R_GAME }}
       D2R_TOOLKIT: ${{ vars.D2R_TOOLKIT }}
       VERSION_FILE: ${{ vars.VERSION_FILE || 'mod.json' }}
-      GH_TOKEN: ${{ github.token }}  # read-only: [packs] checks earlier releases' assets through the release API
     steps:
       - name: Check the repository variables
         run: |
@@ -80,6 +79,8 @@ jobs:
       - name: Validation
         run: py -3 -m modkit validate .
       - name: Package
+        env:
+          GH_TOKEN: ${{ github.token }}  # read-only, this step only: [packs] checks earlier releases' assets through the release API
         # The toolkit's stager checks the game image and builds the package (release/stage.py), for the version read
         # above; use the mod's own packaging command here instead if it has one.
         run: |

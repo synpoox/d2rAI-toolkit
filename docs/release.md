@@ -152,7 +152,8 @@ Writes into `dist/` (`package.dist`):
 | `RELEASE_NOTES-1.0.1.md` | A skeleton: requirements and install steps. Fill in the `TODO` parts if you ship it. |
 | `SHA256SUMS` | sha256 of the files above (`sha256sum -c` format). With `[catalog]` set, only of the GitHub release assets: the 7z, `release-manifest.json` and `feed.json`. |
 
-It copies the folder to `dist/stage/` first and works on the copy. It **refuses** to package files that match
+It copies the folder to `dist/stage/` first and works on the copy (a pack-only run of a folder named `mod.folder`,
+without `--plugin`, `--game-extract` or `--nexus`, only reads it and makes no copy). It **refuses** to package files that match
 `package.forbidden`: test-harness files, `imgui.ini`, `debugsettings.json`, `input-bindings.toml`, saves and their
 sidecars (`.d2s .d2i .d2x ...`), logs and dumps. `--incomplete` makes a CI package without the game data: the manifest
 says `complete: false`, the 7z gets `-incomplete` in its name, and publishing it to `stable` is refused.
@@ -402,10 +403,11 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   earlier manifest has is checked against that manifest's size and sha256 through the GitHub release API (one call
   per referenced tag: the release is public and the asset is `uploaded` with that size and `digest` `sha256:<sha256>`);
   if it matches, its `archive` object is copied verbatim. Only an asset without a digest (older uploads) or on another
-  host is downloaded and hashed, once, here. Set `GH_TOKEN` (or `GITHUB_TOKEN`; read-only is enough, the build job's
+  host is downloaded and hashed, once, here. Set `GH_TOKEN` (or `GITHUB_TOKEN`; read-only is enough, the Package step's
   `${{ github.token }}`) where packaging runs: without it the API allows 60 calls an hour and sees no private
-  repository. Only a definite answer (no such public release, asset missing, not uploaded, other size or digest)
-  rebuilds a pack; a rate limit, a server error or no network fails the run instead. If not (deleted, changed, unreachable), the pack is built again from the staged
+  repository (packaging warns). Only a definite answer (no such public release, asset missing, not uploaded, other size or digest)
+  rebuilds a pack; a rate limit, a server error or no network fails the run instead, on another host too (there only
+  HTTP 404 / 410 or other bytes mean absent). If not (deleted, changed, unreachable), the pack is built again from the staged
   files and goes up under this release's tag (a warning says so). Never delete an old release whose packs a published
   manifest references.
 - **Dry run.** `package_release.py ... --dry-run` (or `stage.py ... --dry-run`) prints, per pack, its name,
@@ -426,8 +428,9 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   against `dist/` (one without a digest is downloaded back), the other assets are downloaded back and checked,
   `validate-release` runs once per new pack, and only then is the release made public, which moves the feed. The dry run prints the new and reused packs and the upload bytes.
 - **Disk.** Packs are built straight from the staged folder through 7-Zip list files; nothing is copied per pack.
-  Peak use is the staged copy `package_release.py` makes anyway (`dist/stage/`, the unpacked size) plus the new packs
-  (at most the compressed size). Nothing outside `dist/` is written, so a project's build caches are untouched.
+  A pack-only run reads the folder it is given in place (with `release/stage.py`, its `.stage-mod/` copy), so peak use
+  is one unpacked copy plus the new packs (at most the compressed size); `packs.complete_archive` or `--nexus` adds the
+  `dist/stage/` copy back. Nothing outside `dist/` is written, so a project's build caches are untouched.
 
 ## Companion plugins
 

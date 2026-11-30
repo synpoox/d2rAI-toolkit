@@ -304,6 +304,23 @@ class ReuseTests(PackBase):
         self.assertEqual({h.get("Authorization") for u, h in zip(self.served.fetched, self.served.headers)
                           if u.startswith("https://api.github.com/")}, {"Bearer t0ken"})
 
+    def test_the_token_is_not_passed_on_to_a_redirect(self):
+        r1, _, _ = self.release("1.0.0")
+        follow = []
+
+        def redirecting(req, timeout=None):  # urllib's own redirect step, to another host
+            new = urllib.request.HTTPRedirectHandler().redirect_request(req, None, 302, "Found", {},
+                                                                       "https://elsewhere.example.com/x")
+            follow.append(dict(new.header_items()))
+            return self.served(req, timeout)
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "t0ken", "GITHUB_TOKEN": ""}):
+            pr.build_packs(self.cfg, "1.0.1", Path(self.tmp / "stage-1.0.0" / "MyMod"),
+                           pr.file_list(self.tmp / "stage-1.0.0" / "MyMod"), [r1], self.tmp, opener=redirecting)
+        self.assertTrue(follow)
+        self.assertEqual({h.get("Authorization") for h in self.served.headers}, {"Bearer t0ken"})
+        self.assertEqual([h for h in follow if "Authorization" in h], [])
+        self.assertEqual({h.get("User-agent") for h in follow}, {gr.USER_AGENT})  # other headers still go
+
     def test_oversize_pack_fails(self):
         self.cfg["packs"]["max_archive_size"] = 100
         mod = pr.stage(self.mod("1.0.0", DATA), self.tmp / "st" / "MyMod")
@@ -335,6 +352,31 @@ class ReuseTests(PackBase):
         layouts["archive"].update(size=swap.stat().st_size, sha256=pr.sha256(swap))  # right bytes, wrong entries
         problems = pr.catalog_problems(man, packs_dir=out)
         self.assertTrue(any("which files does not list" in p for p in problems), problems)
+
+
+class OtherHostTests(unittest.TestCase):
+    """An asset on another host is downloaded: only a definite 404 / 410 or wrong bytes mean "build it again"."""
+    URL, BODY = "https://files.example.com/pack.7z", b"pack bytes"
+
+    def problem(self, answer, full=True):
+        def opener(req, timeout=None):
+            if isinstance(answer, Exception):
+                raise answer
+            return io.BytesIO(answer)
+        return pr.asset_problem(self.URL, len(self.BODY), hashlib.sha256(self.BODY).hexdigest(), opener, full=full)
+
+    def test_definite_answers(self):
+        self.assertEqual(self.problem(self.BODY), "")
+        self.assertIn("sha256", self.problem(b"other byte"))
+        for code in (404, 410):
+            self.assertIn(f"HTTP {code}", self.problem(urllib.error.HTTPError(self.URL, code, "gone", {}, None)))
+
+    def test_a_transient_error_fails_instead_of_rebuilding(self):
+        for e in (urllib.error.HTTPError(self.URL, 503, "unavailable", {}, None), urllib.error.URLError("no network"),
+                  TimeoutError("timed out")):
+            for full in (True, False):
+                with self.subTest(e=e, full=full), self.assertRaisesRegex(RuntimeError, "cannot tell.*retry"):
+                    self.problem(e, full)
 
 
 class MainBase(PackBase):
@@ -403,6 +445,35 @@ class PackageMainTests(MainBase):
         self.assertIn("5 packs: 4 reused, 1 new", text)
         self.assertIn("1 unbuilt new packs", text)
         self.assertIn("reuse (not verified: dry run)", text)
+
+    def test_no_token_warns(self):
+        for env, warned in (({"GH_TOKEN": "", "GITHUB_TOKEN": ""}, True), ({"GH_TOKEN": "", "GITHUB_TOKEN": "t"}, False)):
+            with self.subTest(env=env), mock.patch.dict("os.environ", env):
+                code, text, _ = self.main("1.0.0")
+                self.assertEqual((code, "warning: no GH_TOKEN or GITHUB_TOKEN" in text), (0, warned), text)
+
+    def test_reading_the_mod_in_place_gives_the_same_release(self):
+        """A pack-only run reads a folder named mod.folder in place (no dist/stage copy); the output is the same."""
+        src = self.mod("1.0.0", DATA)
+        other = self.tmp / "renamed" / "OtherName"
+        shutil.copytree(src, other)  # same bytes and mtimes; the other name makes the packager stage a copy
+        outs = []
+        for mod_dir, copies in ((src, 0), (other, 1)):
+            out = self.tmp / f"dist-{copies}"
+            with contextlib.redirect_stdout(io.StringIO()) as buf, mock.patch.object(pr, "stage", wraps=pr.stage) as st, \
+                    mock.patch.object(urllib.request, "urlopen", self.served), \
+                    mock.patch.dict("os.environ", {"SOURCE_DATE_EPOCH": "1700000000"}):
+                code = pr.main([*self.config(), "--mod-dir", str(mod_dir), "--version", "1.0.0", "--out", str(out)])
+            self.assertEqual((code, st.call_count), (0, copies), buf.getvalue())
+            self.assertFalse((out / "stage").exists())
+            outs.append(out)
+        self.assertEqual(sorted(p.name for p in outs[0].iterdir()), sorted(p.name for p in outs[1].iterdir()))
+        for name in (pr.CATALOG_MANIFEST, pr.FEED, "SHA256SUMS"):
+            self.assertEqual((outs[0] / name).read_bytes(), (outs[1] / name).read_bytes(), name)
+        for pack in outs[0].glob("pack-*.7z"):
+            self.assertEqual(pr.archive_entries(pack), pr.archive_entries(outs[1] / pack.name), pack.name)
+        self.assertEqual(sorted(q.relative_to(src).as_posix() for q in src.rglob("*")),
+                         sorted(q.relative_to(other).as_posix() for q in other.rglob("*")))  # the source is untouched
 
     def test_dry_run_needs_pack_mode(self):
         code, text, _ = self.main("1.0.0", None, "--incomplete", "--dry-run")
