@@ -38,6 +38,7 @@ jobs:
       MODKIT_GAME: ${{ vars.D2R_GAME }}
       D2R_TOOLKIT: ${{ vars.D2R_TOOLKIT }}
       VERSION_FILE: ${{ vars.VERSION_FILE || 'mod.json' }}
+      GH_TOKEN: ${{ github.token }}  # read-only: [packs] checks earlier releases' assets through the release API
     steps:
       - name: Check the repository variables
         run: |
@@ -132,6 +133,9 @@ jobs:
           $sums = Get-ChildItem release-files -Recurse -Filter SHA256SUMS | Select-Object -First 1
           if (-not $sums) { throw "no SHA256SUMS in the build artifact" }
           $d = $sums.DirectoryName
+          # schema 4 (packs) points at packs on earlier releases: only github_release.py --assets checks those first
+          $m = Join-Path $d "release-manifest.json"
+          if ((Test-Path $m) -and ((Get-Content $m -Raw | ConvertFrom-Json).schema_version -eq 4)) { throw "a pack-mode release reuses earlier releases' packs: publish it with release/github_release.py --assets, which verifies them first" }
           # the assets are what SHA256SUMS lists, plus SHA256SUMS itself
           $files = @(Get-Content $sums.FullName | Where-Object { $_ } | ForEach-Object { Join-Path $d ($_ -split '  ', 2)[1] }) + $sums.FullName
           foreach ($f in $files) { if (-not (Test-Path $f)) { throw "missing release asset $f" } }

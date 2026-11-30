@@ -42,6 +42,14 @@ With catalog.feed_url (one catalog feed shared by several products) feed.json is
 (catalog.feed_url, or --feed-in FILE) with this release merged in, every other product kept, and SHA256SUMS covers only
 the 7z and the manifest; github_release.py --assets merges it again into the live feed once the release is public.
 
+Schema 4 (with [packs] set as well, docs/release.md "Content-addressed packs"; the wire format is the launcher's
+docs/specs/release-packs.md): the files are grouped by packs.groups (first match, else packs.fallback), groups over
+packs.budget are split in path order, and each pack is pack-<content_id>.7z, built straight from the staged folder.
+A pack an earlier manifest (--previous-manifest, the shared feed's) already has with the same content_id is reused by
+URL once the release API shows its asset uploaded with the recorded size and sha256 digest (a full download only for an
+asset without a digest); otherwise it is built for this tag. No complete 7z and
+no downloader-manifest.json unless packs.complete_archive. --dry-run prints the pack table and writes nothing.
+
 Nothing else goes in: no test harness files, saves or logs (the run stops if one is in the folder; the patterns are
 package.forbidden in the config). The folder you give is never changed: it is copied to dist/stage/ first.
 
@@ -60,6 +68,7 @@ package.forbidden in the config). The folder you give is never changed: it is co
 import argparse
 import copy
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -85,7 +94,8 @@ NO_7Z = ("no 7-Zip found (Program Files\\7-Zip\\7z.exe, or 7z / 7zz / 7za / 7zr 
 DOWNLOADER_MANIFEST = "downloader-manifest.json"  # schema 2; the host's name for it stays release-manifest.json
 CATALOG_MANIFEST = "release-manifest.json"  # schema 3, the launcher's asset name
 FEED = "feed.json"
-CATALOG_SCHEMA = 3
+CATALOG_SCHEMA = 3  # the feed always, and the manifest in legacy mode
+PACK_SCHEMA = 4  # the manifest in pack mode ([packs]): the launcher's docs/specs/release-packs.md
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 # The first launcher that parses saves.save_format_version and saves.unnumbered_compatible_releases (launcher #290)
 LAUNCHER_SAVE_FORMAT = "0.1.9"
@@ -320,11 +330,12 @@ def shipped_file(f: dict, previous: dict) -> dict:
 
 
 def catalog_manifest(cfg: dict, version: str, files: list, archive_path: Path, dirs, game_builds: list, notes: str,
-                     previous: dict = None) -> dict:
+                     previous: dict = None, packs: list = None, pack_of: dict = None) -> dict:
     """The release manifest, schema 3 (the launcher's docs/specs/release-manifest.md). Files in package.preserve are
     shipped_default, every other file is managed. No loader installer pin: the launcher links to LOADER_PAGE.
     `previous`: previous_defaults() of the earlier published manifests, so the launcher tells an older release's
-    untouched default from a player edit."""
+    untouched default from a player edit. With `packs` (build_packs) it is schema 4: `packs`, each file's `pack` index
+    from `pack_of` {path: index}, and the complete archive only when `archive_path` is given."""
     mod, cat = cfg["mod"], cfg["catalog"]
     preserve = {p.upper() for p in cfg["package"]["preserve"]}
     previous = previous or {}
@@ -339,8 +350,9 @@ def catalog_manifest(cfg: dict, version: str, files: list, archive_path: Path, d
         saves["unnumbered_compatible_releases"] = [f"{cat['product_id']}-{v}" for v in cat["unnumbered_compatible_versions"]]
     if cat.get("loader_save_format"):
         saves["loader_save_format"] = setting(cat["loader_save_format"])
+    in_pack = (lambda f: {**f, "pack": pack_of[f["path"]]}) if packs is not None else (lambda f: f)
     return {
-        "schema_version": CATALOG_SCHEMA,
+        "schema_version": CATALOG_SCHEMA if packs is None else PACK_SCHEMA,
         "product_id": cat["product_id"],
         "release_id": f"{cat['product_id']}-{version}",
         "display_version": version,
@@ -349,9 +361,11 @@ def catalog_manifest(cfg: dict, version: str, files: list, archive_path: Path, d
         "release_notes": notes,
         "min_launcher_version": cat["min_launcher_version"],
         "install_root": f"mods/{mod['folder']}",
-        "archive": {"url": asset_url(cfg, version, archive_path.name), "format": "7z", "size": archive_path.stat().st_size,
-                    "sha256": sha256(archive_path), "file_count": len(files), "total_size": sum(f["size"] for f in files)},
-        "files": [shipped_file(f, previous) if f["path"].upper() in preserve else {**f, "ownership": "managed"}
+        **({} if archive_path is None else {"archive": {
+            "url": asset_url(cfg, version, archive_path.name), "format": "7z", "size": archive_path.stat().st_size,
+            "sha256": sha256(archive_path), "file_count": len(files), "total_size": sum(f["size"] for f in files)}}),
+        **({} if packs is None else {"packs": packs}),
+        "files": [in_pack(shipped_file(f, previous) if f["path"].upper() in preserve else {**f, "ownership": "managed"})
                   for f in files],
         "empty_dirs": list(dirs),
         "compatibility": {
@@ -364,6 +378,217 @@ def catalog_manifest(cfg: dict, version: str, files: list, archive_path: Path, d
         # Optional Patch Notes banner (launcher #179); absent = the launcher shows the product's hero art.
         **({"release_notes_header_image": cat["header_image"]} if cat.get("header_image") else {}),
     }
+
+
+# ------------------------------------------------- schema 4: content-addressed packs (the launcher's docs/specs/release-packs.md)
+PACK_HEADER = b"d2r-pack-content-v1\n"
+MAX_ASSET = 2 << 30  # GitHub's per-asset limit: every archive in a schema-4 manifest is smaller
+
+
+def content_id(files) -> str:
+    """The pack's content identity: SHA-256 of the header and one `path TAB size TAB sha256 LF` line per member, sorted by
+    the UTF-8 bytes of the path. Only paths, sizes and file hashes count: not times, archive bytes, group or release."""
+    rows = sorted(files, key=lambda f: f["path"].encode("utf-8"))
+    return hashlib.sha256(PACK_HEADER + b"".join(
+        f"{f['path']}\t{int(f['size'])}\t{f['sha256'].lower()}\n".encode("utf-8") for f in rows)).hexdigest()
+
+
+def pack_asset_name(cid: str) -> str:
+    return f"pack-{cid}.7z"
+
+
+def _pattern_matches(pattern: str, path: str) -> bool:
+    """A pattern ending in '/' is a path prefix; anything else is an fnmatch glob (case-sensitive; `*` also crosses '/')."""
+    return path.startswith(pattern) if pattern.endswith("/") else fnmatch.fnmatchcase(path, pattern)
+
+
+def group_files(files: list, packs_cfg: dict) -> list:
+    """[(pack name, members)] sorted by name. Each file joins the first [[packs.groups]] entry with a matching pattern, else
+    packs.fallback, so it is in exactly one pack. A group over packs.budget uncompressed bytes is split in path order (the
+    identity's sort) into name.1, name.2, ...: each part takes files while they fit (a part takes at least one file).
+    Only uncompressed sizes decide, so a 7-Zip change never reshuffles membership."""
+    by = {}
+    for f in files:
+        name = next((g["name"] for g in packs_cfg["groups"] if any(_pattern_matches(p, f["path"]) for p in g["paths"])),
+                    packs_cfg["fallback"])
+        by.setdefault(name, []).append(f)
+    out = []
+    for name, members in by.items():
+        members = sorted(members, key=lambda f: f["path"].encode("utf-8"))
+        parts, size = [[]], 0
+        for f in members:
+            if parts[-1] and size + f["size"] > packs_cfg["budget"]:
+                parts.append([])
+                size = 0
+            parts[-1].append(f)
+            size += f["size"]
+        out += [(name, parts[0])] if len(parts) == 1 else [(f"{name}.{i}", p) for i, p in enumerate(parts, 1)]
+    return sorted(out, key=lambda x: x[0])
+
+
+def earlier_packs(earlier, install_root: str) -> dict:
+    """{content_id: [pack archive objects]} of the earlier schema-4 manifests with the same install_root (a pack's top
+    folder is the install_root's folder, so a pack never crosses an install_root change)."""
+    out = {}
+    for man in earlier:
+        if man.get("schema_version") != PACK_SCHEMA or man.get("install_root") != install_root:
+            continue
+        for p in man.get("packs") or []:
+            if isinstance(p, dict) and isinstance(p.get("archive"), dict) and isinstance(p.get("content_id"), str):
+                known = out.setdefault(p["content_id"], [])
+                if p["archive"] not in known:
+                    known.append(p["archive"])
+    return out
+
+
+GITHUB_ASSET = re.compile(r"https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/]+)")
+
+
+def _release_by_tag(owner, repo, tag, opener, releases) -> dict:
+    """GET /repos/<owner>/<repo>/releases/tags/<tag> once per tag (memo in `releases`); {"error": why} when GitHub
+    says there is no such public release (404). Any other failure (rate limit, 5xx, no network) is a RuntimeError: only
+    a definite answer may make the caller build a pack again. $GH_TOKEN or $GITHUB_TOKEN (read-only is enough) is sent
+    as a bearer token when set: 5000 calls an hour instead of 60, and private repositories."""
+    key = (owner, repo, tag)
+    if key not in releases:
+        import urllib.parse
+        import urllib.request
+        from github_release import USER_AGENT
+        api = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+        import urllib.error
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        # shortcut: without a token, 60 calls an hour per IP (one per referenced tag); set GH_TOKEN on the build job
+        if token:
+            headers["Authorization"] = f"Bearer {token}"  # only to api.github.com, never logged
+        try:
+            with (opener or urllib.request.urlopen)(urllib.request.Request(api, headers=headers), timeout=60) as r:
+                releases[key] = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise RuntimeError(f"{api}: HTTP {e.code} {e.reason}: cannot tell whether the earlier packs of {tag} "
+                                   "are there; nothing is rebuilt on a guess (set GH_TOKEN for the rate limit, retry)")
+            releases[key] = {"error": f"{api}: no public release {tag} (404)"}
+        except (OSError, ValueError) as e:
+            raise RuntimeError(f"{api}: {e}: cannot tell whether the earlier packs of {tag} are there; retry")
+    return releases[key]
+
+
+def asset_problem(url, size, sha, opener=None, full=True, releases=None) -> str:
+    """Why the published asset at `url` is not `size` bytes with SHA-256 `sha` ("" when it is).
+
+    A GitHub release asset is checked through the release API (one call per tag, memo in `releases`): the release is
+    public and has an asset of that name in state "uploaded" with that size and digest "sha256:<sha>". Only an asset
+    without a digest (older uploads) or on another host is downloaded and hashed in full, and only when `full`;
+    otherwise its size (from the API, or the Content-Length) is enough, for a caller that has hashed it before."""
+    if not isinstance(size, int) or not isinstance(sha, str) or url_problem(url):
+        return f"{url!r}: no usable url / size / sha256"
+    import urllib.parse
+    import urllib.request
+    from github_release import USER_AGENT
+    m = GITHUB_ASSET.fullmatch(url)
+    if m:
+        rel = _release_by_tag(m[1], m[2], urllib.parse.unquote(m[3]), opener, {} if releases is None else releases)
+        if "error" in rel:
+            return rel["error"]
+        if rel.get("draft") is not False:
+            return f"{url}: release {m[3]} is not public"
+        name = urllib.parse.unquote(m[4])
+        a = next((a for a in rel.get("assets") or [] if isinstance(a, dict) and a.get("name") == name), None)
+        if a is None or a.get("state") != "uploaded" or a.get("size") != size:
+            return f"{url}: release {m[3]} has no uploaded asset {name} of {size} B"
+        if a.get("digest"):
+            return "" if a["digest"] == f"sha256:{sha}" else f"{url}: digest {a['digest']}, the manifest says sha256:{sha}"
+        if not full:
+            return ""
+    h, n = hashlib.sha256(), 0
+    try:
+        with (opener or urllib.request.urlopen)(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
+                                                timeout=120) as r:
+            if not full and not m:
+                got = (getattr(r, "headers", None) or {}).get("Content-Length")
+                return "" if got == str(size) else f"{url}: Content-Length {got}, the manifest says {size} B"
+            for chunk in iter(lambda: r.read(1 << 20), b""):
+                n += len(chunk)
+                h.update(chunk)
+                if n > size:
+                    return f"{url}: more than {size} B"
+    except (OSError, ValueError) as e:
+        return f"{url}: {e}"
+    if n != size or h.hexdigest() != sha:
+        return f"{url}: {n} B with sha256 {h.hexdigest()}, the manifest says {size} B with {sha}"
+    return ""
+
+
+def write_pack(mod: Path, members: list, out: Path, sevenzip=None) -> None:
+    """7z of exactly `members` (paths relative to the staged folder `mod`) under mod's name as the top folder, read
+    straight from the staged tree through a list file: nothing is copied. Raises RuntimeError; nothing is left then."""
+    mod, out = Path(mod), Path(out)
+    exe = sevenzip or find_7z()
+    if not exe:
+        raise RuntimeError(NO_7Z)
+    out.unlink(missing_ok=True)
+    listing = out.with_name(out.name + ".list")
+    listing.write_text("".join(f"{mod.name}/{f['path']}\n" for f in members), encoding="utf-8", newline="\n")
+    try:
+        r = subprocess.run([exe, *SEVENZ_ARGS, "-scsUTF-8", str(out.resolve()), f"@{listing.resolve()}"], cwd=mod.parent,
+                           capture_output=True, text=True, errors="replace")
+    finally:
+        listing.unlink(missing_ok=True)
+    if r.returncode != 0 or not out.is_file():
+        out.unlink(missing_ok=True)
+        raise RuntimeError(f"7-Zip failed ({r.returncode}): {(r.stdout + r.stderr).strip()[-600:]}")
+
+
+def build_packs(cfg: dict, version: str, mod: Path, files: list, earlier, out: Path, sevenzip=None, dry_run=False,
+                opener=None, log=print) -> tuple:
+    """(packs for the manifest, {path: pack index}, report rows) for the staged folder `mod`.
+
+    A pack whose content_id an earlier manifest (`earlier`, same install_root) already has reuses that pack's archive
+    object verbatim once its asset still has that size and SHA-256 (asset_problem: the release API's digest, a full
+    download only for an asset without one). Otherwise (new content, or no earlier asset verifies)
+    pack-<content_id>.7z is built into `out` for this release's tag. A built pack at or over packs.max_archive_size
+    is a RuntimeError: lower packs.budget. `dry_run`: nothing is built or downloaded; reuse is
+    by content_id alone. Report rows: (name, content_id, files, unpacked bytes, 7z bytes or None, state)."""
+    prior = earlier_packs(earlier, f"mods/{cfg['mod']['folder']}")
+    limit = cfg["packs"]["max_archive_size"]
+    packs, pack_of, rows, releases = [], {}, [], {}
+    for i, (name, members) in enumerate(group_files(files, cfg["packs"])):
+        cid, total = content_id(members), sum(f["size"] for f in members)
+        archive, state = None, "new"
+        for cand in prior.get(cid, []):
+            why = "" if dry_run else asset_problem(cand.get("url"), cand.get("size"), cand.get("sha256"), opener,
+                                                    releases=releases)
+            if not why:
+                archive, state = copy.deepcopy(cand), "reuse (not verified: dry run)" if dry_run else "reused"
+                break
+            log(f"warning: pack {name}: the earlier asset is not available ({why}); building it again for v{version}")
+        if archive is None and not dry_run:
+            path = out / pack_asset_name(cid)
+            write_pack(mod, members, path, sevenzip)
+            size = path.stat().st_size
+            if size >= limit:
+                path.unlink()
+                raise RuntimeError(f"pack {name} is {size} B as 7z, not below packs.max_archive_size {limit}: lower "
+                                   "packs.budget (the split never depends on the compressed size)")
+            archive = {"url": asset_url(cfg, version, path.name), "format": "7z", "size": size, "sha256": sha256(path),
+                       "file_count": len(members), "total_size": total}
+        packs.append({"name": name, "content_id": cid, "archive": archive})
+        pack_of.update((f["path"], i) for f in members)
+        rows.append((name, cid, len(members), total, archive["size"] if archive else None, state))
+    return packs, pack_of, rows
+
+
+def pack_report(rows, other_uploads=0) -> str:
+    """The pack table and the upload total: new packs plus `other_uploads` (the manifest, the complete archive, ...)."""
+    lines = [f"{'pack':<28} {'content_id':<64} {'files':>7} {'unpacked B':>14} {'7z B':>14}  state"]
+    lines += [f"{n:<28} {cid} {k:>7} {t:>14} {'-' if s is None else s:>14}  {st}" for n, cid, k, t, s, st in rows]
+    new = [r for r in rows if r[5] == "new"]
+    known = sum(r[4] or 0 for r in new)
+    unbuilt = [r for r in new if r[4] is None]
+    lines.append(f"{len(rows)} packs: {len(rows) - len(new)} reused, {len(new)} new; upload {known + other_uploads} B"
+                 + (f" plus {len(unbuilt)} unbuilt new packs ({sum(r[3] for r in unbuilt)} B unpacked)" if unbuilt else ""))
+    return "\n".join(lines)
 
 
 def catalog_feed(cfg: dict, man: dict, man_bytes: bytes, manifest_url: str, current: dict = None) -> dict:
@@ -468,8 +693,10 @@ def recommended_manifest(feed: dict, product_id: str, opener=None):
     return None
 
 
-def json_bytes(obj) -> bytes:
-    return (json.dumps(obj, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+def json_bytes(obj, compact=False) -> bytes:
+    """compact: no indent (schema 4, so a ~30k-file product stays under the launcher's 8 MiB)."""
+    text = json.dumps(obj, separators=(",", ":"), ensure_ascii=False) if compact else json.dumps(obj, indent=1, ensure_ascii=False)
+    return (text + "\n").encode("utf-8")
 
 
 def archive_entries(archive: Path, sevenzip=None):
@@ -599,14 +826,14 @@ def _setting_problems(where, s, shipped) -> list:
     return bad
 
 
-def _inventory_problems(files, dirs) -> tuple:
-    """(problems, the shipped_default paths upper-cased) of files[] and empty_dirs."""
+def _inventory_problems(files, dirs, optional=()) -> tuple:
+    """(problems, the shipped_default paths upper-cased) of files[] and empty_dirs. `optional`: more allowed file keys."""
     bad, shipped = [], set()
     if not files:
         bad.append("files is empty")
     for i, f in enumerate(files):
         where = f"files[{i}] {f.get('path')!r}"
-        if set(f) - {"previous_default_sha256"} != {"path", "size", "sha256", "ownership"}:
+        if set(f) - {"previous_default_sha256", *optional} != {"path", "size", "sha256", "ownership"}:
             bad.append(f"{where}: keys {sorted(f)}")
         if "previous_default_sha256" in f:
             prev = f["previous_default_sha256"]
@@ -697,25 +924,82 @@ def _feed_problems(feed, man, man_bytes) -> list:
     return bad
 
 
+def _pack_problems(man: dict, files: list) -> list:
+    """The schema-4 pack rules (release-packs.md "Validation"); each problem starts with the launcher fixture's rule id."""
+    if "packs" not in man:
+        return ["packs-missing: a schema 4 manifest needs packs"]
+    packs = man["packs"]
+    if not isinstance(packs, list) or not packs:
+        return ["packs-empty: packs must be a non-empty list"]
+    bad, members = [], [[] for _ in packs]
+    for i, f in enumerate(files):
+        k = f.get("pack")
+        if "pack" not in f:
+            bad.append(f"pack-missing: files[{i}] {f.get('path')!r} has no pack")
+        elif type(k) is not int or not 0 <= k < len(packs):
+            bad.append(f"pack-unknown: files[{i}] {f.get('path')!r} names pack {k!r}, not an index into packs")
+        else:
+            members[k].append(f)
+    names = [p.get("name") if isinstance(p, dict) else None for p in packs]
+    for i, p in enumerate(packs):
+        where = f"packs[{i}] {names[i]!r}"
+        if not isinstance(p, dict) or set(p) != {"name", "content_id", "archive"} or not isinstance(p.get("archive"), dict):
+            bad.append(f"pack-format: {where} must be {{name, content_id, archive}}")
+            continue
+        a, cid = p["archive"], p["content_id"]
+        if not isinstance(p["name"], str) or not IDENT_RE.fullmatch(p["name"]):
+            bad.append(f"pack-name-invalid: {where}: 1-64 of a-z 0-9 . _ - starting with a letter or digit")
+        elif names.index(p["name"]) != i:
+            bad.append(f"pack-name-duplicate: {where}")
+        if not members[i]:
+            bad.append(f"pack-empty: {where} has no member file")
+            continue
+        if not isinstance(cid, str) or not cid or set(cid) == {"0"}:
+            bad.append(f"content-id-placeholder: {where}: content_id {cid!r}")
+        elif cid != content_id(members[i]):  # a string compare: uppercase is a mismatch
+            bad.append(f"content-id-mismatch: {where}: content_id is not the identity of its members")
+        if set(a) != {"url", "format", "size", "sha256", "file_count", "total_size"} or a.get("format") != "7z":
+            bad.append(f"pack-format: {where}.archive must be {{url, format: 7z, size, sha256, file_count, total_size}}")
+        if url_problem(a.get("url")):
+            bad.append(f"pack-url-not-https: {where}.archive.url {a.get('url')!r}: {url_problem(a.get('url'))}")
+        elif "?" in a["url"] or "#" in a["url"] or not a["url"].endswith(f"/{pack_asset_name(cid)}"):
+            bad.append(f"pack-asset-name: {where}.archive.url must end with /pack-<content_id>.7z (no query or fragment)")
+        v = verification_problem(f"{where}.archive", a.get("size"), a.get("sha256"))
+        if v:
+            bad.append(f"pack-archive-placeholder: {v}")
+        elif a["size"] >= MAX_ASSET:
+            bad.append(f"pack-too-large: {where}.archive.size {a['size']} is not below 2 GiB")
+        total = sum(f["size"] for f in members[i] if isinstance(f.get("size"), int))
+        if a.get("file_count") != len(members[i]) or a.get("total_size") != total or total >= 1 << 64:
+            bad.append(f"pack-totals: {where}.archive file_count / total_size are not {len(members[i])} / {total}")
+    return bad
+
+
 def catalog_problems(man: dict, feed: dict = None, man_bytes: bytes = None, archive: Path = None, feed_bytes: bytes = None,
-                     sevenzip=None) -> list:
+                     sevenzip=None, packs_dir: Path = None) -> list:
     """Everything the launcher would refuse in this manifest, plus the feed and the 7z file itself when given: its size
     and sha256 against archive.size / archive.sha256, its top folder against install_root, its entries against files +
-    empty_dirs. [] = good."""
+    empty_dirs. Schema 4 (packs): the pack rules, and with `packs_dir` each pack-<content_id>.7z found there gets the
+    same byte and listing checks against exactly its members (no empty folders). [] = good."""
     bad = []
     add = bad.append
+    schema = man.get("schema_version")
+    keys, optional = MANIFEST_KEYS, OPTIONAL_MANIFEST_KEYS
+    if schema == PACK_SCHEMA:  # the complete archive is optional, packs are required
+        keys, optional = MANIFEST_KEYS - {"archive"} | {"packs"}, OPTIONAL_MANIFEST_KEYS | {"archive"}
     if man_bytes is not None and len(man_bytes) > MAX_MANIFEST:
         add(f"the manifest is {len(man_bytes)} B, over the launcher's {MAX_MANIFEST} B")
     if feed_bytes is not None and len(feed_bytes) > MAX_FEED:
         add(f"the feed is {len(feed_bytes)} B, over the launcher's {MAX_FEED} B")
-    if not MANIFEST_KEYS <= set(man) <= MANIFEST_KEYS | OPTIONAL_MANIFEST_KEYS:
-        add(f"manifest keys: missing {sorted(MANIFEST_KEYS - set(man))}, "
-            f"unknown {sorted(set(man) - MANIFEST_KEYS - OPTIONAL_MANIFEST_KEYS)}")
+    if not keys <= set(man) <= keys | optional:
+        add(f"manifest keys: missing {sorted(keys - set(man))}, unknown {sorted(set(man) - keys - optional)}")
     if "release_notes_header_image" in man and header_image_problem(man["release_notes_header_image"]):
         add(f"release_notes_header_image: {header_image_problem(man['release_notes_header_image'])}")
     bad += [f"command, script, hook or argument key: {k}" for k in executable_keys(man) + executable_keys(feed or {})]
-    if man.get("schema_version") != CATALOG_SCHEMA:
-        add(f"schema_version {man.get('schema_version')!r} is not {CATALOG_SCHEMA}")
+    if schema not in (CATALOG_SCHEMA, PACK_SCHEMA):
+        add(f"schema_version {schema!r} is not {CATALOG_SCHEMA} (or {PACK_SCHEMA} with packs)")
+    if schema == CATALOG_SCHEMA and ("packs" in man or any(isinstance(f, dict) and "pack" in f for f in man.get("files") or [])):
+        add("schema-3-with-packs: packs / pack need schema_version 4")
     for k in ("product_id", "release_id"):
         if not IDENT_RE.fullmatch(str(man.get(k, ""))):
             add(f"{k} {man.get(k)!r} must be 1-64 of a-z 0-9 . _ - starting with a letter or digit")
@@ -733,24 +1017,31 @@ def catalog_problems(man: dict, feed: dict = None, man_bytes: bytes = None, arch
         add(f"install_root {root!r} must be mods/<folder>")
 
     files, dirs = man.get("files") or [], man.get("empty_dirs") or []
-    inv, shipped = _inventory_problems(files, dirs)
+    inv, shipped = _inventory_problems(files, dirs, ("pack",) if schema == PACK_SCHEMA else ())
     bad += inv
+    if schema == PACK_SCHEMA:
+        bad += _pack_problems(man, files)
 
     a = man.get("archive") or {}
+    whole = []  # the complete archive's problems; a schema-4 pack-only release has none
     if set(a) != {"url", "format", "size", "sha256", "file_count", "total_size"}:
-        add(f"archive keys {sorted(a)}")
+        whole.append(f"archive keys {sorted(a)}")
     if url_problem(a.get("url")):
-        add(f"archive.url {a.get('url')!r}: {url_problem(a.get('url'))}")
+        whole.append(f"archive.url {a.get('url')!r}: {url_problem(a.get('url'))}")
     if a.get("format") != "7z":
-        add(f"archive.format {a.get('format')!r} is not 7z")
+        whole.append(f"archive.format {a.get('format')!r} is not 7z")
     v = verification_problem("archive", a.get("size"), a.get("sha256"))
     if v:
-        add(v)
+        whole.append(v)
+    elif schema == PACK_SCHEMA and a["size"] >= MAX_ASSET:
+        whole.append(f"archive.size {a['size']} is not below 2 GiB")
     if a.get("file_count") != len(files):
-        add(f"archive.file_count {a.get('file_count')} but files has {len(files)}")
+        whole.append(f"archive.file_count {a.get('file_count')} but files has {len(files)}")
     total = sum(f["size"] for f in files if isinstance(f.get("size"), int))
     if a.get("total_size") != total or total >= 1 << 64:
-        add(f"archive.total_size {a.get('total_size')} but the files add up to {total}")
+        whole.append(f"archive.total_size {a.get('total_size')} but the files add up to {total}")
+    if not (schema == PACK_SCHEMA and man.get("archive") is None):
+        bad += whole
 
     c = man.get("compatibility") or {}
     if set(c) != {"game_builds", "loader_versions", "loader_builds", "required_settings"}:
@@ -829,6 +1120,19 @@ def catalog_problems(man: dict, feed: dict = None, man_bytes: bytes = None, arch
                 add(f"{archive.name}: its size / sha256 are not archive.size / archive.sha256")
             try:
                 bad += _archive_listing_problems(archive_entries(archive, sevenzip), files, dirs, root.partition("/")[2])
+            except RuntimeError as e:
+                add(str(e))
+    if packs_dir is not None and schema == PACK_SCHEMA and isinstance(man.get("packs"), list):
+        for i, p in enumerate(man["packs"]):
+            path = Path(packs_dir) / pack_asset_name(str((p or {}).get("content_id")))
+            if not isinstance(p, dict) or not isinstance(p.get("archive"), dict) or not path.is_file():
+                continue
+            if path.stat().st_size != p["archive"].get("size") or sha256(path) != p["archive"].get("sha256"):
+                add(f"{path.name}: its size / sha256 are not packs[{i}].archive.size / sha256")
+            members = [f for f in files if f.get("pack") == i]
+            try:
+                bad += [f"{path.name}: {x}" for x in
+                        _archive_listing_problems(archive_entries(path, sevenzip), members, [], root.partition("/")[2])]
             except RuntimeError as e:
                 add(str(e))
     if feed is not None:
@@ -1017,10 +1321,14 @@ def main(argv=None) -> int:
     ap.add_argument("--notes", type=Path, help="schema 3: the patch notes text (default: the version's changelog section)")
     ap.add_argument("--previous-manifest", action="append", default=[], metavar="SRC",
                     help="schema 3: an earlier published release-manifest.json (file or https:// URL), repeatable; its "
-                         "shipped defaults' hashes go in previous_default_sha256. The shared feed's recommended "
-                         "manifest for this product is always read too")
+                         "shipped defaults' hashes go in previous_default_sha256, and in pack mode its packs are "
+                         "reused (after their assets verify). The shared feed's recommended manifest for this product "
+                         "is always read too")
     ap.add_argument("--feed-in", help="schema 3 with catalog.feed_url: the shared feed as it is now, a file or an https:// "
                                       "URL (default catalog.feed_url); this release is merged into it")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="pack mode ([packs]): print the packs (content_id, files, sizes, reused or new) and the upload "
+                         "size; builds, downloads and writes nothing")
     a = ap.parse_args(argv)
 
     version = a.version.lstrip("v")
@@ -1046,6 +1354,10 @@ def main(argv=None) -> int:
             print("\n".join(problems))
             return 1
     catalog = bool(cfg["catalog"]["product_id"]) and not a.incomplete  # an --incomplete build is never recommended
+    packs_on = catalog and bool(cfg["packs"]["fallback"])  # schema 4: content-addressed packs
+    if a.dry_run and not packs_on:
+        print("error: --dry-run is for pack mode: set packs.fallback (and catalog.product_id; not with --incomplete)")
+        return 1
     builds = []
     if catalog:
         builds, catalog_notes, problems = catalog_inputs(cfg, version, a.game_exe, a.notes)
@@ -1072,7 +1384,10 @@ def main(argv=None) -> int:
 
     out = a.out or Path(pkg["dist"])
     out.mkdir(parents=True, exist_ok=True)
-    mod = stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])
+    # a dry run reads the mod folder itself when staging would change nothing: no copy of the whole mod
+    plain = a.dry_run and not a.plugin and not a.game_extract and \
+        not any(p.is_symlink() or p.is_junction() for p in Path(a.mod_dir).rglob("*"))  # the copy follows links
+    mod = Path(a.mod_dir) if plain else stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])
     if a.game_extract:
         dropped = drop_game_copies(mod, a.game_extract, pkg["data_dir"].format(folder=folder), pkg["keep_identical"])
         if dropped:
@@ -1080,16 +1395,20 @@ def main(argv=None) -> int:
     bad = forbidden_files(mod, pkg["forbidden"])
     if bad:
         print("refusing to package test or player files: " + ", ".join(bad[:20]))
-        shutil.rmtree(out / "stage")
+        shutil.rmtree(out / "stage", ignore_errors=True)
         return 1
 
     complete = not a.incomplete
-    for old in [*out.glob(f"{folder}-*.7z"), *(out / n for n in (CATALOG_MANIFEST, FEED, DOWNLOADER_MANIFEST, "SHA256SUMS"))]:
-        old.unlink(missing_ok=True)  # an earlier release must not sit next to this one
+    whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
+    if not a.dry_run:
+        for old in [*out.glob(f"{folder}-*.7z"), *out.glob("pack-*.7z"),
+                    *(out / n for n in (CATALOG_MANIFEST, FEED, DOWNLOADER_MANIFEST, "SHA256SUMS"))]:
+            old.unlink(missing_ok=True)  # an earlier release must not sit next to this one
     seven_path = out / archive_name(cfg, version, complete)
     t7 = time.time()
     try:
-        write_7z(mod, seven_path, sevenzip)
+        if whole and not a.dry_run:
+            write_7z(mod, seven_path, sevenzip)
     except RuntimeError as e:
         print(f"error: {e}")
         shutil.rmtree(out / "stage", ignore_errors=True)
@@ -1097,21 +1416,39 @@ def main(argv=None) -> int:
     t7 = time.time() - t7
     files = file_list(mod)
     dirs = empty_dirs(mod)
-    written = []
+    written, new_packs, packs, pack_of = [], [], None, None
+    if packs_on:
+        try:
+            packs, pack_of, rows = build_packs(cfg, version, mod, files, earlier, out, sevenzip, a.dry_run)
+        except RuntimeError as e:
+            print(f"error: {e}")
+            for p in [seven_path, *out.glob("pack-*.7z")]:
+                p.unlink(missing_ok=True)
+            shutil.rmtree(out / "stage", ignore_errors=True)
+            return 1
+        new_packs = [out / pack_asset_name(p["content_id"]) for p, r in zip(packs, rows) if r[5] == "new"]
+        if a.dry_run:
+            print(pack_report(rows))
+            print(f"dry run: nothing was built, downloaded or written{' (the complete 7z is not counted)' if whole else ''}")
+            shutil.rmtree(out / "stage", ignore_errors=True)
+            return 0
     if catalog:  # every launcher rule, the 7z's own listing included, before anything else is written
-        cman = catalog_manifest(cfg, version, files, seven_path, dirs, builds, catalog_notes, previous)
-        cman_bytes = json_bytes(cman)
+        cman = catalog_manifest(cfg, version, files, seven_path if whole else None, dirs, builds, catalog_notes, previous,
+                                packs, pack_of)
+        cman_bytes = json_bytes(cman, compact=packs_on)
         cfeed = catalog_feed(cfg, cman, cman_bytes, asset_url(cfg, version, CATALOG_MANIFEST), current)
-        problems = catalog_problems(cman, cfeed, cman_bytes, seven_path, json_bytes(cfeed), sevenzip)
+        problems = catalog_problems(cman, cfeed, cman_bytes, seven_path if whole else None, json_bytes(cfeed), sevenzip,
+                                    out if packs_on else None)
         if problems:
             print("error: the launcher would refuse this release; nothing written:\n  " + "\n  ".join(problems[:40]))
-            seven_path.unlink(missing_ok=True)
+            for p in [seven_path, *new_packs]:
+                p.unlink(missing_ok=True)
             shutil.rmtree(out / "stage", ignore_errors=True)
             return 1
         (out / CATALOG_MANIFEST).write_bytes(cman_bytes)
         (out / FEED).write_bytes(json_bytes(cfeed))
         written = [out / CATALOG_MANIFEST, out / FEED]
-    sums = [seven_path]
+    sums = [seven_path] if whole else []
     if a.nexus:
         nexus_path = out / nexus_archive_name(cfg, version)
         try:
@@ -1122,21 +1459,25 @@ def main(argv=None) -> int:
             return 1
         sums.append(nexus_path)
     man_path = out / DOWNLOADER_MANIFEST
-    man_path.write_text(json.dumps(manifest(cfg, version, files, seven_path, complete, dirs, a.plugin_version, builds),
-                                   indent=1) + "\n", encoding="utf-8", newline="\n")
+    if whole:  # schema 2 needs the complete 7z; a pack-only release has none
+        man_path.write_text(json.dumps(manifest(cfg, version, files, seven_path, complete, dirs, a.plugin_version, builds),
+                                       indent=1) + "\n", encoding="utf-8", newline="\n")
     notes = out / f"RELEASE_NOTES-{version}.md"
     notes.write_text(release_notes(notes_cfg(cfg, builds), version, seven_path.name), encoding="utf-8", newline="\n")
     # with [catalog], SHA256SUMS covers exactly the GitHub release assets (github_release.py --assets uploads those);
     # a shared feed (catalog.feed_url) is not one of them: it lives on its own release and changes with every product
-    assets = [seven_path, *written[:1]] if shared_feed(cfg) else [seven_path, *written]
+    bundles = [*([seven_path] if whole else []), *sorted(new_packs)]  # reused packs are assets of earlier releases
+    assets = [*bundles, *written[:1]] if shared_feed(cfg) else [*bundles, *written]
     summed = assets if catalog else [*sums, man_path, notes]
     (out / "SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.name}\n" for p in summed),
                                     encoding="utf-8", newline="\n")
     shutil.rmtree(out / "stage")
-    print(f"{seven_path.name}: {len(files)} files, {sum(f['size'] for f in files) / 1e6:.0f} MB unpacked, "
-          f"{seven_path.stat().st_size / 1e6:.0f} MB as 7z ({t7:.0f} s); "
-          f"{', '.join(p.name for p in (*written, man_path, notes))}, SHA256SUMS"
-          f"{', ' + sums[1].name if a.nexus else ''} in {out}")
+    if packs_on:
+        print(pack_report(rows, sum(p.stat().st_size for p in assets if p not in new_packs)))
+    print(f"{seven_path.name if whole else 'packs'}: {len(files)} files, {sum(f['size'] for f in files) / 1e6:.0f} MB unpacked"
+          + (f", {seven_path.stat().st_size / 1e6:.0f} MB as 7z ({t7:.0f} s)" if whole else "") + "; "
+          f"{', '.join(p.name for p in (*written, *([man_path] if whole else []), notes))}, SHA256SUMS"
+          f"{', ' + sums[-1].name if a.nexus else ''} in {out}")
     return 0
 
 

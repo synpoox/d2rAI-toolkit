@@ -428,6 +428,21 @@ class MainTests(unittest.TestCase):
         notes = (root / "dist" / "RELEASE_NOTES-0.2.0.md").read_text("utf-8")
         self.assertIn(f"x: src 1, sha256 {hashlib.sha256(b'x').hexdigest()}", notes)
 
+    def test_previous_manifests_and_dry_run_reach_package_release_and_change_nothing(self):
+        seen = []
+
+        def run(cmd, **k):
+            seen.append(cmd)
+            return mock.Mock(returncode=0)
+        root, code, log = self.run_main(run, args=["--dry-run", "--previous-manifest", "https://h.example/m.json",
+                                                   "--previous-manifest", "old.json"])
+        self.assertEqual(code, 0)
+        cmd = seen[-1]
+        self.assertIn("--dry-run", cmd)
+        self.assertEqual([cmd[i + 1] for i, x in enumerate(cmd) if x == "--previous-manifest"],
+                         ["https://h.example/m.json", str(Path("old.json").resolve())])
+        self.assert_restored(root, log)  # no notes rewritten, fragments kept
+
     def test_a_missing_version_section_changes_nothing(self):
         root, code, log = self.run_main(lambda *a, **k: mock.Mock(returncode=0), version_section=False)
         self.assertEqual(code, 1)
