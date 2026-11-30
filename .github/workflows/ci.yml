@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: 7-Zip (the release tests build real packs and archives with it; they skip without it)
+        run: sudo apt-get install -y -qq 7zip
       - name: Unit tests
         run: python -m unittest discover tests
       - name: Context budgets and paired static benchmark

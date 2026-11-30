@@ -197,6 +197,10 @@ def check_packs(cfg: dict, where="config"):
             raise ConfigError(f"{where}: pack group name {n!r} must be 1-60 of a-z 0-9 . _ - starting with a letter or digit")
     if len(set(names)) != len(names):
         raise ConfigError(f"{where}: [[packs.groups]] names must be unique: {names}")
+    for n in [*names, p["fallback"]]:  # a group over packs.budget splits into <name>.1, <name>.2, ...
+        base = re.fullmatch(r"(.+)\.\d+", n)
+        if base and base[1] in {*names, p["fallback"]}:
+            raise ConfigError(f"{where}: pack group name {n!r} can collide with the split parts of {base[1]!r}")
     for g in p["groups"]:
         if set(g) != {"name", "paths"} or not isinstance(g["paths"], list) or not g["paths"] or \
                 not all(isinstance(x, str) and x and not x.startswith("/") and "\\" not in x for x in g["paths"]):

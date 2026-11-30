@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -268,6 +269,29 @@ def latest_tag(gh, repo):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+NO_DIGEST = "no digest"
+
+
+def draft_assets(gh, repo: str, tag: str) -> dict:
+    """{name: {state, size, digest, ...}} of the assets the release `tag` holds now ({} if gh cannot say)."""
+    r = gh(["release", "view", tag, "-R", repo, "--json", "assets"])
+    try:
+        return {a["name"]: a for a in json.loads(r.stdout)["assets"]} if r.returncode == 0 else {}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+def pack_asset_problem(asset, local: Path, digest_needed=True) -> str:
+    """Why the uploaded `asset` (draft_assets) is not the bytes of `local` ("" when it is; NO_DIGEST when only its
+    size can be compared and digest_needed: download it back to check it)."""
+    if not asset or asset.get("state") != "uploaded" or asset.get("size") != local.stat().st_size:
+        return f"not uploaded with {local.stat().st_size} B ({asset and asset.get('state')}, {asset and asset.get('size')} B)"
+    if not asset.get("digest"):
+        return NO_DIGEST if digest_needed else ""
+    import package_release as pr
+    return "" if asset["digest"] == f"sha256:{pr.sha256(local)}" else f"digest {asset['digest']} is not dist/'s"
+
+
 def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh=gh_runner, sevenzip=None, log=print,
                    skip_launcher_validation=False, allow_older=False, opener=None) -> str:
     """Publish dist/ (package_release.py with [catalog]) as the GitHub release v<version>, draft first:
@@ -279,10 +303,13 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
     than the current Latest unless allow_older. The dry run makes the same read-only gh checks.
     With a shared catalog feed (catalog.feed_url) the release carries no feed.json: once it is public, publish_feed
     merges it into the shared feed.
-    Schema 4 (packs): the new pack-<content_id>.7z assets go up without --clobber (a draft that already holds one keeps
-    it, and the download-back check proves its bytes); every reused pack (an asset of an earlier release) is downloaded
-    and checked against its size and sha256 before anything is uploaded, so the release and its feed never go public
-    while a referenced asset is missing. `opener`: replaces urllib's urlopen for those downloads (tests)."""
+    Schema 4 (packs): the new pack-<content_id>.7z assets go up without --clobber. A draft rerun keeps a pack the
+    draft already holds uploaded with the same size and digest, and deletes and uploads again one that does not (only
+    on this unpublished draft). After the upload the packs are checked by the release's size and digest instead of
+    downloaded back (one without a digest is downloaded). Every reused pack (an asset of an earlier release) is
+    checked through the release API (package_release.asset_problem, no full download: the packager hashed it) before
+    anything is uploaded, so the release and its feed never go public while a referenced asset is missing.
+    `opener`: replaces urllib's urlopen for those API calls (tests)."""
     import package_release as pr
     version, dist, repo = version.lstrip("v"), Path(dist), cfg["repos"]["github"]
     tag = pr.release_tag(version)
@@ -322,13 +349,12 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
                             "it. Pass --allow-older if that is meant")
     whole = [archive] if archive else []
     assets = [str(dist / n) for n in (*whole, *names)]
-    # a pack asset is content-addressed and never replaced: upload only those the draft does not hold yet (a rerun)
-    held = set()
-    if new and seen.returncode == 0:
-        r = gh(["release", "view", tag, "-R", repo, "--json", "assets", "-q", ".assets[].name"])
-        held = set(r.stdout.split()) if r.returncode == 0 else set()
+    # a pack asset is content-addressed: keep those the draft holds intact (a rerun), replace a broken one
+    on_draft = draft_assets(gh, repo, tag) if new and seen.returncode == 0 else {}
+    held = {n for n in new if n in on_draft and not pack_asset_problem(on_draft[n], dist / n, digest_needed=False)}
+    broken = [n for n in new if n in on_draft and n not in held]
     to_send = [n for n in new if n not in held]
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=dist if new else None) as tmp:  # dist/: hard links to its packs
         body = Path(tmp) / "body.md"
         body.write_text(assets_body(cfg, man, archive), encoding="utf-8")
         # no --prerelease: releases/latest skips pre-releases; without catalog.feed_url it carries the launcher's feed
@@ -338,24 +364,27 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
         upload = ["release", "upload", tag, *assets, "-R", repo, "--clobber"]
         back = Path(tmp) / "back"
         download = ["release", "download", tag, "-R", repo, "-D", str(back),
-                    *[x for n in (*whole, *new, *names) for x in ("-p", n)]]
+                    *[x for n in (*whole, *names) for x in ("-p", n)]]
         public = ["release", "edit", tag, "-R", repo, "--draft=false", "--latest"]
-        steps = ([] if seen.returncode == 0 else [create]) + ([send_packs] if to_send else []) + [upload, download, public]
+        drop = [["release", "delete-asset", tag, n, "-R", repo, "-y"] for n in broken]  # only on this unpublished draft
+        steps = ([] if seen.returncode == 0 else [create]) + drop + ([send_packs] if to_send else []) +             [upload, download, public]
         if dry_run:
             log(f"{tag}: " + ("an existing draft would be reused" if seen.returncode == 0 else "no release yet")
                 + f"; current Latest: {latest or 'none'}")
             if packed:
                 up = sum((dist / n).stat().st_size for n in (*whole, *to_send, *names))
                 log(f"packs: {len(new)} new ({len(to_send)} to upload), {len(reused)} reused from earlier releases "
-                    f"({sum(p['archive']['size'] for p in reused)} B to download and verify first); upload {up} B")
+                    "(checked through the release API first); upload {up} B")
             for c in steps:
                 log("would run: gh " + subprocess.list2cmdline(c))
             log(f"dry run: {dist} passes every check; nothing was sent")
             if shared:
                 publish_feed(cfg, version, dist, dry_run=True, gh=gh, log=log, allow_older=allow_older, release_public=False)
             return ""
+        releases = {}
         for p in reused:  # every referenced asset must be there before anything points at this release
-            why = pr.asset_problem(p["archive"]["url"], p["archive"]["size"], p["archive"]["sha256"], opener)
+            why = pr.asset_problem(p["archive"]["url"], p["archive"]["size"], p["archive"]["sha256"], opener, full=False,
+                                   releases=releases)
             if why:
                 raise PublishFailed(f"reused pack {p['name']} is not available: {why}\nnothing was uploaded; package "
                                     "again (it builds the pack anew for this tag) and publish that")
@@ -374,11 +403,26 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
         else:
             run(create, "release create")
             log(f"{tag}: draft created on {repo}")
+        for c in drop:
+            run(c, "release delete-asset (a broken pack on this draft)")
+            log(f"{tag}: deleted the broken draft asset {c[3]} to upload it again")
         if to_send:
             run(send_packs, "release upload (packs)")
         run(upload, "release upload")
-        log(f"{tag}: uploaded {len(assets) + len(to_send)} assets; downloading them back")
-        run(download, "release download")
+        log(f"{tag}: uploaded {len(assets) + len(to_send)} assets; checking them")
+        on_draft = draft_assets(gh, repo, tag) if new else {}
+        why = {n: pack_asset_problem(on_draft.get(n), dist / n) for n in new}
+        bad = [f"{n}: {w}" for n, w in why.items() if w not in ("", NO_DIGEST)]
+        if bad:
+            raise PublishFailed(f"the uploaded packs of {tag} are wrong; it stays a draft:\n  " + "\n  ".join(bad[:40]))
+        fetch = [n for n, w in why.items() if w == NO_DIGEST]
+        run(download + [x for n in fetch for x in ("-p", n)], "release download")
+        for n in new:  # the same bytes as dist/ by digest: checked there, not downloaded
+            if n not in fetch:
+                try:
+                    os.link(dist / n, back / n)
+                except OSError:
+                    shutil.copyfile(dist / n, back / n)
         problems = check_assets(back, archive, sevenzip, feed_path, new)
         if not problems and (back / "SHA256SUMS").read_bytes() != (dist / "SHA256SUMS").read_bytes():
             problems = ["the downloaded SHA256SUMS is not the one in dist/"]

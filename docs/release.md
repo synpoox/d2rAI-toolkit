@@ -399,24 +399,29 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   `--previous-manifest FILE|URL`; `stage.py` passes `--previous-manifest` on). Without a shared feed, pass the last
   published manifest, `https://github.com/<repos.github>/releases/download/v<last>/release-manifest.json`: it carries
   the URLs of every pack it reused, so skipped releases are covered. A pack whose `content_id` (and `install_root`) an
-  earlier manifest has is downloaded and checked against that manifest's size and sha256; if it matches, its
-  `archive` object is copied verbatim. If not (deleted, changed, unreachable), the pack is built again from the staged
+  earlier manifest has is checked against that manifest's size and sha256 through the GitHub release API (one call
+  per referenced tag: the release is public and the asset is `uploaded` with that size and `digest` `sha256:<sha256>`);
+  if it matches, its `archive` object is copied verbatim. Only an asset without a digest (older uploads) or on another
+  host is downloaded and hashed, once, here. If not (deleted, changed, unreachable), the pack is built again from the staged
   files and goes up under this release's tag (a warning says so). Never delete an old release whose packs a published
   manifest references.
 - **Dry run.** `package_release.py ... --dry-run` (or `stage.py ... --dry-run`) prints, per pack, its name,
   `content_id`, file count, unpacked bytes, 7z bytes (`-` when not built) and whether it is reused or new, plus the
-  upload total. It builds, downloads and writes nothing; reuse is by `content_id` alone there. A real run prints the
+  upload total. It builds, downloads and writes nothing (without `--plugin` or `--game-extract` it does not even stage
+  a copy of the mod); reuse is by `content_id` alone there. A real run prints the
   same table with the built sizes.
 - **Output.** `dist/` holds the new `pack-<content_id>.7z` files, `release-manifest.json` (compact JSON, so ~30k files
   stay under the 8 MiB limit), `feed.json`, notes and `SHA256SUMS` (the new packs, the manifest and the per-release
   feed). Pack-only by default: no complete 7z and no `downloader-manifest.json` (schema 2 needs the 7z); with
   `complete_archive = true` both come back. Every check of schema 3 runs, plus the pack rules, and each new pack's
   own 7z listing must be exactly its members under `<folder>/`.
-- **Publish.** `github_release.py <version> --assets dist [--dry-run]` as above. First it downloads every reused pack
-  from its earlier release and checks size and sha256: one missing or changed and nothing is uploaded (package again,
-  which rebuilds it). Then the new packs go up without `--clobber` (a draft that already holds one keeps it), the rest
-  as before, everything is downloaded back and checked, `validate-release` runs once per new pack, and only then is
-  the release made public, which moves the feed. The dry run prints the new and reused packs and the upload bytes.
+- **Publish.** `github_release.py <version> --assets dist [--dry-run]` as above. First it checks every reused pack
+  on its earlier release through the release API again (state, size and digest; no download): one missing or changed
+  and nothing is uploaded (package again, which rebuilds it). Then the new packs go up without `--clobber`. On a draft
+  rerun a pack already uploaded with the same size and digest is kept, and a broken one (half uploaded) is deleted from
+  that unpublished draft and uploaded again. After the upload the new packs are checked by the draft's size and digest
+  against `dist/` (one without a digest is downloaded back), the other assets are downloaded back and checked,
+  `validate-release` runs once per new pack, and only then is the release made public, which moves the feed. The dry run prints the new and reused packs and the upload bytes.
 - **Disk.** Packs are built straight from the staged folder through 7-Zip list files; nothing is copied per pack.
   Peak use is the staged copy `package_release.py` makes anyway (`dist/stage/`, the unpacked size) plus the new packs
   (at most the compressed size). Nothing outside `dist/` is written, so a project's build caches are untouched.

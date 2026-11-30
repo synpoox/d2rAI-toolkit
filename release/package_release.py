@@ -46,7 +46,8 @@ Schema 4 (with [packs] set as well, docs/release.md "Content-addressed packs"; t
 docs/specs/release-packs.md): the files are grouped by packs.groups (first match, else packs.fallback), groups over
 packs.budget are split in path order, and each pack is pack-<content_id>.7z, built straight from the staged folder.
 A pack an earlier manifest (--previous-manifest, the shared feed's) already has with the same content_id is reused by
-URL once its asset downloads with the recorded size and sha256; otherwise it is built for this tag. No complete 7z and
+URL once the release API shows its asset uploaded with the recorded size and sha256 digest (a full download only for an
+asset without a digest); otherwise it is built for this tag. No complete 7z and
 no downloader-manifest.json unless packs.complete_archive. --dry-run prints the pack table and writes nothing.
 
 Nothing else goes in: no test harness files, saves or logs (the run stops if one is in the folder; the patterns are
@@ -440,16 +441,61 @@ def earlier_packs(earlier, install_root: str) -> dict:
     return out
 
 
-def asset_problem(url, size, sha, opener=None) -> str:
-    """Why the published asset at `url` is not `size` bytes with SHA-256 `sha` ("" when it is). Downloads and hashes it."""
+GITHUB_ASSET = re.compile(r"https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/]+)")
+
+
+def _release_by_tag(owner, repo, tag, opener, releases) -> dict:
+    """GET /repos/<owner>/<repo>/releases/tags/<tag> once per tag (memo in `releases`); {"error": why} on failure."""
+    key = (owner, repo, tag)
+    if key not in releases:
+        import urllib.parse
+        import urllib.request
+        from github_release import USER_AGENT
+        api = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+        # shortcut: unauthenticated (60 calls an hour, one per referenced tag), add a token if releases hit the limit
+        try:
+            with (opener or urllib.request.urlopen)(urllib.request.Request(api, headers={
+                    "User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}), timeout=60) as r:
+                releases[key] = json.loads(r.read())
+        except (OSError, ValueError) as e:
+            releases[key] = {"error": f"{api}: {e}"}
+    return releases[key]
+
+
+def asset_problem(url, size, sha, opener=None, full=True, releases=None) -> str:
+    """Why the published asset at `url` is not `size` bytes with SHA-256 `sha` ("" when it is).
+
+    A GitHub release asset is checked through the release API (one call per tag, memo in `releases`): the release is
+    public and has an asset of that name in state "uploaded" with that size and digest "sha256:<sha>". Only an asset
+    without a digest (older uploads) or on another host is downloaded and hashed in full, and only when `full`;
+    otherwise its size (from the API, or the Content-Length) is enough, for a caller that has hashed it before."""
     if not isinstance(size, int) or not isinstance(sha, str) or url_problem(url):
         return f"{url!r}: no usable url / size / sha256"
+    import urllib.parse
     import urllib.request
     from github_release import USER_AGENT
+    m = GITHUB_ASSET.fullmatch(url)
+    if m:
+        rel = _release_by_tag(m[1], m[2], urllib.parse.unquote(m[3]), opener, {} if releases is None else releases)
+        if "error" in rel:
+            return rel["error"]
+        if rel.get("draft") is not False:
+            return f"{url}: release {m[3]} is not public"
+        name = urllib.parse.unquote(m[4])
+        a = next((a for a in rel.get("assets") or [] if isinstance(a, dict) and a.get("name") == name), None)
+        if a is None or a.get("state") != "uploaded" or a.get("size") != size:
+            return f"{url}: release {m[3]} has no uploaded asset {name} of {size} B"
+        if a.get("digest"):
+            return "" if a["digest"] == f"sha256:{sha}" else f"{url}: digest {a['digest']}, the manifest says sha256:{sha}"
+        if not full:
+            return ""
     h, n = hashlib.sha256(), 0
     try:
         with (opener or urllib.request.urlopen)(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
                                                 timeout=120) as r:
+            if not full and not m:
+                got = (getattr(r, "headers", None) or {}).get("Content-Length")
+                return "" if got == str(size) else f"{url}: Content-Length {got}, the manifest says {size} B"
             for chunk in iter(lambda: r.read(1 << 20), b""):
                 n += len(chunk)
                 h.update(chunk)
@@ -487,18 +533,20 @@ def build_packs(cfg: dict, version: str, mod: Path, files: list, earlier, out: P
     """(packs for the manifest, {path: pack index}, report rows) for the staged folder `mod`.
 
     A pack whose content_id an earlier manifest (`earlier`, same install_root) already has reuses that pack's archive
-    object verbatim once its asset is downloaded and still has that size and SHA-256. Otherwise (new content, or no
-    earlier asset verifies) pack-<content_id>.7z is built into `out` for this release's tag. A built pack at or over
-    packs.max_archive_size is a RuntimeError: lower packs.budget. `dry_run`: nothing is built or downloaded; reuse is
+    object verbatim once its asset still has that size and SHA-256 (asset_problem: the release API's digest, a full
+    download only for an asset without one). Otherwise (new content, or no earlier asset verifies)
+    pack-<content_id>.7z is built into `out` for this release's tag. A built pack at or over packs.max_archive_size
+    is a RuntimeError: lower packs.budget. `dry_run`: nothing is built or downloaded; reuse is
     by content_id alone. Report rows: (name, content_id, files, unpacked bytes, 7z bytes or None, state)."""
     prior = earlier_packs(earlier, f"mods/{cfg['mod']['folder']}")
     limit = cfg["packs"]["max_archive_size"]
-    packs, pack_of, rows = [], {}, []
+    packs, pack_of, rows, releases = [], {}, [], {}
     for i, (name, members) in enumerate(group_files(files, cfg["packs"])):
         cid, total = content_id(members), sum(f["size"] for f in members)
         archive, state = None, "new"
         for cand in prior.get(cid, []):
-            why = "" if dry_run else asset_problem(cand.get("url"), cand.get("size"), cand.get("sha256"), opener)
+            why = "" if dry_run else asset_problem(cand.get("url"), cand.get("size"), cand.get("sha256"), opener,
+                                                    releases=releases)
             if not why:
                 archive, state = copy.deepcopy(cand), "reuse (not verified: dry run)" if dry_run else "reused"
                 break
@@ -1324,7 +1372,9 @@ def main(argv=None) -> int:
 
     out = a.out or Path(pkg["dist"])
     out.mkdir(parents=True, exist_ok=True)
-    mod = stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])
+    # a dry run reads the mod folder itself when staging would change nothing: no copy of the whole mod
+    plain = a.dry_run and not a.plugin and not a.game_extract
+    mod = Path(a.mod_dir) if plain else stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])
     if a.game_extract:
         dropped = drop_game_copies(mod, a.game_extract, pkg["data_dir"].format(folder=folder), pkg["keep_identical"])
         if dropped:
@@ -1332,7 +1382,7 @@ def main(argv=None) -> int:
     bad = forbidden_files(mod, pkg["forbidden"])
     if bad:
         print("refusing to package test or player files: " + ", ".join(bad[:20]))
-        shutil.rmtree(out / "stage")
+        shutil.rmtree(out / "stage", ignore_errors=True)
         return 1
 
     complete = not a.incomplete

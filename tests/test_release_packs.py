@@ -3,6 +3,7 @@ validation against the launcher's shared fixtures (tests/fixtures/launcher-packs
 SOURCE), reuse across releases, and the publish order of github_release.py --assets with a fake gh and a fake
 download opener. No network. Run: python -m unittest discover tests"""
 import contextlib
+import hashlib
 import io
 import json
 import re
@@ -138,21 +139,31 @@ class GroupingTests(unittest.TestCase):
                            ({"fallback": "Core"}, "pack group name"),
                            ({"groups": [{"name": "x", "paths": []}]}, "non-empty list"),
                            ({"max_archive_size": 2 << 30}, "below 2 GiB"),
-                           ({"budget": 0}, "positive")):
+                           ({"budget": 0}, "positive"),
+                           ({"groups": [{"name": "core.2", "paths": ["a/"]}]}, "split parts of 'core'")):
             c = release_config.deep_merge(cfg, {"packs": {"fallback": "core", **packs}})
             with self.subTest(why), self.assertRaisesRegex(release_config.ConfigError, re.escape(why)):
                 release_config.validate(c)
 
 
 class Served:
-    """A fake download host: urlopen(request) for the assets "published" so far; 404 for anything else."""
+    """A fake download host and GitHub release API: urlopen(request) for the assets "published" so far (their public
+    releases list them with a digest unless the URL is in `no_digest`); 404 for anything else."""
 
     def __init__(self):
-        self.assets, self.fetched = {}, []
+        self.assets, self.fetched, self.no_digest = {}, [], set()
 
     def __call__(self, req, timeout=None):
         url = req.full_url if isinstance(req, urllib.request.Request) else req
         self.fetched.append(url)
+        api = re.fullmatch(r"https://api\.github\.com/repos/([^/]+)/([^/]+)/releases/tags/(.+)", url)
+        if api:
+            base = f"https://github.com/{api[1]}/{api[2]}/releases/download/{api[3]}/"
+            assets = [{"name": u[len(base):], "state": "uploaded", "size": len(b),
+                       "digest": None if u in self.no_digest else "sha256:" + hashlib.sha256(b).hexdigest()}
+                      for u, b in self.assets.items() if u.startswith(base)]
+            if assets:
+                return io.BytesIO(json.dumps({"tag_name": api[3], "draft": False, "assets": assets}).encode())
         if url not in self.assets:
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
         return io.BytesIO(self.assets[url])
@@ -363,8 +374,9 @@ class PackageMainTests(MainBase):
     def test_dry_run_reports_and_writes_nothing(self):
         code, text, out = self.main("1.0.0")
         self.publish_to_host(out, "1.0.0")
-        code, text, dry = self.main("1.1.0", {**DATA, "global/tiles/act1/town.ds1": b"x"}, "--dry-run",
-                                    "--previous-manifest", str(out / pr.CATALOG_MANIFEST))
+        with mock.patch.object(pr, "stage", side_effect=AssertionError("a dry run copies no mod")):
+            code, text, dry = self.main("1.1.0", {**DATA, "global/tiles/act1/town.ds1": b"x"}, "--dry-run",
+                                        "--previous-manifest", str(out / pr.CATALOG_MANIFEST))
         self.assertEqual(code, 0, text)
         self.assertEqual(list(dry.iterdir()), [])
         self.assertRegex(text, r"layouts +[0-9a-f]{64} +2 +\d+ +- +new")
@@ -379,13 +391,36 @@ class PackageMainTests(MainBase):
 
 
 class PackGh(FakeGh):
-    """FakeGh whose `release view --json assets` lists what the draft holds."""
+    """FakeGh whose `release view --json assets` lists what the draft holds (state, size, digest; `broken` names are
+    half-uploaded, `no_digest` names have none), `release delete-asset` removes one and `release download` writes
+    only the -p names (recorded in `downloaded`)."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.broken, self.no_digest, self.downloaded = set(), set(), []
 
     def __call__(self, args):
+        import subprocess
+        ok = lambda out="": subprocess.CompletedProcess(args, 0, out, "")  # noqa: E731
         if args[:2] == ["release", "view"] and "assets" in args:
             self.calls.append(args)
-            import subprocess
-            return subprocess.CompletedProcess(args, 0, "\n".join(self.uploaded), "")
+            return ok(json.dumps({"assets": [
+                {"name": n, "state": "starter" if n in self.broken else "uploaded", "size": len(b),
+                 "digest": None if n in self.no_digest else "sha256:" + hashlib.sha256(b).hexdigest()}
+                for n, b in self.uploaded.items()]}))
+        if args[:2] == ["release", "delete-asset"]:
+            self.calls.append(args)
+            self.uploaded.pop(args[3])
+            self.broken.discard(args[3])
+            return ok()
+        if args[:2] == ["release", "download"]:
+            self.calls.append(args)
+            dest = Path(args[args.index("-D") + 1])
+            dest.mkdir(parents=True, exist_ok=True)
+            for n in (args[i + 1] for i, a in enumerate(args) if a == "-p"):
+                self.downloaded.append(n)
+                (dest / n).write_bytes(self.uploaded[n])
+            return ok()
         return super().__call__(args)
 
 
@@ -416,7 +451,27 @@ class PackPublishTests(MainBase):
         self.assertEqual(gh.verbs()[-1], "release edit")  # public only after every check
         reused = [p for p in json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"] if "/v1.0.0/" in p["archive"]["url"]]
         self.assertEqual(len(reused), 4)
-        self.assertTrue(all(p["archive"]["url"] in self.served.fetched for p in reused))
+        # reused packs are checked through the release API only, never downloaded; new packs by digest after upload
+        self.assertFalse(any(p["archive"]["url"] in self.served.fetched for p in reused), self.served.fetched)
+        self.assertEqual(self.served.fetched.count("https://api.github.com/repos/someone/my-mod/releases/tags/v1.0.0"), 2)
+        self.assertFalse(any(n.startswith("pack-") for n in gh.downloaded), gh.downloaded)
+
+    def test_assets_without_a_digest_are_downloaded_once(self):
+        _, text, out1 = self.main("1.0.0")
+        self.publish_to_host(out1, "1.0.0")
+        self.served.no_digest = {u for u in self.served.assets if "/pack-" in u}
+        code, text, out2 = self.main("1.1.0", {**DATA, "global/tiles/act1/town.ds1": b"x"},
+                                     "--previous-manifest", str(out1 / pr.CATALOG_MANIFEST))
+        self.assertEqual(code, 0, text)
+        reused = [p["archive"]["url"] for p in json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"]
+                  if "/v1.0.0/" in p["archive"]["url"]]
+        self.assertEqual(len(reused), 4)
+        gh = PackGh()
+        gh.no_digest = {p.name for p in out2.glob("pack-*.7z")}
+        self.publish(out2, "1.1.0", gh)
+        for u in reused:
+            self.assertEqual(self.served.fetched.count(u), 1, u)  # hashed when packaging, not again when publishing
+        self.assertEqual(sorted(n for n in gh.downloaded if n.startswith("pack-")), sorted(gh.no_digest))
 
     def test_unchanged_release_uploads_no_pack(self):
         _, out2 = self.two_releases(None)
@@ -445,6 +500,18 @@ class PackPublishTests(MainBase):
         uploads = [c for c in gh.calls if c[:2] == ["release", "upload"]]
         self.assertEqual(len(uploads), 1)  # only the manifest, feed and sums
         self.assertIn("--clobber", uploads[0])
+        self.assertNotIn("release delete-asset", gh.verbs())
+
+    def test_a_draft_rerun_replaces_a_half_uploaded_pack(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        gh = PackGh(existing="true")
+        (pack,) = out2.glob("pack-*.7z")
+        gh.uploaded = {pack.name: pack.read_bytes()[:10]}
+        gh.broken = {pack.name}
+        self.publish(out2, "1.1.0", gh)
+        self.assertEqual([c[3] for c in gh.calls if c[:2] == ["release", "delete-asset"]], [pack.name])
+        self.assertEqual(gh.uploaded[pack.name], pack.read_bytes())
+        self.assertLess(gh.verbs().index("release delete-asset"), gh.verbs().index("release upload"))
 
     def test_dry_run_reports_upload_bytes(self):
         _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
