@@ -1,6 +1,7 @@
 """release/stage.py and release/changelog.py on a synthetic project: no game, no 7-Zip, no network.
 Run: python -m unittest discover tests"""
 import hashlib
+import io
 import json
 import os
 import struct
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "release"))
 import changelog as cl  # noqa: E402
 import release_config  # noqa: E402
 import stage  # noqa: E402
+from test_release_support import dir_link, snapshot  # noqa: E402
 
 LOG = ("# Changelog\n\n### Unreleased\n\n#### Maps\n\n- A.\n\n#### Items\n\n- B.\n\n"
        "### 0.1.0 (2026-01-01)\n\n#### Maps\n\n- Old.\n")
@@ -498,6 +500,60 @@ class MainTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.staged.assert_not_called()
             self.assert_restored(root, log)
+
+    def test_an_out_inside_a_copied_source_is_refused(self):
+        tree = lambda root: sorted((q.relative_to(root).as_posix(), q.stat().st_mtime_ns,  # noqa: E731
+                                    hashlib.sha256(q.read_bytes()).hexdigest() if q.is_file() else None)
+                                   for q in root.rglob("*"))
+        before = []
+
+        def prepare(root):
+            for d in ("out/data/global", "generated/companions"):
+                (root / d).mkdir(parents=True)
+                (root / d / "a.txt").write_text("a", "utf-8")
+            (root / "release.toml").write_text('[mod]\nfolder = "M"\n[stage]\nitem_type_check = false\ncompanions = true\n',
+                                               "utf-8")
+            before[:] = tree(root)
+        for out_dir in ("out/data", "out/data/dist", "generated/companions/dist"):
+            seen = []
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                root, code, log = self.run_main(lambda *a, **k: seen.append(a), prepare=prepare, out_dir=out_dir)
+            self.assertEqual((code, seen), (1, []), out_dir)
+            self.assertIn("which is copied from", err.getvalue())
+            self.staged.assert_not_called()
+            self.assertEqual(tree(root), before, out_dir)  # nothing written, created or deleted: no dist/, no .stage-mod/
+
+    def linked_source_main(self, src, companions, target, out_dir):
+        """stage.main with a folder link at <src>/lnk to `target` (a path relative to the project's parent)."""
+        before = []
+
+        def prepare(root):
+            for d in ("out/data/global", "generated/companions"):
+                (root / d).mkdir(parents=True)
+            (root.parent / "ext").mkdir()
+            dir_link(self, root.parent / target, root / src / "lnk")  # copytree follows it
+            (root / "release.toml").write_text('[mod]\nfolder = "M"\n[stage]\nitem_type_check = false\n'
+                                               f'companions = {companions}\n', "utf-8")
+            before[:] = snapshot(root)
+        seen = []
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            root, code, log = self.run_main(lambda *a, **k: seen.append(a), prepare=prepare, out_dir=out_dir)
+        self.assertEqual((code, seen), (1, []), src)
+        self.staged.assert_not_called()
+        ext = (root.parent / "ext").resolve()
+        self.assertEqual((snapshot(root), list(ext.iterdir())), (before, []), src)  # nothing written or created
+        return root, err.getvalue()
+
+    def test_an_out_behind_a_link_in_a_copied_source_is_refused(self):
+        for src, companions in (("out/data", "false"), ("generated/companions", "true")):
+            root, err = self.linked_source_main(src, companions, "ext", "../ext/dist")
+            self.assertIn(f"is inside {(root.parent / 'ext').resolve()}, which is copied from {(root / src).resolve()}",
+                          err)
+
+    def test_a_link_back_up_a_copied_source_is_refused(self):
+        for src, companions in (("out/data", "false"), ("generated/companions", "true")):
+            root, err = self.linked_source_main(src, companions, f"p/{src}", "dist")
+            self.assertIn(f"{(root / src).resolve() / 'lnk'} links back to {(root / src).resolve()}", err)
 
     def test_a_broken_mod_json_is_a_clean_error(self):
         root, code, log = self.run_main(lambda *a, **k: mock.Mock(returncode=0))

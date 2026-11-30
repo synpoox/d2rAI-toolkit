@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import re
 import shutil
 import unittest
@@ -16,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_release_catalog import FILTER, TOML, CatalogBase, FakeGh  # also puts release/ on sys.path
-from test_release_support import make_mod, needs_7z
+from test_release_support import dir_link, make_mod, needs_7z, snapshot
 
 import github_release as gr  # noqa: E402
 import package_release as pr  # noqa: E402
@@ -477,6 +478,48 @@ class PackageMainTests(MainBase):
         self.assertEqual(code, 1)
         self.assertIn("which this run empties and removes", buf.getvalue())
         self.assertEqual(sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns) for q in src.rglob("*")), before)
+
+    def test_an_out_inside_the_mod_dir_is_refused(self):
+        src = make_mod(self.tmp / "src", "MyMod", DATA)
+        tree = lambda: sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns,  # noqa: E731
+                               pr.sha256(q) if q.is_file() else None) for q in [src, *src.rglob("*")])
+        before = tree()
+        for out in (src / "dist", src):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = pr.main([*self.config(), "--mod-dir", str(src), "--version", "1.0.0", "--out", str(out)])
+            self.assertEqual(code, 1)
+            self.assertIn(f"which is copied from {src.resolve()}", buf.getvalue())
+            self.assertEqual(tree(), before)  # nothing written, created or deleted: no dist/, no stage/
+        self.assertFalse((src / "dist").exists())
+
+    def test_an_out_behind_a_link_in_the_mod_dir_is_refused(self):
+        src = make_mod(self.tmp / "src", "MyMod", DATA)
+        ext = self.tmp / "ext"
+        ext.mkdir()
+        dir_link(self, ext, src / "dist")  # copytree follows it into --out
+        tree = lambda: snapshot(src)  # noqa: E731
+        before = tree()
+        for out in (src / "dist", ext, ext / "sub"):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = pr.main([*self.config(), "--mod-dir", str(src), "--version", "1.0.0", "--out", str(out)])
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"is inside {ext.resolve()}, which is copied from {src.resolve()}", buf.getvalue())
+            self.assertEqual((tree(), list(ext.iterdir())), (before, []))  # nothing written, created or deleted
+
+    def test_a_link_back_up_the_mod_dir_is_refused(self):
+        src = make_mod(self.tmp / "src", "MyMod", DATA)
+        loop = src / "MyMod.mpq" / "loop"
+        dir_link(self, src, loop)  # the stage copy would follow it without end
+        before = snapshot(src)
+        out = self.tmp / "dist"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = pr.main([*self.config(), "--mod-dir", str(src), "--version", "1.0.0", "--out", str(out)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"{src.resolve() / 'MyMod.mpq' / 'loop'} links back to {src.resolve()}", buf.getvalue())
+        self.assertEqual((snapshot(src), out.exists()), (before, False))  # nothing written, created or deleted
 
     def test_reading_the_mod_in_place_gives_the_same_release(self):
         """A pack-only run reads a folder named mod.folder in place (no dist/stage copy); the output is the same."""

@@ -153,11 +153,14 @@ Writes into `dist/` (`package.dist`):
 | `SHA256SUMS` | sha256 of the files above (`sha256sum -c` format). With `[catalog]` set, only of the GitHub release assets: the 7z, `release-manifest.json` and `feed.json`. |
 
 It copies the folder to `dist/stage/` first and works on the copy (a pack-only run of a folder named `mod.folder`,
-without `--plugin`, `--game-extract`, `--nexus` or links in it, and with `--out` outside it, only reads it and makes
-no copy). A `--mod-dir` inside `<out>/stage/` is refused. It **refuses** to package files that match
-`package.forbidden`: test-harness files, `imgui.ini`, `debugsettings.json`, `input-bindings.toml`, saves and their
-sidecars (`.d2s .d2i .d2x ...`), logs and dumps. `--incomplete` makes a CI package without the game data: the manifest
-says `complete: false`, the 7z gets `-incomplete` in its name, and publishing it to `stable` is refused.
+without `--plugin`, `--game-extract`, `--nexus` or links in it, only reads it and makes no copy). A `--mod-dir` inside
+`<out>/stage/`, or an `--out` inside the mod folder or a folder linked from it (for `stage.py`: inside `out/data/`, or
+`generated/companions/` when `stage.companions` is on, or a folder linked from them), is refused before anything is
+written, and so is a link in those folders back to a folder above it (the copy would never end). It **refuses** to
+package files that match `package.forbidden`: test-harness files, `imgui.ini`, `debugsettings.json`,
+`input-bindings.toml`, saves and their sidecars (`.d2s .d2i .d2x ...`), logs and dumps. `--incomplete` makes a CI
+package without the game data: the manifest says `complete: false`, the 7z gets `-incomplete` in its name, and
+publishing it to `stable` is refused.
 `--nexus` also writes `<Folder>-<version>-nexus.7z`: the same folder plus an `INSTALL.txt` for players who extract it by
 hand, ready to upload to Nexus Mods ([distribution.md](./distribution.md#a-nexus-ready-archive)).
 

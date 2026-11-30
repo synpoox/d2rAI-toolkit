@@ -205,6 +205,31 @@ def drop_game_copies(mod: Path, extract: Path, data_dir: str, keep=()) -> int:
     return n
 
 
+def copy_problem(out: Path, tree: Path):
+    """Why a copy of `tree` to `out` that follows links (copytree does) would never end, or None: `out` is inside a
+    folder the copy reads, or a link leads back to a folder the copy is already in."""
+    out, root = out.resolve(), tree.resolve()
+    todo = [(root, (root,))]  # (a real folder the copy reads, the real folders it is inside on the way there)
+    while todo:
+        d, path = todo.pop()
+        if out.is_relative_to(d):
+            return f"--out {out} is inside {d}, which is copied from {root}: pick an output folder outside it"
+        if not d.is_dir():
+            continue
+        with os.scandir(d) as it:
+            for e in it:
+                if not e.is_dir():
+                    continue
+                p = Path(e.path)
+                if e.is_symlink() or e.is_junction():
+                    t = p.resolve()
+                    if any(c.is_relative_to(t) for c in path):
+                        return f"{p} links back to {t}, so the copy of {root} would never end: remove the link"
+                    p = t
+                todo.append((p, (*path, p)))
+    return None
+
+
 def stage(mod_dir: Path, stage_dir: Path, plugin: Path = None, plugin_dir="d2rloader/plugins") -> Path:
     """Copy the finished mod folder to stage_dir (named like the mod folder), then the plugin DLL in. -> the staged folder."""
     if stage_dir.exists():
@@ -1399,12 +1424,15 @@ def main(argv=None) -> int:
     if Path(a.mod_dir).resolve().is_relative_to((out / "stage").resolve()):
         print(f"error: {a.mod_dir} is inside {out / 'stage'}, which this run empties and removes: copy it elsewhere first")
         return 1
+    problem = copy_problem(out, Path(a.mod_dir))  # the stage copy would copy itself without end
+    if problem:
+        print(f"error: {problem}")
+        return 1
     out.mkdir(parents=True, exist_ok=True)
     whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
     # the mod folder is read in place when staging would change nothing and nothing writes to the tree (the complete
     # 7z sets mtimes, the Nexus 7z adds a file): a dry run, or a pack-only run of a folder named mod.folder
-    reads_only = a.dry_run or (not whole and not a.nexus and Path(a.mod_dir).name == folder
-                               and not out.resolve().is_relative_to(Path(a.mod_dir).resolve()))
+    reads_only = a.dry_run or (not whole and not a.nexus and Path(a.mod_dir).name == folder)
     plain = reads_only and not a.plugin and not a.game_extract and \
         not any(p.is_symlink() or p.is_junction() for p in Path(a.mod_dir).rglob("*"))  # the copy follows links
     mod = Path(a.mod_dir) if plain else stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])

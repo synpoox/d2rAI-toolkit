@@ -40,6 +40,7 @@ TOOLKIT = HERE.parent
 sys.path.insert(0, str(HERE))
 import changelog as cl  # noqa: E402
 import companions as comp  # noqa: E402
+import package_release as pr  # noqa: E402
 import release_config  # noqa: E402
 
 
@@ -248,6 +249,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"release: {e}", file=sys.stderr)
         return 1
     out = (a.out or root / cfg["package"]["dist"]).resolve()
+    copied = [root / "out" / "data", *([root / "generated" / "companions"] if cfg["stage"]["companions"] else [])]
+    for src in copied:
+        problem = pr.copy_problem(out, src)  # the stage copy would copy itself without end
+        if problem:
+            print(f"release: {problem}", file=sys.stderr)
+            return 1
     try:
         return run(a, root, out, config_path, cfg)
     except (cl.ChangelogError, ReleaseError, comp.CompanionError) as e:
