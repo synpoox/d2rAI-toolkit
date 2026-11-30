@@ -184,7 +184,8 @@ def run(cfg, version, service="github", commit=None, downloader=None, downloader
 
 
 # ------------------------------------------------------------------- --assets: the launcher's release (schema 3, via gh)
-VALIDATOR_ENV = "RESURRECTED_VALIDATE_RELEASE"  # optional: the launcher's validate-release <manifest> <feed> [<archive>]
+# optional: the launcher's validate-release <manifest> <feed> [<archive>...] [--reused <content_id>...]
+VALIDATOR_ENV = "RESURRECTED_VALIDATE_RELEASE"
 
 
 class PublishFailed(SystemExit):
@@ -229,20 +230,22 @@ def check_assets(folder: Path, archive: str, sevenzip=None, feed_path=None, pack
         return bad + [f"not JSON: {e}"]
     bad += pr.catalog_problems(man, feed, man_bytes, folder / archive if archive else None, feed_bytes, sevenzip,
                                folder if packs else None)
-    if not bad:  # the launcher's validator takes one archive: once with each newly built one
-        for a in [*([archive] if archive else []), *packs] or [None]:
-            bad += launcher_validation(folder / pr.CATALOG_MANIFEST, feed_path, folder / a if a else None)
+    if not bad:  # one validator run: every archive here; each other pack is reused (publish_assets verifies it)
+        reused = [p["content_id"] for p in man.get("packs") or [] if pr.pack_asset_name(p["content_id"]) not in packs]
+        bad += launcher_validation(folder / pr.CATALOG_MANIFEST, feed_path,
+                                   [folder / a for a in [*([archive] if archive else []), *packs]], reused)
     return bad
 
 
-def launcher_validation(manifest: Path, feed: Path, archive: Path = None) -> list:
-    """The launcher's own validate-release on these files when VALIDATOR_ENV names it; [] = valid, or not set."""
+def launcher_validation(manifest: Path, feed: Path, archives=(), reused=()) -> list:
+    """The launcher's own validate-release on these files when VALIDATOR_ENV names it; [] = valid, or not set.
+    Schema 4: every pack of the manifest is either one of `archives` or a `reused` content_id."""
     exe = os.environ.get(VALIDATOR_ENV)
     if not exe:
         return []
     try:
-        r = subprocess.run([exe, str(manifest), str(feed), *([str(archive)] if archive else [])],
-                           capture_output=True, text=True, errors="replace")
+        args = [*map(str, archives), *(["--reused", *reused] if reused else [])]  # one --reused, then every id
+        r = subprocess.run([exe, str(manifest), str(feed), *args], capture_output=True, text=True, errors="replace")
     except OSError as e:
         return [f"{VALIDATOR_ENV} ({exe}) does not run: {e}"]
     return [f"{VALIDATOR_ENV} ({exe}) refused it: {(r.stdout + r.stderr).strip()[-600:]}"] if r.returncode else []
@@ -330,6 +333,8 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
     reused = [p for p in all_packs if not mine(p)]
     if man.get("release_id") != f"{man.get('product_id')}-{version}":
         raise PublishFailed(f"{pr.CATALOG_MANIFEST} is {man.get('release_id')!r}, not version {version}")
+    if packed and (old := pr.launcher_packs_problems(man.get("min_launcher_version"))):
+        raise PublishFailed(f"refusing to publish: {old[0]}")
     if not dry_run and not skip_launcher_validation and not os.environ.get(VALIDATOR_ENV):
         raise PublishFailed(f"set {VALIDATOR_ENV} to the launcher's validate-release executable (docs/release.md), or pass "
                             "--skip-launcher-validation")
@@ -482,6 +487,9 @@ def publish_feed(cfg: dict, version: str, dist, dry_run=False, gh=gh_runner, log
     rid = man.get("release_id")
     if rid != f"{man.get('product_id')}-{version}":
         raise PublishFailed(f"{pr.CATALOG_MANIFEST} is {rid!r}, not version {version}")
+    packed = man.get("schema_version") == pr.PACK_SCHEMA
+    if packed and (old := pr.launcher_packs_problems(man.get("min_launcher_version"))):
+        raise PublishFailed(f"refusing to publish the shared feed: {old[0]}")
     again = f"run github_release.py {version} --feed {dist} again"
 
     def fetch(release, owner, name, dest):
@@ -565,7 +573,8 @@ def _merge_feed(cfg, man, man_bytes, version, dist, repo, tag, tmp, fetch, again
     out = tmp / pr.FEED
     out.write_bytes(feed_bytes)
     problems = pr.catalog_problems(man, feed, man_bytes, None, feed_bytes)
-    problems += [] if problems else launcher_validation(dist / pr.CATALOG_MANIFEST, out)
+    problems += [] if problems else launcher_validation(  # the release is public: its packs are all published
+        dist / pr.CATALOG_MANIFEST, out, reused=[p["content_id"] for p in man.get("packs") or []])
     if problems:
         raise PublishFailed("refusing to publish the shared feed:\n  " + "\n  ".join(problems[:40]))
     if feed_bytes == current_bytes:
