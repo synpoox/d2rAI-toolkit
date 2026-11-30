@@ -102,9 +102,9 @@ PACK_SCHEMA = 4  # the manifest in pack mode ([packs]): the launcher's docs/spec
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 # The first launcher that parses saves.save_format_version and saves.unnumbered_compatible_releases (launcher #290)
 LAUNCHER_SAVE_FORMAT = "0.1.9"
-# The first launcher that installs schema 4 (packs): the pack contract, tests/fixtures/launcher-packs/ and
-# docs/release.md "Pack mode". A pack manifest with a lower minimum reaches older launchers as a broken release.
-LAUNCHER_PACKS = "0.1.10"
+# The first launcher that installs schema 4 (packs): docs/release.md "Content-addressed packs". The contract fixtures
+# (tests/fixtures/launcher-packs/) use 0.1.0; a real pack release with a lower minimum breaks on older launchers.
+LAUNCHER_PACKS = "0.2.0"
 
 
 def launcher_packs_problems(minimum) -> list:

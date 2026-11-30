@@ -17,7 +17,8 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from test_release_catalog import FILTER, TOML, CatalogBase, FakeGh  # also puts release/ on sys.path
+from test_release_catalog import (FEED_REPO, FEED_TAG, FEED_URL, FILTER, TOML, CatalogBase, FakeGh,  # also puts
+                                  SharedGh)  # release/ on sys.path
 from test_release_support import dir_link, make_mod, needs_7z, snapshot
 
 import github_release as gr  # noqa: E402
@@ -398,7 +399,8 @@ class MainBase(PackBase):
         extra = "".join(f"{k} = {json.dumps(v)}\n" for k, v in packs.items())
         p = self.tmp / "release.toml"
         p.write_text(f'[repos]\ngithub = "someone/my-mod"\n[package]\npreserve = ["{TOML}", "{FILTER}"]\n'
-                     f'[catalog]\nproduct_id = "mymod"\nmin_launcher_version = "{self.min_launcher}"\ngame_exe = "{self.exe.as_posix()}"\n'
+                     f'[catalog]\nproduct_id = "mymod"\nmin_launcher_version = "{self.min_launcher}"\n'
+                     f'game_exe = "{self.exe.as_posix()}"\n'
                      f'loader_files = [{{path = "{self.loader.as_posix()}"}}]\n'
                      f'required_settings = [{{file = "{TOML}", key = "d2rcore.save_format.mode", value = "extended"}}]\n'
                      f'[packs]\nfallback = "core"\n{extra}{groups}'.replace("True", "true").replace("False", "false"),
@@ -686,27 +688,59 @@ class PackPublishTests(MainBase):
         self.assertEqual(gh.uploaded[pack.name], pack.read_bytes())
         self.assertLess(gh.verbs().index("release delete-asset"), gh.verbs().index("release upload"))
 
-    def test_one_validator_run_gives_new_packs_and_names_reused_ones(self):
-        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+    @contextlib.contextmanager
+    def validator(self):
+        """A fake validate-release that splits its argv like the launcher's: everything after the first --reused is a
+        content_id; each pack of the manifest must be exactly one of given (pack-<id>.7z) or reused."""
         exe, runs, real = str(self.tmp / "validate-release"), [], subprocess.run
 
-        def run(cmd, *a, **k):  # the fake validator records its argv; 7-Zip still runs
+        def run(cmd, *a, **k):  # 7-Zip still runs
             if cmd[0] != exe:
                 return real(cmd, *a, **k)
-            runs.append(cmd[1:])
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+            args = cmd[1:]
+            at = args.index("--reused") if "--reused" in args else len(args)
+            (man, feed, *archives), reused = args[:at], args[at + 1:]
+            ids = [p["content_id"] for p in json.loads(Path(man).read_bytes()).get("packs", [])]
+            given = [Path(a).name.removeprefix("pack-").removesuffix(".7z") for a in archives]
+            runs.append((Path(man).name, Path(feed).name, sorted(given), sorted(reused)))
+            bad = sorted(given + reused) != sorted(ids)
+            return subprocess.CompletedProcess(cmd, int(bad), "", "pack coverage" if bad else "")
         with mock.patch.dict(os.environ, {gr.VALIDATOR_ENV: exe}), mock.patch.object(subprocess, "run", run):
+            yield runs
+
+    def test_one_validator_run_gives_new_packs_and_names_reused_ones(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        with self.validator() as runs:
             self.publish(out2, "1.1.0", PackGh(), skip_launcher_validation=False)
         packs = json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"]
-        (new,) = [p for p in packs if "/v1.1.0/" in p["archive"]["url"]]
-        reused = sorted(p["content_id"] for p in packs if p is not new)
+        (new,) = [p["content_id"] for p in packs if "/v1.1.0/" in p["archive"]["url"]]
+        reused = sorted(p["content_id"] for p in packs if p["content_id"] != new)
         self.assertEqual(len(reused), 4)
-        self.assertEqual(len(runs), 2)  # before the upload, and on the assets downloaded back
-        for argv in runs:
-            self.assertEqual([Path(a).name for a in argv[:3]],
-                             [pr.CATALOG_MANIFEST, pr.FEED, pr.pack_asset_name(new["content_id"])])
-            self.assertEqual(argv[3::2], ["--reused"] * 4)
-            self.assertEqual(sorted(argv[4::2]), reused)
+        # before the upload, and on the assets downloaded back
+        self.assertEqual(runs, [(pr.CATALOG_MANIFEST, pr.FEED, [new], reused)] * 2)
+
+    def shared(self, out):
+        self.cfg["catalog"].update(feed_url=FEED_URL, feed_repo=FEED_REPO, feed_tag=FEED_TAG)
+        return SharedGh(feed=None, published=(out / pr.CATALOG_MANIFEST).read_bytes())
+
+    def test_the_shared_feed_check_names_every_pack_reused(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        gh = self.shared(out2)
+        with self.validator() as runs:
+            self.assertTrue(gr.publish_feed(self.cfg, "1.1.0", out2, gh=gh, log=lambda *_: None))
+        ids = sorted(p["content_id"] for p in json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"])
+        self.assertEqual(len(ids), 5)
+        self.assertEqual(runs, [(pr.CATALOG_MANIFEST, pr.FEED, [], ids)])
+
+    def test_a_launcher_minimum_below_packs_is_not_put_in_the_shared_feed(self):
+        _, text, out = self.main("1.0.0")
+        man = json.loads((out / pr.CATALOG_MANIFEST).read_bytes())
+        man["min_launcher_version"] = "0.1.9"
+        (out / pr.CATALOG_MANIFEST).write_bytes(pr.json_bytes(man, compact=True))
+        gh = self.shared(out)
+        with self.assertRaisesRegex(gr.PublishFailed, f"min_launcher_version {pr.LAUNCHER_PACKS} or later"):
+            gr.publish_feed(self.cfg, "1.0.0", out, gh=gh, log=lambda *_: None)
+        self.assertEqual(gh.calls, [])
 
     def test_a_launcher_minimum_below_packs_is_not_published(self):
         _, text, out = self.main("1.0.0")

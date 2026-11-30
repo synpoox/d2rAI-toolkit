@@ -244,7 +244,7 @@ def launcher_validation(manifest: Path, feed: Path, archives=(), reused=()) -> l
     if not exe:
         return []
     try:
-        args = [*map(str, archives), *(x for c in reused for x in ("--reused", c))]
+        args = [*map(str, archives), *(["--reused", *reused] if reused else [])]  # one --reused, then every id
         r = subprocess.run([exe, str(manifest), str(feed), *args], capture_output=True, text=True, errors="replace")
     except OSError as e:
         return [f"{VALIDATOR_ENV} ({exe}) does not run: {e}"]
@@ -487,6 +487,9 @@ def publish_feed(cfg: dict, version: str, dist, dry_run=False, gh=gh_runner, log
     rid = man.get("release_id")
     if rid != f"{man.get('product_id')}-{version}":
         raise PublishFailed(f"{pr.CATALOG_MANIFEST} is {rid!r}, not version {version}")
+    packed = man.get("schema_version") == pr.PACK_SCHEMA
+    if packed and (old := pr.launcher_packs_problems(man.get("min_launcher_version"))):
+        raise PublishFailed(f"refusing to publish the shared feed: {old[0]}")
     again = f"run github_release.py {version} --feed {dist} again"
 
     def fetch(release, owner, name, dest):

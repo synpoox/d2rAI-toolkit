@@ -375,8 +375,10 @@ release that published it, even several releases back. Wire format: the launcher
 (manifest `schema_version: 4`; the feed stays schema 3). It is opt-in: without `packs.fallback` the output is schema 3,
 byte for byte as before. **Do not publish a schema-4 release before a launcher that reads it has shipped and the
 owner has approved**: older launchers show "update the launcher" for that product. Pack mode needs
-`catalog.min_launcher_version` 0.1.10 or later (`LAUNCHER_PACKS`, the first launcher that installs packs; contract
-fixtures in `tests/fixtures/launcher-packs/`): with it missing or lower, packaging and publishing refuse.
+`catalog.min_launcher_version` 0.2.0 or later (`LAUNCHER_PACKS`, the first launcher that installs packs; the contract
+fixtures in `tests/fixtures/launcher-packs/` use 0.1.0 and are not releases): with it missing or lower, packaging and
+publishing (`--assets` and `--feed`) refuse. A `validate-release` built from a launcher older than 0.2.0 refuses a 0.2.0
+minimum, so `--skip-launcher-validation` is needed only until launcher 0.2.0 is released.
 
 ```toml
 [packs]
@@ -432,7 +434,7 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   rerun a pack already uploaded with the same size and digest is kept, and a broken one (half uploaded) is deleted from
   that unpublished draft and uploaded again. After the upload the new packs are checked by the draft's size and digest
   against `dist/` (one without a digest is downloaded back), the other assets are downloaded back and checked,
-  `validate-release` runs once for the release (the manifest, the feed, every new pack and `--reused <content_id>` for each other pack), and only then is the release made public, which moves the feed. The dry run prints the new and reused packs and the upload bytes.
+  `validate-release` runs once for the release (the manifest, the feed, every new pack, then one `--reused` followed by every other pack's content_id), and only then is the release made public, which moves the feed. The dry run prints the new and reused packs and the upload bytes.
 - **Disk.** Packs are built straight from the staged folder through 7-Zip list files; nothing is copied per pack.
   A pack-only run reads the folder it is given in place (with `release/stage.py`, its `.stage-mod/` copy), so peak use
   is one unpacked copy plus the new packs (at most the compressed size); `packs.complete_archive` or `--nexus` adds the
