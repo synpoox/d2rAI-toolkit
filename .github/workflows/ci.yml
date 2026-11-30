@@ -17,7 +17,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: 7-Zip (the release tests build real packs and archives with it; they skip without it)
-        run: sudo apt-get install -y -qq 7zip
+        run: |
+          sudo apt-get install -y -qq 7zip
+          python -c "import sys; sys.path.insert(0, 'release'); import package_release as p; print('7-Zip for the real-7z tests:', p.find_7z())"
       - name: Unit tests
         run: python -m unittest discover tests
       - name: Context budgets and paired static benchmark

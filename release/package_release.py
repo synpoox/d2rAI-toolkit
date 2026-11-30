@@ -51,7 +51,9 @@ asset without a digest); otherwise it is built for this tag. No complete 7z and
 no downloader-manifest.json unless packs.complete_archive. --dry-run prints the pack table and writes nothing.
 
 Nothing else goes in: no test harness files, saves or logs (the run stops if one is in the folder; the patterns are
-package.forbidden in the config). The folder you give is never changed: it is copied to dist/stage/ first.
+package.forbidden in the config). The folder you give is never changed: it is copied to dist/stage/ first, except in
+a pack-only run of a folder named mod.folder without --plugin, --game-extract, --nexus or links in it, with --out
+outside it, which only reads it.
 
   py -3 release/package_release.py --mod-dir path/to/MyMod --version 1.0.0 [--config release.toml]
         [--plugin build/mymod-core.dll [--plugin-version 1.0.0]] [--game-extract DIR] [--incomplete] [--nexus] [--out dist]
@@ -70,6 +72,7 @@ import copy
 import datetime
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -459,10 +462,11 @@ def _release_by_tag(owner, repo, tag, opener, releases) -> dict:
         headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         # shortcut: without a token, 60 calls an hour per IP (one per referenced tag); set GH_TOKEN on the build job
-        if token:
-            headers["Authorization"] = f"Bearer {token}"  # only to api.github.com, never logged
+        req = urllib.request.Request(api, headers=headers)
+        if token:  # only to api.github.com, never logged; unredirected: urllib passes other headers on to any redirect
+            req.add_unredirected_header("Authorization", f"Bearer {token}")
         try:
-            with (opener or urllib.request.urlopen)(urllib.request.Request(api, headers=headers), timeout=60) as r:
+            with (opener or urllib.request.urlopen)(req, timeout=60) as r:
                 releases[key] = json.loads(r.read())
         except urllib.error.HTTPError as e:
             if e.code != 404:
@@ -480,9 +484,11 @@ def asset_problem(url, size, sha, opener=None, full=True, releases=None) -> str:
     A GitHub release asset is checked through the release API (one call per tag, memo in `releases`): the release is
     public and has an asset of that name in state "uploaded" with that size and digest "sha256:<sha>". Only an asset
     without a digest (older uploads) or on another host is downloaded and hashed in full, and only when `full`;
-    otherwise its size (from the API, or the Content-Length) is enough, for a caller that has hashed it before."""
+    otherwise its size (from the API, or the Content-Length) is enough, for a caller that has hashed it before. A
+    download that fails with anything but HTTP 404 / 410 (5xx, timeout, no network) is a RuntimeError, as in the API."""
     if not isinstance(size, int) or not isinstance(sha, str) or url_problem(url):
         return f"{url!r}: no usable url / size / sha256"
+    import urllib.error
     import urllib.parse
     import urllib.request
     from github_release import USER_AGENT
@@ -513,8 +519,12 @@ def asset_problem(url, size, sha, opener=None, full=True, releases=None) -> str:
                 h.update(chunk)
                 if n > size:
                     return f"{url}: more than {size} B"
-    except (OSError, ValueError) as e:
-        return f"{url}: {e}"
+    except urllib.error.HTTPError as e:
+        if e.code not in (404, 410):  # only a definite "not there" may make the caller build the pack again
+            raise RuntimeError(f"{url}: HTTP {e.code} {e.reason}: cannot tell whether the asset is there; retry")
+        return f"{url}: HTTP {e.code} {e.reason}"
+    except (OSError, ValueError, http.client.HTTPException) as e:  # HTTPException: IncompleteRead mid-body and the like
+        raise RuntimeError(f"{url}: {e}: cannot tell whether the asset is there; retry")
     if n != size or h.hexdigest() != sha:
         return f"{url}: {n} B with sha256 {h.hexdigest()}, the manifest says {size} B with {sha}"
     return ""
@@ -1382,10 +1392,20 @@ def main(argv=None) -> int:
     elif cfg["catalog"]["product_id"]:
         print("note: --incomplete: no release-manifest.json or feed.json (schema 3) for the launcher")
 
+    if packs_on and not a.dry_run and earlier_packs(earlier, f"mods/{folder}") and \
+            not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
+        print("warning: no GH_TOKEN or GITHUB_TOKEN: a private repository's earlier packs look absent and are built again")
     out = a.out or Path(pkg["dist"])
+    if Path(a.mod_dir).resolve().is_relative_to((out / "stage").resolve()):
+        print(f"error: {a.mod_dir} is inside {out / 'stage'}, which this run empties and removes: copy it elsewhere first")
+        return 1
     out.mkdir(parents=True, exist_ok=True)
-    # a dry run reads the mod folder itself when staging would change nothing: no copy of the whole mod
-    plain = a.dry_run and not a.plugin and not a.game_extract and \
+    whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
+    # the mod folder is read in place when staging would change nothing and nothing writes to the tree (the complete
+    # 7z sets mtimes, the Nexus 7z adds a file): a dry run, or a pack-only run of a folder named mod.folder
+    reads_only = a.dry_run or (not whole and not a.nexus and Path(a.mod_dir).name == folder
+                               and not out.resolve().is_relative_to(Path(a.mod_dir).resolve()))
+    plain = reads_only and not a.plugin and not a.game_extract and \
         not any(p.is_symlink() or p.is_junction() for p in Path(a.mod_dir).rglob("*"))  # the copy follows links
     mod = Path(a.mod_dir) if plain else stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])
     if a.game_extract:
@@ -1399,7 +1419,6 @@ def main(argv=None) -> int:
         return 1
 
     complete = not a.incomplete
-    whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
     if not a.dry_run:
         for old in [*out.glob(f"{folder}-*.7z"), *out.glob("pack-*.7z"),
                     *(out / n for n in (CATALOG_MANIFEST, FEED, DOWNLOADER_MANIFEST, "SHA256SUMS"))]:
@@ -1471,7 +1490,7 @@ def main(argv=None) -> int:
     summed = assets if catalog else [*sums, man_path, notes]
     (out / "SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.name}\n" for p in summed),
                                     encoding="utf-8", newline="\n")
-    shutil.rmtree(out / "stage")
+    shutil.rmtree(out / "stage", ignore_errors=True)  # none when the mod folder was read in place
     if packs_on:
         print(pack_report(rows, sum(p.stat().st_size for p in assets if p not in new_packs)))
     print(f"{seven_path.name if whole else 'packs'}: {len(files)} files, {sum(f['size'] for f in files) / 1e6:.0f} MB unpacked"
