@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import unittest
 import urllib.error
 import urllib.request
@@ -390,13 +391,14 @@ class OtherHostTests(unittest.TestCase):
 
 class MainBase(PackBase):
     """package_release.py main() in pack mode, in process, so the download opener is the fake host."""
+    min_launcher = pr.LAUNCHER_PACKS
 
     def config(self, **packs):
         groups = "".join(f'[[packs.groups]]\nname = "{g["name"]}"\npaths = {json.dumps(g["paths"])}\n' for g in GROUPS)
         extra = "".join(f"{k} = {json.dumps(v)}\n" for k, v in packs.items())
         p = self.tmp / "release.toml"
         p.write_text(f'[repos]\ngithub = "someone/my-mod"\n[package]\npreserve = ["{TOML}", "{FILTER}"]\n'
-                     f'[catalog]\nproduct_id = "mymod"\ngame_exe = "{self.exe.as_posix()}"\n'
+                     f'[catalog]\nproduct_id = "mymod"\nmin_launcher_version = "{self.min_launcher}"\ngame_exe = "{self.exe.as_posix()}"\n'
                      f'loader_files = [{{path = "{self.loader.as_posix()}"}}]\n'
                      f'required_settings = [{{file = "{TOML}", key = "d2rcore.save_format.mode", value = "extended"}}]\n'
                      f'[packs]\nfallback = "core"\n{extra}{groups}'.replace("True", "true").replace("False", "false"),
@@ -546,6 +548,14 @@ class PackageMainTests(MainBase):
             self.assertEqual(pr.archive_entries(pack), pr.archive_entries(outs[1] / pack.name), pack.name)
         self.assertEqual(tree(), before)  # the source read in place is untouched: paths, mtimes and bytes
 
+    def test_a_launcher_minimum_below_packs_is_refused(self):
+        for low in ("0.1.9", ""):
+            self.min_launcher = low
+            code, text, out = self.main("1.0.0")
+            self.assertEqual(code, 1, text)
+            self.assertIn(f"min_launcher_version {pr.LAUNCHER_PACKS} or later", text)
+            self.assertFalse(out.exists())
+
     def test_dry_run_needs_pack_mode(self):
         code, text, _ = self.main("1.0.0", None, "--incomplete", "--dry-run")
         self.assertEqual(code, 1)
@@ -591,7 +601,8 @@ class PackPublishTests(MainBase):
     def publish(self, out, version, gh, **kw):
         log = []
         with mock.patch.object(urllib.request, "urlopen", self.served):
-            gr.publish_assets(self.cfg, version, out, gh=gh, log=log.append, skip_launcher_validation=True, **kw)
+            kw.setdefault("skip_launcher_validation", True)
+            gr.publish_assets(self.cfg, version, out, gh=gh, log=log.append, **kw)
         return log
 
     def two_releases(self, data2):
@@ -674,6 +685,39 @@ class PackPublishTests(MainBase):
         self.assertEqual([c[3] for c in gh.calls if c[:2] == ["release", "delete-asset"]], [pack.name])
         self.assertEqual(gh.uploaded[pack.name], pack.read_bytes())
         self.assertLess(gh.verbs().index("release delete-asset"), gh.verbs().index("release upload"))
+
+    def test_one_validator_run_gives_new_packs_and_names_reused_ones(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        exe, runs, real = str(self.tmp / "validate-release"), [], subprocess.run
+
+        def run(cmd, *a, **k):  # the fake validator records its argv; 7-Zip still runs
+            if cmd[0] != exe:
+                return real(cmd, *a, **k)
+            runs.append(cmd[1:])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.dict(os.environ, {gr.VALIDATOR_ENV: exe}), mock.patch.object(subprocess, "run", run):
+            self.publish(out2, "1.1.0", PackGh(), skip_launcher_validation=False)
+        packs = json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"]
+        (new,) = [p for p in packs if "/v1.1.0/" in p["archive"]["url"]]
+        reused = sorted(p["content_id"] for p in packs if p is not new)
+        self.assertEqual(len(reused), 4)
+        self.assertEqual(len(runs), 2)  # before the upload, and on the assets downloaded back
+        for argv in runs:
+            self.assertEqual([Path(a).name for a in argv[:3]],
+                             [pr.CATALOG_MANIFEST, pr.FEED, pr.pack_asset_name(new["content_id"])])
+            self.assertEqual(argv[3::2], ["--reused"] * 4)
+            self.assertEqual(sorted(argv[4::2]), reused)
+
+    def test_a_launcher_minimum_below_packs_is_not_published(self):
+        _, text, out = self.main("1.0.0")
+        for low in ("0.1.9", None):
+            man = json.loads((out / pr.CATALOG_MANIFEST).read_bytes())
+            man["min_launcher_version"] = low
+            (out / pr.CATALOG_MANIFEST).write_bytes(pr.json_bytes(man, compact=True))
+            gh = PackGh()
+            with self.assertRaisesRegex(gr.PublishFailed, f"min_launcher_version {pr.LAUNCHER_PACKS} or later"):
+                self.publish(out, "1.0.0", gh)
+            self.assertEqual(gh.calls, [])
 
     def test_dry_run_reports_upload_bytes(self):
         _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})

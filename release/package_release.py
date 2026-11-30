@@ -102,6 +102,18 @@ PACK_SCHEMA = 4  # the manifest in pack mode ([packs]): the launcher's docs/spec
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 # The first launcher that parses saves.save_format_version and saves.unnumbered_compatible_releases (launcher #290)
 LAUNCHER_SAVE_FORMAT = "0.1.9"
+# The first launcher that installs schema 4 (packs): the pack contract, tests/fixtures/launcher-packs/ and
+# docs/release.md "Pack mode". A pack manifest with a lower minimum reaches older launchers as a broken release.
+LAUNCHER_PACKS = "0.1.10"
+
+
+def launcher_packs_problems(minimum) -> list:
+    """[] when min_launcher_version is at least LAUNCHER_PACKS, else the pack-mode refusal."""
+    m = str(minimum or "")
+    if VERSION_RE.fullmatch(m) and tuple(map(int, m.split("."))) >= tuple(map(int, LAUNCHER_PACKS.split("."))):
+        return []
+    return [f"pack mode needs catalog.min_launcher_version {LAUNCHER_PACKS} or later, not {minimum!r}: "
+            "older launchers cannot install packs"]
 LOADER_PAGE = "https://d2rloader.net/download.html"  # the launcher links here; schema 3 carries no installer pin
 
 FORBIDDEN = re.compile("|".join(f"(?:{p})" for p in release_config.DEFAULT_FORBIDDEN), re.I)
@@ -1392,6 +1404,9 @@ def main(argv=None) -> int:
     packs_on = catalog and bool(cfg["packs"]["fallback"])  # schema 4: content-addressed packs
     if a.dry_run and not packs_on:
         print("error: --dry-run is for pack mode: set packs.fallback (and catalog.product_id; not with --incomplete)")
+        return 1
+    if packs_on and (old := launcher_packs_problems(cfg["catalog"]["min_launcher_version"])):
+        print("error: " + old[0])
         return 1
     builds = []
     if catalog:
