@@ -1,0 +1,458 @@
+"""Schema 4 for the Resurrected launcher: content-addressed packs from release/package_release.py ([packs]), their
+validation against the launcher's shared fixtures (tests/fixtures/launcher-packs/, copied from the commit in its
+SOURCE), reuse across releases, and the publish order of github_release.py --assets with a fake gh and a fake
+download opener. No network. Run: python -m unittest discover tests"""
+import contextlib
+import io
+import json
+import re
+import shutil
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from test_release_catalog import FILTER, TOML, CatalogBase, FakeGh  # also puts release/ on sys.path
+from test_release_support import make_mod, needs_7z
+
+import github_release as gr  # noqa: E402
+import package_release as pr  # noqa: E402
+import release_config  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "launcher-packs"
+# Rules whose toolkit message predates schema 4 (schema 3's own checks); every other rule id is in its message.
+OLD_MESSAGES = {"duplicate-path": "duplicate path (ignoring case)", "unsafe-path": ". or .. component",
+                "archive-totals": "archive.total_size"}
+DATA = {"global/excel/armor.txt": b"armor\n", "global/tiles/act1/town.ds1": b"L1" * 300,
+        "global/tiles/act2/town.ds1": b"L2" * 200, "hd/env/act1/town.texture": b"T1" * 900,
+        "hd/env/act2/town.texture": b"T2" * 700, "hd/env/shared/rock.texture": b"R" * 1000, "empty.json": b""}
+GROUPS = [{"name": "layouts", "paths": ["MyMod.mpq/data/global/tiles/"]},
+          {"name": "art-act1", "paths": ["MyMod.mpq/data/hd/env/act1/*"]},
+          {"name": "art-act2", "paths": ["MyMod.mpq/data/hd/env/act2/"]},
+          {"name": "art-shared", "paths": ["MyMod.mpq/data/hd/env/shared/"]}]
+
+
+def load(name):
+    return json.loads((FIXTURES / name).read_bytes())
+
+
+class LauncherFixtureTests(unittest.TestCase):
+    def test_source_names_the_launcher_commit(self):
+        repo, commit = (FIXTURES / "SOURCE").read_text("utf-8").split()
+        self.assertEqual(repo, "https://github.com/synpoox/resurrected-launcher")
+        self.assertRegex(commit, r"^[0-9a-f]{40}$")
+
+    def test_identity_vectors(self):
+        vectors = load("identity-vectors.json")
+        self.assertEqual(vectors["header"].encode(), pr.PACK_HEADER)
+        for v in vectors["vectors"]:
+            with self.subTest(v["name"]):
+                self.assertEqual(pr.content_id(v["files"]), v["content_id"])
+
+    def test_valid_manifests_pass(self):
+        for name in ("sequence-r1", "sequence-r2", "sequence-r3", "packs-and-archive"):
+            with self.subTest(name):
+                self.assertEqual(pr.catalog_problems(load(f"valid/{name}.json")), [])
+
+    def test_feed_pins_the_r3_manifest(self):
+        raw = (FIXTURES / "valid" / "sequence-r3.json").read_bytes()
+        self.assertEqual(pr.catalog_problems(json.loads(raw), load("valid/feed-sequence-r3.json"), raw), [])
+
+    def test_every_invalid_fixture_fails_on_its_rule(self):
+        paths = sorted((FIXTURES / "invalid").glob("*.json"))
+        self.assertEqual(len(paths), 21)
+        for p in paths:
+            rule = p.stem.split("_")[0]
+            with self.subTest(p.name):
+                problems = pr.catalog_problems(json.loads(p.read_bytes()))
+                self.assertTrue(any(OLD_MESSAGES.get(rule, f"{rule}:") in x for x in problems), problems)
+
+    def test_listings(self):
+        man = load("valid/sequence-r1.json")
+        for p in sorted((FIXTURES / "listings").glob("*.tsv")):
+            _, pack, case = p.stem.split(".")
+            index = [x["name"] for x in man["packs"]].index(pack)
+            files, folders, outside, top = {}, set(), [], None
+            for line in p.read_text("utf-8").splitlines():
+                if line.startswith("#") or not line:
+                    continue
+                kind, size, _, path = line.split("\t")
+                head, _, rel = path.partition("/")
+                top = top or head
+                if head != top or (rel and ".." in rel.split("/")):
+                    outside.append(path)
+                elif rel and kind == "D":
+                    folders.add(rel)
+                elif rel:
+                    files[rel] = int(size)
+            members = [f for f in man["files"] if f["pack"] == index]
+            with self.subTest(p.name):
+                problems = pr._archive_listing_problems((files, folders, outside, top), members, [], "Synth")
+                self.assertEqual(problems == [], case == "ok", problems)
+
+    def test_cross_release_references(self):
+        """r3 reuses r1's core and art-shared and r2's layouts by URL: exactly what the packager copies verbatim."""
+        r1, r2, r3 = (load(f"valid/sequence-{n}.json") for n in ("r1", "r2", "r3"))
+        prior = pr.earlier_packs([r2, r1], "mods/Synth")
+        for p in r3["packs"]:
+            if "/v1.2.0/" not in p["archive"]["url"]:
+                self.assertIn(p["archive"], prior[p["content_id"]], p["name"])
+        self.assertEqual(pr.earlier_packs([r1], "mods/Other"), {})  # never across an install_root change
+
+
+class GroupingTests(unittest.TestCase):
+    def files(self, *spec):
+        return [{"path": p, "size": s, "sha256": "a" * 64} for p, s in spec]
+
+    def cfg(self, **kw):
+        return {"fallback": "core", "groups": GROUPS, "budget": 1 << 30, **kw}
+
+    def test_first_match_then_fallback_each_file_once(self):
+        fs = self.files(("MyMod.mpq/data/global/tiles/a.ds1", 1), ("MyMod.mpq/data/hd/env/act1/x/y.texture", 2),
+                        ("MyMod.mpq/modinfo.json", 3), ("MyMod.mpq/data/hd/env/act2/z", 4))
+        groups = pr.group_files(fs, self.cfg(groups=[*GROUPS, {"name": "late", "paths": ["MyMod.mpq/"]}]))
+        self.assertEqual({n: [f["path"] for f in m] for n, m in groups}, {
+            "art-act1": ["MyMod.mpq/data/hd/env/act1/x/y.texture"], "art-act2": ["MyMod.mpq/data/hd/env/act2/z"],
+            "late": ["MyMod.mpq/modinfo.json"], "layouts": ["MyMod.mpq/data/global/tiles/a.ds1"]})
+        self.assertEqual(sorted(f["path"] for _, m in groups for f in m), sorted(f["path"] for f in fs))
+
+    def test_split_over_budget_in_path_order(self):
+        fs = self.files(("d/c", 40), ("d/a", 60), ("d/b", 50), ("d/e", 500), ("d/f", 1))
+        groups = pr.group_files(fs, self.cfg(groups=[], budget=100))
+        self.assertEqual([(n, [f["path"] for f in m]) for n, m in groups],
+                         [("core.1", ["d/a"]), ("core.2", ["d/b", "d/c"]), ("core.3", ["d/e"]), ("core.4", ["d/f"])])
+        self.assertEqual(groups, pr.group_files(list(reversed(fs)), self.cfg(groups=[], budget=100)))
+        self.assertEqual([n for n, _ in pr.group_files(fs, self.cfg(groups=[], budget=1000))], ["core"])
+
+    def test_config_rules(self):
+        cfg = release_config.defaults()
+        release_config.validate(cfg)  # off by default: legacy
+        for packs, why in (({"fallback": "core"}, "catalog.product_id"),
+                           ({"groups": GROUPS}, "needs packs.fallback")):
+            c = release_config.deep_merge(cfg, {"packs": packs})
+            with self.assertRaisesRegex(release_config.ConfigError, re.escape(why)):
+                release_config.validate(c)
+        cfg["catalog"]["product_id"] = "mymod"
+        for packs, why in (({"groups": [GROUPS[0], GROUPS[0]]}, "unique"),
+                           ({"fallback": "Core"}, "pack group name"),
+                           ({"groups": [{"name": "x", "paths": []}]}, "non-empty list"),
+                           ({"max_archive_size": 2 << 30}, "below 2 GiB"),
+                           ({"budget": 0}, "positive")):
+            c = release_config.deep_merge(cfg, {"packs": {"fallback": "core", **packs}})
+            with self.subTest(why), self.assertRaisesRegex(release_config.ConfigError, re.escape(why)):
+                release_config.validate(c)
+
+
+class Served:
+    """A fake download host: urlopen(request) for the assets "published" so far; 404 for anything else."""
+
+    def __init__(self):
+        self.assets, self.fetched = {}, []
+
+    def __call__(self, req, timeout=None):
+        url = req.full_url if isinstance(req, urllib.request.Request) else req
+        self.fetched.append(url)
+        if url not in self.assets:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        return io.BytesIO(self.assets[url])
+
+
+class PackBase(CatalogBase):
+    def setUp(self):
+        super().setUp()
+        self.cfg["packs"].update(fallback="core", groups=GROUPS)
+        release_config.validate(self.cfg)
+        self.served = Served()
+        self.log = []
+
+    def mod(self, version, data):
+        src = make_mod(self.tmp / f"src-{version}", "MyMod", data)
+        (src / FILTER).write_text("{}", encoding="utf-8")
+        return src
+
+    def release(self, version, data=None, earlier=()):
+        """Package `data` as `version` from a staged tree, publish its new packs to the fake host.
+        -> (manifest, {pack: state}, dist folder)."""
+        mod = pr.stage(self.mod(version, DATA if data is None else data), self.tmp / f"stage-{version}" / "MyMod")
+        out = self.tmp / f"dist-{version}"
+        out.mkdir()
+        files = pr.file_list(mod)
+        packs, pack_of, rows = pr.build_packs(self.cfg, version, mod, files, earlier, out, opener=self.served,
+                                              log=self.log.append)
+        man = pr.catalog_manifest(self.cfg, version, files, None, pr.empty_dirs(mod), [pr.game_build(self.cfg, self.exe)],
+                                  "Notes.", packs=packs, pack_of=pack_of)
+        self.assertEqual(pr.catalog_problems(man, packs_dir=out), [])
+        for p in out.glob("pack-*.7z"):
+            self.served.assets[pr.asset_url(self.cfg, version, p.name)] = p.read_bytes()
+        return man, {r[0]: r[5] for r in rows}, out
+
+
+@needs_7z
+class ReuseTests(PackBase):
+    def test_first_release_is_all_new_and_lists_exact_membership(self):
+        man, states, out = self.release("1.0.0")
+        self.assertEqual((man["schema_version"], "archive" in man), (4, False))
+        self.assertEqual(states, dict.fromkeys(["art-act1", "art-act2", "art-shared", "core", "layouts"], "new"))
+        self.assertEqual([p["name"] for p in man["packs"]], sorted(states))
+        for i, p in enumerate(man["packs"]):
+            members = {f["path"]: f["size"] for f in man["files"] if f["pack"] == i}
+            files, folders, outside, top = pr.archive_entries(out / pr.pack_asset_name(p["content_id"]))
+            self.assertEqual((files, outside, top), (members, [], "MyMod"), p["name"])
+            self.assertLessEqual(folders, {q[:j] for q in members for j in range(len(q)) if q[j] == "/"})
+            self.assertEqual(p["archive"]["url"], pr.asset_url(self.cfg, "1.0.0", pr.pack_asset_name(p["content_id"])))
+        core = man["packs"][[p["name"] for p in man["packs"]].index("core")]
+        self.assertIn("MyMod.mpq/data/empty.json", [f["path"] for f in man["files"] if man["packs"][f["pack"]] is core])
+        self.assertNotIn("empty_dirs", json.dumps(man["packs"]))
+        self.assertEqual(man["empty_dirs"], ["d2rloader/patches"])  # in no pack
+
+    def test_unchanged_inputs_reuse_every_pack_and_upload_nothing(self):
+        r1, _, _ = self.release("1.0.0")
+        r2, states, out = self.release("1.0.1", earlier=[r1])
+        self.assertEqual(set(states.values()), {"reused"})
+        self.assertEqual(list(out.iterdir()), [])
+        self.assertEqual(r2["packs"], r1["packs"])  # the archive objects verbatim
+
+    def test_identical_inputs_give_identical_content_ids(self):
+        a, _, _ = self.release("1.0.0")
+        b, _, _ = self.release("1.0.1")  # built again from scratch: archive bytes may differ, identities may not
+        self.assertEqual([p["content_id"] for p in a["packs"]], [p["content_id"] for p in b["packs"]])
+
+    def test_one_layout_edit_changes_only_its_pack(self):
+        r1, _, _ = self.release("1.0.0")
+        _, states, out = self.release("1.1.0", {**DATA, "global/tiles/act1/town.ds1": b"L1" * 301}, [r1])
+        self.assertEqual({n for n, s in states.items() if s == "new"}, {"layouts"})
+        self.assertEqual(len(list(out.glob("pack-*.7z"))), 1)
+
+    def test_art_change_changes_only_its_art_pack(self):
+        r1, _, _ = self.release("1.0.0")
+        _, states, _ = self.release("1.1.0", {**DATA, "hd/env/act1/town.texture": b"T1" * 901}, [r1])
+        self.assertEqual({n for n, s in states.items() if s == "new"}, {"art-act1"})
+
+    def test_additions_and_deletions(self):
+        r1, _, _ = self.release("1.0.0")
+        data = {**DATA, "hd/env/act2/well.texture": b"W" * 10}
+        del data["global/tiles/act2/town.ds1"]
+        r2, states, _ = self.release("1.1.0", data, [r1])
+        self.assertEqual({n for n, s in states.items() if s == "new"}, {"art-act2", "layouts"})
+        self.assertNotIn("MyMod.mpq/data/global/tiles/act2/town.ds1", [f["path"] for f in r2["files"]])
+        data = {**DATA, "hd/env/new-act/x.texture": b"X"}  # a file no rule names lands in the fallback
+        _, states, _ = self.release("1.2.0", data, [r1])
+        self.assertEqual({n for n, s in states.items() if s == "new"}, {"core"})
+
+    def test_shared_assets_survive_art_changes(self):
+        r1, _, _ = self.release("1.0.0")
+        r2, states, _ = self.release("1.1.0", {**DATA, "hd/env/act1/town.texture": b"x", "hd/env/act2/town.texture": b"y"},
+                                     [r1])
+        self.assertEqual(states["art-shared"], "reused")
+        same = lambda m: next(p for p in m["packs"] if p["name"] == "art-shared")  # noqa: E731
+        self.assertEqual(same(r2), same(r1))
+
+    def test_skipped_release_keeps_the_oldest_url(self):
+        """r1 -> r2 (layouts) -> r3 (art), r3 given only r2: core still points at r1's tag; layouts at r2's."""
+        r1, _, _ = self.release("1.0.0")
+        r2, _, _ = self.release("1.1.0", {**DATA, "global/tiles/act1/town.ds1": b"new"}, [r1])
+        r3, states, _ = self.release("1.2.0", {**DATA, "global/tiles/act1/town.ds1": b"new",
+                                               "hd/env/act1/town.texture": b"art"}, [r2])
+        urls = {p["name"]: p["archive"]["url"] for p in r3["packs"]}
+        self.assertIn("/v1.0.0/", urls["core"])
+        self.assertIn("/v1.1.0/", urls["layouts"])
+        self.assertIn("/v1.2.0/", urls["art-act1"])
+        self.assertEqual(states["art-act1"], "new")
+
+    def test_missing_or_corrupt_prior_asset_is_rebuilt_for_this_tag(self):
+        r1, _, _ = self.release("1.0.0")
+        layouts = next(p for p in r1["packs"] if p["name"] == "layouts")
+        core = next(p for p in r1["packs"] if p["name"] == "core")
+        del self.served.assets[layouts["archive"]["url"]]
+        self.served.assets[core["archive"]["url"]] += b"x"
+        r2, states, out = self.release("1.0.1", earlier=[r1])
+        self.assertEqual({n for n, s in states.items() if s == "new"}, {"core", "layouts"})
+        again = {p["name"]: p for p in r2["packs"]}
+        self.assertEqual(again["layouts"]["content_id"], layouts["content_id"])  # same content, new URL on this tag
+        self.assertIn("/v1.0.1/", again["layouts"]["archive"]["url"])
+        self.assertEqual(len(self.log), 2)
+
+    def test_oversize_pack_fails(self):
+        self.cfg["packs"]["max_archive_size"] = 100
+        mod = pr.stage(self.mod("1.0.0", DATA), self.tmp / "st" / "MyMod")
+        out = self.tmp / "out"
+        out.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "lower packs.budget"):
+            pr.build_packs(self.cfg, "1.0.0", mod, pr.file_list(mod), [], out)
+        self.assertEqual(list(out.glob("pack-*.7z")), [])
+
+    def test_unsafe_paths_and_duplicate_membership_are_refused(self):
+        man, _, out = self.release("1.0.0")
+        bad = json.loads(json.dumps(man))
+        bad["files"][0]["path"] = "../escape.txt"
+        self.assertTrue(any(".." in p for p in pr.catalog_problems(bad)))
+        bad = json.loads(json.dumps(man))
+        bad["files"].append({**bad["files"][0], "pack": (bad["files"][0]["pack"] + 1) % len(bad["packs"])})
+        problems = pr.catalog_problems(bad)
+        self.assertTrue(any("duplicate path" in p for p in problems), problems)
+        bad = json.loads(json.dumps(man))
+        bad["files"][0]["pack"] = (bad["files"][0]["pack"] + 1) % len(bad["packs"])  # moved: identities no longer match
+        self.assertTrue(any(p.startswith("content-id-mismatch") for p in pr.catalog_problems(bad, packs_dir=out)))
+
+    def test_a_pack_archive_must_hold_exactly_its_members(self):
+        man, _, out = self.release("1.0.0")
+        layouts = next(p for p in man["packs"] if p["name"] == "layouts")
+        art = next(p for p in man["packs"] if p["name"] == "art-act1")
+        swap = out / pr.pack_asset_name(layouts["content_id"])
+        shutil.copyfile(out / pr.pack_asset_name(art["content_id"]), swap)
+        layouts["archive"].update(size=swap.stat().st_size, sha256=pr.sha256(swap))  # right bytes, wrong entries
+        problems = pr.catalog_problems(man, packs_dir=out)
+        self.assertTrue(any("which files does not list" in p for p in problems), problems)
+
+
+class MainBase(PackBase):
+    """package_release.py main() in pack mode, in process, so the download opener is the fake host."""
+
+    def config(self, **packs):
+        groups = "".join(f'[[packs.groups]]\nname = "{g["name"]}"\npaths = {json.dumps(g["paths"])}\n' for g in GROUPS)
+        extra = "".join(f"{k} = {json.dumps(v)}\n" for k, v in packs.items())
+        p = self.tmp / "release.toml"
+        p.write_text(f'[repos]\ngithub = "someone/my-mod"\n[package]\npreserve = ["{TOML}", "{FILTER}"]\n'
+                     f'[catalog]\nproduct_id = "mymod"\ngame_exe = "{self.exe.as_posix()}"\n'
+                     f'loader_files = [{{path = "{self.loader.as_posix()}"}}]\n'
+                     f'required_settings = [{{file = "{TOML}", key = "d2rcore.save_format.mode", value = "extended"}}]\n'
+                     f'[packs]\nfallback = "core"\n{extra}{groups}'.replace("True", "true").replace("False", "false"),
+                     encoding="utf-8")
+        notes = self.tmp / "notes.md"
+        notes.write_text("Patch notes.\n", encoding="utf-8")
+        return ["--config", str(p), "--notes", str(notes)]
+
+    def main(self, version, data=None, *args, **packs):
+        out = self.tmp / f"dist-{version}"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), mock.patch.object(urllib.request, "urlopen", self.served):
+            code = pr.main([*self.config(**packs), "--mod-dir", str(self.mod(version, DATA if data is None else data)),
+                            "--version", version, "--out", str(out), *args])
+        return code, buf.getvalue(), out
+
+    def publish_to_host(self, out, version):
+        for p in out.glob("pack-*.7z"):
+            self.served.assets[pr.asset_url(self.cfg, version, p.name)] = p.read_bytes()
+        self.served.assets[pr.asset_url(self.cfg, version, pr.CATALOG_MANIFEST)] = (out / pr.CATALOG_MANIFEST).read_bytes()
+
+
+@needs_7z
+class PackageMainTests(MainBase):
+    def test_pack_only_release(self):
+        code, text, out = self.main("1.0.0")
+        self.assertEqual(code, 0, text)
+        man_bytes = (out / pr.CATALOG_MANIFEST).read_bytes()
+        man = json.loads(man_bytes)
+        packs = sorted(pr.pack_asset_name(p["content_id"]) for p in man["packs"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()),
+                         sorted([*packs, "RELEASE_NOTES-1.0.0.md", "SHA256SUMS", "feed.json", "release-manifest.json"]))
+        self.assertEqual(set(gr.read_sums(out / "SHA256SUMS")), {*packs, "release-manifest.json", "feed.json"})
+        self.assertNotIn(b"\n ", man_bytes)  # compact JSON
+        self.assertEqual(gr.check_assets(out, "", None, None, packs), [])
+        self.assertIn("5 packs: 0 reused, 5 new; upload", text)
+
+    def test_complete_archive_is_an_option(self):
+        code, text, out = self.main("1.0.0", None, complete_archive=True)
+        self.assertEqual(code, 0, text)
+        man = json.loads((out / pr.CATALOG_MANIFEST).read_bytes())
+        self.assertEqual(man["archive"]["url"].rsplit("/", 1)[1], "MyMod-1.0.0.7z")
+        self.assertTrue((out / "MyMod-1.0.0.7z").is_file() and (out / "downloader-manifest.json").is_file())
+        self.assertIn("MyMod-1.0.0.7z", gr.read_sums(out / "SHA256SUMS"))
+
+    def test_dry_run_reports_and_writes_nothing(self):
+        code, text, out = self.main("1.0.0")
+        self.publish_to_host(out, "1.0.0")
+        code, text, dry = self.main("1.1.0", {**DATA, "global/tiles/act1/town.ds1": b"x"}, "--dry-run",
+                                    "--previous-manifest", str(out / pr.CATALOG_MANIFEST))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(list(dry.iterdir()), [])
+        self.assertRegex(text, r"layouts +[0-9a-f]{64} +2 +\d+ +- +new")
+        self.assertIn("5 packs: 4 reused, 1 new", text)
+        self.assertIn("1 unbuilt new packs", text)
+        self.assertIn("reuse (not verified: dry run)", text)
+
+    def test_dry_run_needs_pack_mode(self):
+        code, text, _ = self.main("1.0.0", None, "--incomplete", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("--dry-run is for pack mode", text)
+
+
+class PackGh(FakeGh):
+    """FakeGh whose `release view --json assets` lists what the draft holds."""
+
+    def __call__(self, args):
+        if args[:2] == ["release", "view"] and "assets" in args:
+            self.calls.append(args)
+            import subprocess
+            return subprocess.CompletedProcess(args, 0, "\n".join(self.uploaded), "")
+        return super().__call__(args)
+
+
+@needs_7z
+class PackPublishTests(MainBase):
+    def publish(self, out, version, gh, **kw):
+        log = []
+        with mock.patch.object(urllib.request, "urlopen", self.served):
+            gr.publish_assets(self.cfg, version, out, gh=gh, log=log.append, skip_launcher_validation=True, **kw)
+        return log
+
+    def two_releases(self, data2):
+        _, text, out1 = self.main("1.0.0")
+        self.publish_to_host(out1, "1.0.0")
+        code, text, out2 = self.main("1.1.0", data2, "--previous-manifest", str(out1 / pr.CATALOG_MANIFEST))
+        self.assertEqual(code, 0, text)
+        return out1, out2
+
+    def test_only_new_packs_are_uploaded_never_clobbered(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        gh = PackGh()
+        self.publish(out2, "1.1.0", gh)
+        uploads = [c for c in gh.calls if c[:2] == ["release", "upload"]]
+        self.assertEqual(len(uploads), 2)
+        self.assertNotIn("--clobber", uploads[0])
+        self.assertEqual([Path(p).name for p in uploads[0][3:uploads[0].index("-R")]],
+                         [p.name for p in out2.glob("pack-*.7z")])
+        self.assertEqual(gh.verbs()[-1], "release edit")  # public only after every check
+        reused = [p for p in json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"] if "/v1.0.0/" in p["archive"]["url"]]
+        self.assertEqual(len(reused), 4)
+        self.assertTrue(all(p["archive"]["url"] in self.served.fetched for p in reused))
+
+    def test_unchanged_release_uploads_no_pack(self):
+        _, out2 = self.two_releases(None)
+        self.assertEqual(list(out2.glob("pack-*.7z")), [])
+        gh = PackGh()
+        self.publish(out2, "1.1.0", gh)
+        uploads = [c for c in gh.calls if c[:2] == ["release", "upload"]]
+        self.assertEqual([[Path(p).name for p in c[3:c.index("-R")]] for c in uploads],
+                         [["release-manifest.json", "feed.json", "SHA256SUMS"]])
+
+    def test_a_missing_reused_asset_stops_before_any_upload(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        core = next(p for p in json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"] if p["name"] == "core")
+        del self.served.assets[core["archive"]["url"]]
+        gh = PackGh()
+        with self.assertRaisesRegex(gr.PublishFailed, "reused pack core is not available"):
+            self.publish(out2, "1.1.0", gh)
+        self.assertNotIn("release upload", gh.verbs())
+        self.assertNotIn("release edit", gh.verbs())
+
+    def test_a_draft_rerun_keeps_its_packs(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        gh = PackGh(existing="true")
+        gh.uploaded = {p.name: p.read_bytes() for p in out2.glob("pack-*.7z")}
+        self.publish(out2, "1.1.0", gh)
+        uploads = [c for c in gh.calls if c[:2] == ["release", "upload"]]
+        self.assertEqual(len(uploads), 1)  # only the manifest, feed and sums
+        self.assertIn("--clobber", uploads[0])
+
+    def test_dry_run_reports_upload_bytes(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        gh = PackGh()
+        log = self.publish(out2, "1.1.0", gh, dry_run=True)
+        self.assertTrue(any(line.startswith("packs: 1 new (1 to upload), 4 reused") for line in log), log)
+        self.assertNotIn("release upload", gh.verbs())
+
+
+if __name__ == "__main__":
+    unittest.main()

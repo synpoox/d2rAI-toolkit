@@ -132,3 +132,20 @@ feed_url = ""                              # the feed URL launchers read, e.g. "
 feed_repo = ""                             # the GitHub repository whose release holds the shared feed.json ...
 feed_tag = ""                              # ... and that release's tag (created once, by hand)
 # loader_save_format = {file = "d2rloader/config/d2rloader.toml", key = "...", value = "..."}   # optional
+
+# Schema 4 for the Resurrected launcher: content-addressed packs (docs/release.md "Content-addressed packs"). Off while
+# fallback is "". With it set (and [catalog] on), the release is split into 7z packs named by their content, and an
+# unchanged pack is reused from an earlier release instead of uploaded again. Do not publish schema 4 before a launcher
+# that reads it has shipped.
+[packs]
+fallback = ""                              # e.g. "core": the group of every file no pattern below matches
+groups = []                                # ordered rules, first match wins; for example:
+# [[packs.groups]]
+# name = "layouts"                         # stable group name: 1-60 of a-z 0-9 . _ -
+# paths = ["MyMod.mpq/data/global/tiles/"] # "dir/" = a path prefix; anything else is a glob (* also crosses /)
+# [[packs.groups]]
+# name = "art"
+# paths = ["MyMod.mpq/data/hd/*.texture", "MyMod.mpq/data/hd/*.model"]
+budget = 1073741824                        # uncompressed bytes per pack; a bigger group is split into name.1, name.2, ...
+max_archive_size = 1073741824              # a built 7z must stay below this (always below 2 GiB); else lower budget
+complete_archive = false                   # true: also build and publish the complete <folder>-<version>.7z

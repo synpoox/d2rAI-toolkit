@@ -232,6 +232,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="ship one more prebuilt plugin DLL and record its SHA-256 (and SOURCE) in the notes; repeatable")
     ap.add_argument("--notes", type=Path, metavar="FILE",
                     help="ship this player notes file instead of the changelog section (default: stage.notes, {version} filled in)")
+    ap.add_argument("--previous-manifest", action="append", default=[], metavar="SRC",
+                    help="passed to package_release.py: an earlier published release-manifest.json (file or https:// "
+                         "URL), repeatable; in pack mode its packs are reused")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="pack mode: stage and print package_release.py's pack report; nothing is written to --out and "
+                         "the changelog fragments stay")
     a = ap.parse_args(argv)
     a.game = a.game.resolve()  # package_release.py runs in the project folder: a relative path would point elsewhere
     root = a.root.resolve()
@@ -322,17 +328,21 @@ def package(a, root, out, config_path, cfg, work, version, section, text, fragme
                 cmd += ["--game-exe", str(exe)]  # [catalog] (schema 3) pins the game build from it
                 for x in a.extra_game_exe:
                     cmd += ["--game-exe", str(Path(x).resolve())]  # package_release runs in the project folder
+            for m in a.previous_manifest:  # a local file is resolved: package_release runs in the project folder
+                cmd += ["--previous-manifest", m if m.startswith("https://") else str(Path(m).resolve())]
+            if a.dry_run:
+                cmd.append("--dry-run")
             code = subprocess.run(cmd, cwd=root).returncode  # its relative paths (changelog, dist) are the project's
-            if not code:
+            if not code and not a.dry_run:
                 finish_notes(out, version, section)
         except ReleaseError as e:
             print(f"release: {e}", file=sys.stderr)
             code = 1
-        done = not code
+        done = not code and not a.dry_run  # a dry run leaves the changelog and the fragments as they were
     finally:
         if folded and not done:  # any failure or interruption leaves the changelog and the fragments as they were
             log.write_text(before, "utf-8", newline="\n")
-    if code:
+    if code or a.dry_run:
         return code
     for f in fragments:
         f.unlink()

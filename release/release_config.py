@@ -78,6 +78,13 @@ DEFAULTS = {
         "feed_repo": "",              # with feed_url: the GitHub repository whose release holds the shared feed.json ...
         "feed_tag": "",               # ... and that release's tag
     },
+    "packs": {                        # schema 4 for the launcher: content-addressed packs (package_release.py); off while fallback is ""
+        "fallback": "",               # the group of every file no [[packs.groups]] pattern matches; setting it turns pack mode on
+        "groups": [],                 # [{name, paths}] in order: a file joins the first group with a matching pattern
+        "budget": 1 << 30,            # uncompressed bytes per pack: a bigger group is split, in path order, into name.1, name.2, ...
+        "max_archive_size": 1 << 30,  # a built pack (and the complete archive) must stay below this; always below 2 GiB
+        "complete_archive": False,    # also build the complete <folder>-<version>.7z (manual installs); default pack-only
+    },
     "stage": {                        # release/stage.py: how the installed mod folder is laid out for the release
         "plugins": [],                # built plugin names (no .dll) copied into d2rloader/plugins/
         "plugin_build_dir": "plugin/build/Release",   # where those DLLs are built, relative to the project
@@ -171,6 +178,37 @@ def check_fragments(fragments, changelog, where="config"):
         raise ConfigError(f"{where}: repos.fragments {frag!r} is the changelog's own folder: use a folder of its own")
 
 
+PACK_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,59}")  # the manifest allows 64; 4 left for a split's ".NNN"
+MAX_GITHUB_ASSET = 2 << 30
+
+
+def check_packs(cfg: dict, where="config"):
+    """[packs]: pack mode needs [catalog], a fallback group, named groups with path patterns and sane size limits."""
+    p = cfg["packs"]
+    if not p["fallback"]:
+        if p["groups"]:
+            raise ConfigError(f"{where}: [[packs.groups]] needs packs.fallback, the group of every file no pattern matches")
+        return
+    if not cfg["catalog"]["product_id"]:
+        raise ConfigError(f"{where}: packs.fallback (pack mode, schema 4) needs catalog.product_id")
+    names = [g.get("name") if isinstance(g, dict) else None for g in p["groups"]]
+    for n in [*names, p["fallback"]]:
+        if not isinstance(n, str) or not PACK_NAME.fullmatch(n):
+            raise ConfigError(f"{where}: pack group name {n!r} must be 1-60 of a-z 0-9 . _ - starting with a letter or digit")
+    if len(set(names)) != len(names):
+        raise ConfigError(f"{where}: [[packs.groups]] names must be unique: {names}")
+    for g in p["groups"]:
+        if set(g) != {"name", "paths"} or not isinstance(g["paths"], list) or not g["paths"] or \
+                not all(isinstance(x, str) and x and not x.startswith("/") and "\\" not in x for x in g["paths"]):
+            raise ConfigError(f"{where}: [[packs.groups]] {g.get('name')!r} must be {{name, paths}} with a non-empty list of "
+                              "relative '/' patterns")
+    for k in ("budget", "max_archive_size"):
+        if type(p[k]) is not int or p[k] <= 0:
+            raise ConfigError(f"{where}: packs.{k} must be a positive number of bytes")
+    if p["max_archive_size"] >= MAX_GITHUB_ASSET:
+        raise ConfigError(f"{where}: packs.max_archive_size must stay below 2 GiB (GitHub's per-asset limit)")
+
+
 def validate(cfg: dict, where="config"):
     mod = cfg["mod"]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", str(mod["folder"])):
@@ -205,6 +243,7 @@ def validate(cfg: dict, where="config"):
                               "launcher's self-update); keep the feed in another repository")
     elif cat["feed_repo"] or cat["feed_tag"]:
         raise ConfigError(f"{where}: catalog.feed_repo and catalog.feed_tag need catalog.feed_url (the launchers' feed URL)")
+    check_packs(cfg, where)
     check_fragments(cfg["repos"]["fragments"], cfg["repos"]["changelog"], where)
     for p in cfg["stage"]["plugins"]:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", str(p)) or str(p).lower().endswith(".dll"):

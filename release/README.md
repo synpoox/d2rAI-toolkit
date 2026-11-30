@@ -9,7 +9,8 @@ stage.py               The project half of a release: folds changelog.d/ fragmen
                        writes the changelog section as the notes. Fragments go only after a successful run.
 changelog.py           Fragment folding and the `### <version> (<date>)` notes section (used by stage.py).
 package_release.py     Mod folder -> dist/: <Folder>-<v>.7z, downloader-manifest.json (schema 2), notes, SHA256SUMS;
-                       with [catalog] also release-manifest.json + feed.json (schema 3, the Resurrected launcher).
+                       with [catalog] also release-manifest.json + feed.json (schema 3, the Resurrected launcher);
+                       with [packs] content-addressed pack-<content_id>.7z files instead (schema 4), --dry-run for sizes.
                        Also importable: find_7z, write_7z, file_list, empty_dirs, forbidden_files, sha256.
 publish_release.py     publish | promote | list | gc | verify. Uploads only what the host lacks, to a dir: or sftp:// target.
 companions.py          Fetch a mod's community plugins pinned by SHA-256 (companions.example.json), overlay the project's

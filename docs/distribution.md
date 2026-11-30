@@ -57,7 +57,9 @@ To serve the 7z from GitHub instead, upload it as a release asset (the GitHub we
 dist/MyMod-<version>.7z`).
 
 - GitHub's limits: each release file must be under 2 GiB, up to 1000 files per release, and GitHub states no limit on
-  total size or bandwidth.
+  total size or bandwidth. A mod too big for one file, or too big to upload whole every update, can use
+  [content-addressed packs](release.md#content-addressed-packs-schema-4): each update uploads only the packs whose files
+  changed and reuses the rest from earlier releases.
 - A program can read the latest version without a key:
   `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` (unauthenticated calls are rate-limited per IP).
 - **Pros:** free, fast, permanent links, works with a public source repo.

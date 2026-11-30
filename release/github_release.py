@@ -200,14 +200,15 @@ def read_sums(path: Path) -> dict:
     return out
 
 
-def check_assets(folder: Path, archive: str, sevenzip=None, feed_path=None) -> list:
+def check_assets(folder: Path, archive: str, sevenzip=None, feed_path=None, packs=()) -> list:
     """Problems of the release assets in `folder`: each must match SHA256SUMS, the manifest and feed must pass every
     launcher rule (the 7z's listing included), and the launcher's own validator when VALIDATOR_ENV names one.
     `feed_path`: a shared catalog feed (catalog.feed_url), which is not one of the release's assets; default
-    folder/feed.json, an asset listed in SHA256SUMS."""
+    folder/feed.json, an asset listed in SHA256SUMS. Schema 4: `archive` may be "" (pack-only) and `packs` names this
+    release's new pack-<content_id>.7z assets, each checked against exactly its members."""
     import package_release as pr
     folder = Path(folder)
-    names = [archive, pr.CATALOG_MANIFEST] + ([] if feed_path else [pr.FEED])
+    names = [*([archive] if archive else []), *packs, pr.CATALOG_MANIFEST] + ([] if feed_path else [pr.FEED])
     feed_path = Path(feed_path or folder / pr.FEED)
     if not (folder / "SHA256SUMS").is_file():
         return [f"no SHA256SUMS in {folder}"]
@@ -225,9 +226,11 @@ def check_assets(folder: Path, archive: str, sevenzip=None, feed_path=None) -> l
         man, feed = json.loads(man_bytes), json.loads(feed_bytes)
     except ValueError as e:
         return bad + [f"not JSON: {e}"]
-    bad += pr.catalog_problems(man, feed, man_bytes, folder / archive, feed_bytes, sevenzip)
-    if not bad:
-        bad += launcher_validation(folder / pr.CATALOG_MANIFEST, feed_path, folder / archive)
+    bad += pr.catalog_problems(man, feed, man_bytes, folder / archive if archive else None, feed_bytes, sevenzip,
+                               folder if packs else None)
+    if not bad:  # the launcher's validator takes one archive: once with each newly built one
+        for a in [*([archive] if archive else []), *packs] or [None]:
+            bad += launcher_validation(folder / pr.CATALOG_MANIFEST, feed_path, folder / a if a else None)
     return bad
 
 
@@ -246,8 +249,9 @@ def launcher_validation(manifest: Path, feed: Path, archive: Path = None) -> lis
 
 def assets_body(cfg: dict, man: dict, archive: str) -> str:
     builds = ", ".join(g["build"] for g in man["compatibility"]["game_builds"])
-    return (f"{man['release_notes'].strip()}\n\n**Install or update:** in the Resurrected launcher, or unpack `{archive}` into your "
-            f"D2R `mods` folder.\n\nNeeds Diablo II: Resurrected {builds} and D2RLoader "
+    manual = f", or unpack `{archive}` into your D2R `mods` folder" if archive else ""  # a pack-only release: launcher only
+    return (f"{man['release_notes'].strip()}\n\n**Install or update:** in the Resurrected launcher{manual}."
+            f"\n\nNeeds Diablo II: Resurrected {builds} and D2RLoader "
             f"{', '.join(man['compatibility']['loader_versions'])} (https://d2rloader.net/download.html).\n")
 
 
@@ -265,7 +269,7 @@ def latest_tag(gh, repo):
 
 
 def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh=gh_runner, sevenzip=None, log=print,
-                   skip_launcher_validation=False, allow_older=False) -> str:
+                   skip_launcher_validation=False, allow_older=False, opener=None) -> str:
     """Publish dist/ (package_release.py with [catalog]) as the GitHub release v<version>, draft first:
     create the draft, upload the 7z, release-manifest.json, feed.json and SHA256SUMS, download them back and check them
     (SHA256SUMS, every launcher rule, $RESURRECTED_VALIDATE_RELEASE), and only then make it public and Latest, which
@@ -274,7 +278,11 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
     launcher's validator ($RESURRECTED_VALIDATE_RELEASE) unless skip_launcher_validation, and refuses a version older
     than the current Latest unless allow_older. The dry run makes the same read-only gh checks.
     With a shared catalog feed (catalog.feed_url) the release carries no feed.json: once it is public, publish_feed
-    merges it into the shared feed."""
+    merges it into the shared feed.
+    Schema 4 (packs): the new pack-<content_id>.7z assets go up without --clobber (a draft that already holds one keeps
+    it, and the download-back check proves its bytes); every reused pack (an asset of an earlier release) is downloaded
+    and checked against its size and sha256 before anything is uploaded, so the release and its feed never go public
+    while a referenced asset is missing. `opener`: replaces urllib's urlopen for those downloads (tests)."""
     import package_release as pr
     version, dist, repo = version.lstrip("v"), Path(dist), cfg["repos"]["github"]
     tag = pr.release_tag(version)
@@ -284,15 +292,21 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
     if not (dist / pr.CATALOG_MANIFEST).is_file():
         raise PublishFailed(f"no {dist / pr.CATALOG_MANIFEST}: package with [catalog] set (an --incomplete build has none)")
     man = json.loads((dist / pr.CATALOG_MANIFEST).read_bytes())
-    archive = str(man.get("archive", {}).get("url", "")).rsplit("/", 1)[-1]
-    if man.get("archive", {}).get("url") != pr.asset_url(cfg, version, archive):
-        raise PublishFailed(f"archive.url {man.get('archive', {}).get('url')!r} is not an asset of {repo} {tag}")
+    packed = man.get("schema_version") == pr.PACK_SCHEMA
+    archive = str((man.get("archive") or {}).get("url", "")).rsplit("/", 1)[-1]
+    if (man.get("archive") or not packed) and (man.get("archive") or {}).get("url") != pr.asset_url(cfg, version, archive):
+        raise PublishFailed(f"archive.url {(man.get('archive') or {}).get('url')!r} is not an asset of {repo} {tag}")
+    # schema 4: a pack on this tag is new and uploaded now; any other is reused from an earlier release and only verified
+    mine = lambda p: (p.get("archive") or {}).get("url") == pr.asset_url(cfg, version, pr.pack_asset_name(p.get("content_id")))  # noqa: E731
+    all_packs = [p for p in man.get("packs") or [] if isinstance(p, dict)] if packed else []
+    new = sorted(pr.pack_asset_name(p["content_id"]) for p in all_packs if mine(p))
+    reused = [p for p in all_packs if not mine(p)]
     if man.get("release_id") != f"{man.get('product_id')}-{version}":
         raise PublishFailed(f"{pr.CATALOG_MANIFEST} is {man.get('release_id')!r}, not version {version}")
     if not dry_run and not skip_launcher_validation and not os.environ.get(VALIDATOR_ENV):
         raise PublishFailed(f"set {VALIDATOR_ENV} to the launcher's validate-release executable (docs/release.md), or pass "
                             "--skip-launcher-validation")
-    problems = check_assets(dist, archive, sevenzip, feed_path)
+    problems = check_assets(dist, archive, sevenzip, feed_path, new)
     if problems:
         raise PublishFailed("refusing to publish:\n  " + "\n  ".join(problems[:40]))
     if not os.environ.get(VALIDATOR_ENV):
@@ -306,28 +320,47 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
     if latest and older_than(version, latest.lstrip("v")) and not allow_older:
         raise PublishFailed(f"{tag} is older than the current Latest {latest}; making it Latest moves {moved} back to "
                             "it. Pass --allow-older if that is meant")
-    assets = [str(dist / n) for n in (archive, *names)]
+    whole = [archive] if archive else []
+    assets = [str(dist / n) for n in (*whole, *names)]
+    # a pack asset is content-addressed and never replaced: upload only those the draft does not hold yet (a rerun)
+    held = set()
+    if new and seen.returncode == 0:
+        r = gh(["release", "view", tag, "-R", repo, "--json", "assets", "-q", ".assets[].name"])
+        held = set(r.stdout.split()) if r.returncode == 0 else set()
+    to_send = [n for n in new if n not in held]
     with tempfile.TemporaryDirectory() as tmp:
         body = Path(tmp) / "body.md"
         body.write_text(assets_body(cfg, man, archive), encoding="utf-8")
         # no --prerelease: releases/latest skips pre-releases; without catalog.feed_url it carries the launcher's feed
         create = ["release", "create", tag, "-R", repo, "--draft", "--title", f"{cfg['mod']['name']} {version}",
                   "--notes-file", str(body)] + (["--target", commit] if commit else [])
+        send_packs = ["release", "upload", tag, *[str(dist / n) for n in to_send], "-R", repo]  # no --clobber
         upload = ["release", "upload", tag, *assets, "-R", repo, "--clobber"]
         back = Path(tmp) / "back"
         download = ["release", "download", tag, "-R", repo, "-D", str(back),
-                    *[x for n in (archive, *names) for x in ("-p", n)]]
+                    *[x for n in (*whole, *new, *names) for x in ("-p", n)]]
         public = ["release", "edit", tag, "-R", repo, "--draft=false", "--latest"]
-        steps = ([] if seen.returncode == 0 else [create]) + [upload, download, public]
+        steps = ([] if seen.returncode == 0 else [create]) + ([send_packs] if to_send else []) + [upload, download, public]
         if dry_run:
             log(f"{tag}: " + ("an existing draft would be reused" if seen.returncode == 0 else "no release yet")
                 + f"; current Latest: {latest or 'none'}")
+            if packed:
+                up = sum((dist / n).stat().st_size for n in (*whole, *to_send, *names))
+                log(f"packs: {len(new)} new ({len(to_send)} to upload), {len(reused)} reused from earlier releases "
+                    f"({sum(p['archive']['size'] for p in reused)} B to download and verify first); upload {up} B")
             for c in steps:
                 log("would run: gh " + subprocess.list2cmdline(c))
             log(f"dry run: {dist} passes every check; nothing was sent")
             if shared:
                 publish_feed(cfg, version, dist, dry_run=True, gh=gh, log=log, allow_older=allow_older, release_public=False)
             return ""
+        for p in reused:  # every referenced asset must be there before anything points at this release
+            why = pr.asset_problem(p["archive"]["url"], p["archive"]["size"], p["archive"]["sha256"], opener)
+            if why:
+                raise PublishFailed(f"reused pack {p['name']} is not available: {why}\nnothing was uploaded; package "
+                                    "again (it builds the pack anew for this tag) and publish that")
+        if reused:
+            log(f"{tag}: {len(reused)} reused packs verified on their earlier releases")
 
         def run(args, what):
             r = gh(args)
@@ -341,10 +374,12 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
         else:
             run(create, "release create")
             log(f"{tag}: draft created on {repo}")
+        if to_send:
+            run(send_packs, "release upload (packs)")
         run(upload, "release upload")
-        log(f"{tag}: uploaded {len(assets)} assets; downloading them back")
+        log(f"{tag}: uploaded {len(assets) + len(to_send)} assets; downloading them back")
         run(download, "release download")
-        problems = check_assets(back, archive, sevenzip, feed_path)
+        problems = check_assets(back, archive, sevenzip, feed_path, new)
         if not problems and (back / "SHA256SUMS").read_bytes() != (dist / "SHA256SUMS").read_bytes():
             problems = ["the downloaded SHA256SUMS is not the one in dist/"]
         if problems:
