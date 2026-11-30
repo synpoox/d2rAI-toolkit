@@ -205,20 +205,28 @@ def drop_game_copies(mod: Path, extract: Path, data_dir: str, keep=()) -> int:
     return n
 
 
-def copied_from(out: Path, tree: Path):
-    """The real folder that a copy of `tree` following its links (copytree does) reads and that holds `out`, or None."""
-    out, seen, todo = out.resolve(), set(), [tree.resolve()]
+def copy_problem(out: Path, tree: Path):
+    """Why a copy of `tree` to `out` that follows links (copytree does) would never end, or None: `out` is inside a
+    folder the copy reads, or a link leads back to a folder the copy is already in."""
+    out, root = out.resolve(), tree.resolve()
+    todo = [(root, (root,))]  # (a real folder the copy reads, the real folders it is inside on the way there)
     while todo:
-        d = todo.pop()
-        if d in seen:  # a link back up the tree
-            continue
+        d, path = todo.pop()
         if out.is_relative_to(d):
-            return d
-        seen.add(d)
-        if d.is_dir():
-            with os.scandir(d) as it:
-                todo += [Path(e.path).resolve() if e.is_symlink() or e.is_junction() else Path(e.path)
-                         for e in it if e.is_dir()]
+            return f"--out {out} is inside {d}, which is copied from {root}: pick an output folder outside it"
+        if not d.is_dir():
+            continue
+        with os.scandir(d) as it:
+            for e in it:
+                if not e.is_dir():
+                    continue
+                p = Path(e.path)
+                if e.is_symlink() or e.is_junction():
+                    t = p.resolve()
+                    if any(c.is_relative_to(t) for c in path):
+                        return f"{p} links back to {t}, so the copy of {root} would never end: remove the link"
+                    p = t
+                todo.append((p, (*path, p)))
     return None
 
 
@@ -1416,10 +1424,9 @@ def main(argv=None) -> int:
     if Path(a.mod_dir).resolve().is_relative_to((out / "stage").resolve()):
         print(f"error: {a.mod_dir} is inside {out / 'stage'}, which this run empties and removes: copy it elsewhere first")
         return 1
-    held = copied_from(out, Path(a.mod_dir))  # the stage copy would copy itself without end
-    if held:
-        print(f"error: --out {out.resolve()} is inside {held}, which is copied from the mod folder "
-              f"{Path(a.mod_dir).resolve()}: pick an output folder outside it")
+    problem = copy_problem(out, Path(a.mod_dir))  # the stage copy would copy itself without end
+    if problem:
+        print(f"error: {problem}")
         return 1
     out.mkdir(parents=True, exist_ok=True)
     whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for

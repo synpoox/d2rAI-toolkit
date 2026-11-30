@@ -251,10 +251,9 @@ def main(argv: list[str] | None = None) -> int:
     out = (a.out or root / cfg["package"]["dist"]).resolve()
     copied = [root / "out" / "data", *([root / "generated" / "companions"] if cfg["stage"]["companions"] else [])]
     for src in copied:
-        held = pr.copied_from(out, src)  # the stage copy would copy itself without end
-        if held:
-            print(f"release: --out {out} is inside {held}, which is copied from {src.resolve()}: pick an output folder "
-                  "outside it", file=sys.stderr)
+        problem = pr.copy_problem(out, src)  # the stage copy would copy itself without end
+        if problem:
+            print(f"release: {problem}", file=sys.stderr)
             return 1
     try:
         return run(a, root, out, config_path, cfg)
