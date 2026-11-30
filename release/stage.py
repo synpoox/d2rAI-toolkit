@@ -248,6 +248,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"release: {e}", file=sys.stderr)
         return 1
     out = (a.out or root / cfg["package"]["dist"]).resolve()
+    copied = [root / "out" / "data", *([root / "generated" / "companions"] if cfg["stage"]["companions"] else [])]
+    for src in copied:
+        if out.is_relative_to(src.resolve()):  # the stage copy would copy itself without end
+            print(f"release: --out {out} is inside {src}, which is copied into it: pick an output folder outside it",
+                  file=sys.stderr)
+            return 1
     try:
         return run(a, root, out, config_path, cfg)
     except (cl.ChangelogError, ReleaseError, comp.CompanionError) as e:

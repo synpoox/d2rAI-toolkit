@@ -1399,12 +1399,14 @@ def main(argv=None) -> int:
     if Path(a.mod_dir).resolve().is_relative_to((out / "stage").resolve()):
         print(f"error: {a.mod_dir} is inside {out / 'stage'}, which this run empties and removes: copy it elsewhere first")
         return 1
+    if out.resolve().is_relative_to(Path(a.mod_dir).resolve()):  # the stage copy would copy itself without end
+        print(f"error: --out {out} is inside the mod folder {a.mod_dir}: pick an output folder outside it")
+        return 1
     out.mkdir(parents=True, exist_ok=True)
     whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
     # the mod folder is read in place when staging would change nothing and nothing writes to the tree (the complete
     # 7z sets mtimes, the Nexus 7z adds a file): a dry run, or a pack-only run of a folder named mod.folder
-    reads_only = a.dry_run or (not whole and not a.nexus and Path(a.mod_dir).name == folder
-                               and not out.resolve().is_relative_to(Path(a.mod_dir).resolve()))
+    reads_only = a.dry_run or (not whole and not a.nexus and Path(a.mod_dir).name == folder)
     plain = reads_only and not a.plugin and not a.game_extract and \
         not any(p.is_symlink() or p.is_junction() for p in Path(a.mod_dir).rglob("*"))  # the copy follows links
     mod = Path(a.mod_dir) if plain else stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])

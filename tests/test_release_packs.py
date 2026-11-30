@@ -478,6 +478,20 @@ class PackageMainTests(MainBase):
         self.assertIn("which this run empties and removes", buf.getvalue())
         self.assertEqual(sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns) for q in src.rglob("*")), before)
 
+    def test_an_out_inside_the_mod_dir_is_refused(self):
+        src = make_mod(self.tmp / "src", "MyMod", DATA)
+        tree = lambda: sorted((q.relative_to(src).as_posix(), q.stat().st_mtime_ns,  # noqa: E731
+                               pr.sha256(q) if q.is_file() else None) for q in [src, *src.rglob("*")])
+        before = tree()
+        for out in (src / "dist", src):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = pr.main([*self.config(), "--mod-dir", str(src), "--version", "1.0.0", "--out", str(out)])
+            self.assertEqual(code, 1)
+            self.assertIn("is inside the mod folder", buf.getvalue())
+            self.assertEqual(tree(), before)  # nothing written, created or deleted: no dist/, no stage/
+        self.assertFalse((src / "dist").exists())
+
     def test_reading_the_mod_in_place_gives_the_same_release(self):
         """A pack-only run reads a folder named mod.folder in place (no dist/stage copy); the output is the same."""
         src = self.mod("1.0.0", DATA)
