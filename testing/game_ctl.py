@@ -775,32 +775,45 @@ class Game:
             subprocess.Popen([loader], cwd=self.cfg.slot_dir(self.slot), startupinfo=si)
             self.log(f"launched {os.path.basename(loader)} in slot {self.slot}")
             line = self.cfg["logs"]["startup_line"]
-            if line and not wait_log(self.cfg.loader_log(self.slot), line, timeout, off, ident=ident):
-                raise GameCtlError(f"timed out after {timeout:g} s waiting for {line!r} in the loader log")
+            log = self.cfg.loader_log(self.slot)
+
+            def loaded() -> bool:  # keep the window windowed and tagged while the mod loads (minutes, full screen otherwise)
+                self.fit_once()
+                return not line or line in read_from(log, off, ident)
+            try:
+                wait_for(loaded, timeout, 1.0, f"{line!r} in the loader log")
+            except WaitTimeout:
+                raise GameCtlError(f"timed out after {timeout:g} s waiting for {line!r} in the loader log") from None
         hwnd = wait_for(self.window, 60, 1.0, "the game window")
         send_to_back(hwnd)
         self.settle_window()
         return True
 
-    def settle_window(self, timeout: float = 30.0, stable: int = 5) -> None:
-        """Fit the window to client_size and tag its title until both hold for STABLE checks in a row: D2R applies
-        the shared Settings.json window mode (full screen) after the window first appears and recreates it untitled."""
+    def fit_once(self) -> bool:
+        """Fit the slot window to client_size and tag its title once. True when both already held (False: no window
+        yet, or it had to be fixed). D2R applies the shared Settings.json window mode (full screen) after the window
+        first appears and recreates it untitled."""
+        hwnd = self.window()
+        if not hwnd:
+            return False
         g = self.cfg["game"]
         ox, oy = g["window_origin"]
         dx, dy = g["window_step"]
         w, h = g["client_size"]
-        x, y = ox + dx * (self.slot - 1), oy + dy * (self.slot - 1)
+        if client_size(hwnd) == (w, h) and self.show_owner(hwnd) == window_title(hwnd):
+            return True
+        self.show_owner(hwnd)
+        fit_window(hwnd, w, h, ox + dx * (self.slot - 1), oy + dy * (self.slot - 1))
+        return False
+
+    def settle_window(self, timeout: float = 30.0, stable: int = 5) -> None:
+        """fit_once until it holds for STABLE checks in a row."""
         ok, end = 0, time.time() + timeout
         while ok < stable and time.time() < end:
-            hwnd = self.window()
-            if hwnd and client_size(hwnd) == (w, h) and self.show_owner(hwnd) == window_title(hwnd):
-                ok += 1
-            elif hwnd:
-                ok = 0
-                self.show_owner(hwnd)
-                fit_window(hwnd, w, h, x, y)
+            ok = ok + 1 if self.fit_once() else 0
             time.sleep(1.0)
         if ok < stable:
+            w, h = self.cfg["game"]["client_size"]
             raise GameCtlError(f"the slot {self.slot} window did not stay at {w}x{h} with its tagged title")
 
     def require_lock(self) -> None:
