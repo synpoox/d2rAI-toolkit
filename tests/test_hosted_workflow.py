@@ -41,7 +41,12 @@ class HostedWorkflowTests(unittest.TestCase):
             self.assertTrue(name.startswith("hosted-"), name)
             self.assertIn("no game", name)
         self.assertEqual(re.findall(r"^  (\S+):$", text.split("\njobs:\n", 1)[1], re.M), ["hosted-pin", "hosted-python", "hosted-plugin"])
-
+        # a failed hosted-pin must fail, not skip, the dependent jobs
+        for job in ("hosted-python", "hosted-plugin"):
+            section = text.split(f"\n  {job}:\n", 1)[1].split("\n  hosted-", 1)[0]
+            self.assertIn("\n    if: ${{ !cancelled()", section)
+            self.assertIn("    steps:\n      - name: pin job failed\n"
+                          "        if: ${{ needs.hosted-pin.result != 'success' }}\n        run: exit 1\n", section)
 
 
 def _bash() -> str | None:

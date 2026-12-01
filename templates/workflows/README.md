@@ -45,7 +45,7 @@ instead; the owner re-enables auto-merge once the gate has passed. No secret is 
 A fork or a contributor without the owner's runner still gets real checks from the toolkit's reusable workflow
 `.github/workflows/hosted-mod.yml`: clean GitHub-hosted runners, `contents: read`, no secrets, no caches, no game files.
 A `hosted-pin` job reads the mod's `toolkit.version` pin (the first non-blank, non-comment line, a full 40-character
-SHA), and the jobs below check out the toolkit at it (with the PluginSDK submodule for the plugin job) and runs:
+SHA), and the jobs below check out the toolkit at it (with the PluginSDK submodule for the plugin job) and run:
 
 - `hosted-python (ubuntu-latest | windows-latest, no game data)`: `unittest discover` on synthetic fixtures, then
   `ruff check` when `ruff-version` is set. The toolkit is found through `D2R_TOOLKIT` with `D2R_TOOLKIT_STRICT=1`.
@@ -71,6 +71,7 @@ jobs:
 The hosted tier never proves game-data parity. Its checks are all named `hosted-*` and their summaries say so; never
 make one stand in for the `table-diff` gate (`GATE_CHECK_NAME`) or rename a caller job to the gate's name. A job
 skipped because its input is empty counts as passing, so make `hosted-plugin` required only where `plugin-dir` is set.
+Make `hosted-pin` a required check too: if it fails, the other jobs still run and fail at their first step.
 The toolkit's own `hosted-example.yml` runs it on every toolkit PR with `examples/hosted-mod` and `plugin-template`.
 
 ## Repository variables
