@@ -15,6 +15,12 @@ class TemplateReleaseTagCheckTests(unittest.TestCase):
                  r"\$ErrorActionPreference = 'Stop'", r"if \(\$code -eq 0\)"]
         self.assertRegex(text, r"\n\s*".join(steps))
 
+    def test_dry_run_skips_publish_and_the_release_branch_is_pinnable(self):
+        text = (ROOT / "templates/workflows/release.yml").read_text("utf-8").replace("\r\n", "\n")
+        self.assertEqual(len(re.findall(r"dry_run:\n(?:\s+\w+: .*\n)*?\s+default: true", text)), 2)  # dispatch, call
+        self.assertRegex(text, r"\n  publish:\n    needs: build\n    if: \$\{\{ !inputs\.dry_run \}\}\n")
+        self.assertIn("format('refs/heads/{0}', vars.RELEASE_BRANCH || github.event.repository.default_branch)", text)
+
 
 if __name__ == "__main__":
     unittest.main()
