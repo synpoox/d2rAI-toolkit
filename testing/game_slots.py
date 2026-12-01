@@ -448,14 +448,27 @@ def is_within(path: str, folder: str) -> bool:
     return p == f or p.startswith(f.rstrip("\\/") + os.sep)
 
 
+def overlaps(a: str, b: str) -> bool:
+    """One folder is inside the other, as written or after links and junctions are followed."""
+    ra, rb = os.path.realpath(a), os.path.realpath(b)
+    return is_within(a, b) or is_within(b, a) or is_within(ra, rb) or is_within(rb, ra)
+
+
 def guard_writable(cfg: tc.Config, n: int) -> str:
     """The folder of slot N, after refusing slot 1 and any slot folder that touches the user's install."""
     n = cfg.check_slot_number(n)
     if cfg.is_slot_one(n):
         raise SlotError(SLOT1_MSG)
     dst = cfg.slot_dir(n)
-    if is_within(dst, cfg.install_dir) or is_within(cfg.install_dir, dst):
+    if overlaps(dst, cfg.install_dir):
         raise SlotError(f"slot {n} folder {dst} overlaps the user's install {cfg.install_dir}")
+    for m in range(2, cfg.slot_count + 1):  # two slots in one folder: one lock would not keep the other's lane out
+        try:
+            other = cfg.slot_dir(m)
+        except tc.ConfigError:
+            continue
+        if m != n and overlaps(dst, other):
+            raise SlotError(f"slot {n} folder {dst} overlaps slot {m}'s folder {other}")
     return dst
 
 
@@ -551,7 +564,7 @@ def restore_plugin_dlls(cfg: tc.Config, n: int, out=print) -> list[str]:
         if not cfg["mod"]["plugin_sources"]:
             out(f"warning: slot {n} has no {dll}; set mod.plugin_sources so lock can restore it")
             continue
-        found = [p for d in cfg["mod"]["plugin_sources"] if os.path.isfile(p := os.path.join(os.path.expanduser(d), dll))]
+        found = [p for d in cfg["mod"]["plugin_sources"] if os.path.isfile(p := os.path.join(cfg.path(d), dll))]
         if not found:
             raise SlotError(f"slot {n} has no {dll} and no build was found: set mod.plugin_sources to the folder(s) "
                             f"holding a build (looked in {cfg['mod']['plugin_sources']})")

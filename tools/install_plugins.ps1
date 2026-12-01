@@ -37,6 +37,11 @@ $Game = (Resolve-Path -LiteralPath $Game).Path.TrimEnd('\')
 $Project = (Resolve-Path -LiteralPath $Project).Path
 $exe = Join-Path $Game "D2R.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw "$Game is not a D2R folder" }
+if (-not $BackupDir) { $BackupDir = $env:MODKIT_BACKUPS }
+if (-not $BackupDir) { $BackupDir = Join-Path $HOME ".d2r-modkit\stray-plugins" }
+$BackupDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BackupDir)
+# a backup inside the slot would be moved again as a stray on the next run, or load with the game
+if (($BackupDir.TrimEnd('\') + '\').StartsWith($Game + '\', 'OrdinalIgnoreCase')) { throw "-BackupDir $BackupDir is inside the slot ${Game}: pick a folder outside it" }
 
 # 1. Gate, before anything is changed: a configured test slot (never slot 1 or the real install), the lock held by
 #    MODKIT_RUN, no game running in it; then the game version.
@@ -125,8 +130,6 @@ if (Test-Path -LiteralPath $globalDir) {   # a copy of our DLLs game-wide would 
     $strays += @(Get-ChildItem -LiteralPath $globalDir -Force -File | Where-Object { $_.Extension -eq '.dll' -and ($names | ForEach-Object { "$_.dll" }) -contains $_.Name })
 }
 if ($strays.Count) {
-    if (-not $BackupDir) { $BackupDir = $env:MODKIT_BACKUPS }
-    if (-not $BackupDir) { $BackupDir = Join-Path $HOME ".d2r-modkit\stray-plugins" }
     $backup = Join-Path (Join-Path $BackupDir (Get-Date -Format yyyy-MM-dd)) (Split-Path $Game -Leaf)
     New-Item -ItemType Directory -Force $backup | Out-Null
     foreach ($f in $strays) {

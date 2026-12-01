@@ -103,6 +103,15 @@ class InstallPluginsTests(unittest.TestCase):
         (self.project / "mod.json").write_text(json.dumps({}))   # no name at all
         self.assertNotEqual(self.run_script().returncode, 0)
 
+    def test_backup_dir_inside_the_slot_is_refused_before_any_change(self):  # #350
+        (self.plugins / "stray.dll").write_bytes(b"stray")
+        self.backup = self.plugins / "bak"
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("inside the slot", r.stdout + r.stderr)
+        self.assertTrue((self.plugins / "stray.dll").exists())
+        self.assertFalse((self.plugins / "one.dll").exists())
+
     def test_keep_extras_leaves_strays_in_the_mod_folder(self):
         (self.plugins / "stray.dll").write_bytes(b"stray")
         r = self.run_script("-KeepExtras")
