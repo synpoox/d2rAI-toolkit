@@ -119,6 +119,14 @@ try {
     G -C $wt commit -q --allow-empty -m 'after merge'
     $r = Run @('-Path', $wt, '-DeleteBranch')
     Check 'branch with a commit past origin/main is kept' ($r.Code -eq 0 -and $r.Out -match 'kept branch' -and (& git -C $repo branch --list 'scratch/ahead'))
+    # The development branch comes from .d2r-project.toml: a tip in origin/next (not in origin/main) is deleted.
+    $wt = NewWt 'onnext'
+    G -C $wt commit -q --allow-empty -m 'next work'
+    G -C $wt push -q origin HEAD:next
+    Set-Content -LiteralPath (Join-Path $repo '.d2r-project.toml') -Value "[project]`ndefault_branch = `"next`"" -Encoding ascii
+    $r = Run @('-Path', $wt, '-DeleteBranch')
+    Remove-Item -LiteralPath (Join-Path $repo '.d2r-project.toml')
+    Check 'branch whose tip is in the configured origin/next is deleted' ($r.Code -eq 0 -and $r.Out -match 'is in origin/next' -and -not (& git -C $repo branch --list 'scratch/onnext'))
 } finally {
     & git -C $repo worktree prune
     foreach ($b in (& git -C $repo branch --list 'scratch/*' --format '%(refname:short)')) { & git -C $repo branch -D $b | Out-Null }

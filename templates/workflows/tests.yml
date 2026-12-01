@@ -13,7 +13,7 @@ name: tests
 # The steps are written for bash (set as the default shell below; Git Bash exists on Windows hosted runners).
 on:
   push:
-    branches: [main]
+    branches: [main]  # EDIT: the development branch(es), e.g. [main, next] when `default_branch` is next
   pull_request:
     # Skip runs that touch only docs (`on.paths` cannot come from a variable, so edit it here):
     # paths-ignore: ['**.md']

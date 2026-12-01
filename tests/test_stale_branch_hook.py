@@ -1,4 +1,5 @@
-"""The plugin's SessionStart stale-branch hook: warns only when HEAD lacks origin/main, silent otherwise."""
+"""The plugin's SessionStart stale-branch hook: warns only when HEAD lacks origin/<development branch> (or, with a
+development branch other than main, is on or built from main), silent otherwise."""
 import json
 import os
 import shutil
@@ -85,6 +86,36 @@ class StaleBranchHook(unittest.TestCase):
         out = self.hook(clone)
         self.assertIn("WARNING", out)
         self.assertIn("does not contain origin/main", out)
+
+    def next_repo(self):
+        """A clone whose .d2r-project.toml names next; main then gains a promotion commit next lacks."""
+        clone = self.repo()
+        Path(clone, ".d2r-project.toml").write_text('[project]\nrepo = "o/r"\ndefault_branch = "next"\n', encoding="utf-8")
+        run(["git", "add", ".d2r-project.toml"], clone)
+        run(GIT + ["commit", "-q", "-m", "config"], clone)
+        run(["git", "push", "-q", "origin", "main", "main:next"], clone)
+        run(["git", "fetch", "-q", "origin"], clone)
+        return clone
+
+    def test_reads_the_development_branch(self):
+        clone = self.next_repo()
+        run(["git", "checkout", "-q", "-b", "ticket/1-x", "origin/next"], clone)
+        self.assertEqual(self.hook(clone), "")
+        run(GIT + ["commit", "-q", "--allow-empty", "-m", "newer next"], clone)
+        run(["git", "push", "-q", "origin", "HEAD:next"], clone)
+        run(["git", "reset", "-q", "--hard", "HEAD~1"], clone)
+        out = self.hook(clone)
+        self.assertIn("does not contain origin/next", out)
+
+    def test_warns_on_main_or_a_branch_from_main(self):
+        clone = self.next_repo()
+        self.assertIn("this checkout is on main", self.hook(clone))
+        run(GIT + ["commit", "-q", "--allow-empty", "-m", "promotion"], clone)
+        run(["git", "push", "-q", "origin", "main"], clone)
+        run(["git", "checkout", "-q", "-b", "ticket/2-y"], clone)
+        self.assertIn("built on origin/main, not origin/next", self.hook(clone))
+        run(["git", "checkout", "-q", "-b", "hotfix/3-z", "origin/main"], clone)
+        self.assertEqual(self.hook(clone), "")
 
 
 if __name__ == "__main__":

@@ -351,7 +351,7 @@ flowchart LR
     Orch -- one prompt per job --> Lanes[Lanes in parallel<br/>own branch + worktree]
     Lanes -- need the game --> Slots{{Game slots<br/>queued}}
     Lanes -- pull request --> Rev[Separate reviewer] -- no blocking findings --> Orch
-    Orch -- squash-merges --> Main[(main)]
+    Orch -- squash-merges --> Main[(development branch<br/>main or next)]
     Main --> Release[Release] --> Players([Players])
     Players -- bug reports --> Owner
 ```
