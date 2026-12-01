@@ -25,8 +25,8 @@ toolkit  = "<path to your toolkit checkout>"
 ```
 
 Rules: tracked examples hold `<placeholders>` or environment variables, never your own paths; scripts read the value
-from config, an environment variable or a path relative to the repository. Slot and cache config is in `testing/testing.example.toml` (see `testing/README.md`). A `doctor` check for
-a downstream setup is planned (issue 348).
+from config, an environment variable or a path relative to the repository. Slot and cache config is in `testing/testing.example.toml` (see `testing/README.md`). To check all of this
+for your capability, and set up the toolkit pin and submodules, run [`tools/doctor.py`](doctor.md).
 
 ## Clean-checkout validation
 
