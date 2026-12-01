@@ -23,6 +23,7 @@ Exit status: 0 clean, 1 hits found, 2 usage error.
     python tools/check_public.py --history       also scan every older commit (author/committer e-mails, messages)
     python tools/check_public.py --staged        scan only what is staged (used by the pre-commit hook)
     python tools/check_public.py --message-file F  scan one commit message (used by the commit-msg hook)
+    python tools/check_public.py --portability   also flag machine-specific drive paths (C:\tools, D:/x) in scripts and config
     python tools/check_public.py --strip-png     remove text/EXIF chunks from tracked PNG files, in place
 """
 from __future__ import annotations
@@ -149,6 +150,22 @@ def generic_line_hits(text: str, binary: bool = False) -> list[tuple[str, str, s
     return out
 
 
+# Opt-in portability check (--portability): fixed drive-root paths in files that run or configure something. Docs
+# (.md, .txt, .rst) are exempt so documented examples stay legal; a line may carry `portability: ok`, and the
+# allow file takes the rest. Placeholders (<x>, %X%, $X, {x}) and URLs ("https://") never match.
+PORTABILITY_EXTS = {".py", ".ps1", ".psm1", ".sh", ".bat", ".cmd", ".toml", ".json", ".yml", ".yaml", ".cmake",
+                    ".ini", ".cfg", ".cpp", ".h", ".txt.in"}
+DRIVEPATH_RE = re.compile(r"(?<![\w/:.\\-])[A-Za-z]:[\\/](?![\\/])[^\s\"'<>|*?:{}$%]+")
+PORTABILITY_OK = "portability: ok"
+
+
+def portability_hits(text: str, path: str) -> list[tuple[str, str, str]]:
+    if Path(path).suffix.lower() not in PORTABILITY_EXTS or PORTABILITY_OK in text:
+        return []
+    return [("machine-path", "fixed drive path (use a config value, env var or relative path)", m.group(0))
+            for m in DRIVEPATH_RE.finditer(text)]
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Allow file
 
@@ -185,7 +202,8 @@ class Allow:
 
 
 class Scanner:
-    def __init__(self, terms: list[str] | None, allow: Allow):
+    def __init__(self, terms: list[str] | None, allow: Allow, portability: bool = False):
+        self.portability = portability
         self.terms = terms or []
         self.allow = allow
         self.hits: list[Hit] = []
@@ -214,7 +232,8 @@ class Scanner:
             label = line_label(n) if line_label else str(n)
             for idx in self.term_hits_in(line.lower()):
                 self._add(Hit(where, label, "private-term", f"private term #{idx}"))
-            for kind, detail, matched in generic_line_hits(line, binary):
+            extra = portability_hits(line, allow_path or where) if self.portability and not binary else []
+            for kind, detail, matched in generic_line_hits(line, binary) + extra:
                 if not self.allow.allows(allow_path or where, matched, line):
                     self._add(Hit(where, label, kind, detail))
 
@@ -466,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="scan every commit; by default only commits not on origin's default branch (all, if there is none)")
     ap.add_argument("--message-file", help="scan this commit message file only (commit-msg hook)")
     ap.add_argument("--strip-png", action="store_true", help="strip text/EXIF chunks from tracked PNG files, then exit")
+    ap.add_argument("--portability", action="store_true",
+                    help="also flag fixed drive paths (X:/dir) in scripts and config files (docs exempt)")
     ap.add_argument("--quiet", action="store_true", help="print hits only")
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):   # a long report must not die on console encoding
@@ -500,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     allow = Allow.load(Path(args.allow) if args.allow else root / ALLOW_NAME)
-    sc = Scanner(terms, allow)
+    sc = Scanner(terms, allow, args.portability)
     nfiles = scan_tree(sc, root, args.staged)
     ncommits = 0
     if not args.staged and not args.no_history:

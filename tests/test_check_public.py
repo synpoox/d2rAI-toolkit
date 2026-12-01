@@ -455,3 +455,38 @@ class HookTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PortabilityTests(unittest.TestCase):
+    def hits(self, path, text, on=True):
+        sc = cp.Scanner([], cp.Allow(), on)
+        sc.scan_text(path, text, allow_path=path)
+        return [h.kind for h in sc.hits]
+
+    def test_regressions_flagged(self):
+        for path, text in (("run.ps1", r'$exe = "D:\tools\bin\x.exe"'), ("cfg.toml", 'root = "E:/games/d2r"'),
+                           ("a.py", r"P = r'C:\work\repo'"), ("w.yml", r"run: c:\build\go.bat")):
+            self.assertEqual(self.hits(path, text), ["machine-path"], path)
+
+    def test_legitimate_forms_pass(self):
+        for path, text in (("a.py", "url = 'https://x.test/a'"), ("a.py", r"r'<drive>:\x'"), ("a.ps1", "$env:TEMP"),
+                           ("a.py", "x = 'C://double'"), ("a.py", "re.compile(r'[A-Z]:')"),
+                           ("a.py", "P = 'C:/x'  # portability: ok (documented example)"), ("README.md", r"set C:\games\d2r")):
+            self.assertEqual(self.hits(path, text), [], (path, text))
+
+    def test_off_by_default_and_allow_file(self):
+        self.assertEqual(self.hits("a.py", "D:/x/y", on=False), [])
+        allow = cp.Allow([("tests/fixtures/**", None)])
+        sc = cp.Scanner([], allow, True)
+        sc.scan_text("tests/fixtures/a.json", "D:/x/y", allow_path="tests/fixtures/a.json")
+        self.assertEqual(sc.hits, [])
+
+    def test_cli_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            git(d, "init", "-q")
+            (Path(d) / "a.py").write_text("P = 'D:/x/y'\n")
+            git(d, "add", "-A")
+            self.assertEqual(run_main("--root", d, "--no-history")[0], 0)
+            rc, out, _ = run_main("--root", d, "--no-history", "--portability")
+            self.assertEqual(rc, 1)
+            self.assertIn("[machine-path]", out)
