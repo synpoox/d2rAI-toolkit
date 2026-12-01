@@ -13,9 +13,11 @@ name: release
 # Repository variables: RUNNER_LABELS, D2R_TOOLKIT, D2R_GAME, MODKIT_CACHE_DIR, VERSION_FILE, RELEASE_TITLE
 # (README.md has the defaults; D2R_TOOLKIT and D2R_GAME have none and must be set), and RELEASE_BRANCH: the only branch
 # that releases (default: the default branch). Set it (e.g. main) before another branch (e.g. next) becomes the default.
-# dry_run (on by default) builds, validates and packages, then skips the publish job: no tag, no release.
+# dry_run (on by default, so a plain "Run workflow" click is a dry run) builds, validates and packages, then skips the
+# publish job: no tag, no release. Untick it to publish.
 # workflow_call lets a mod's own trigger workflow (e.g. on a promotion merge) run this one on its pushed commit.
-# Recommended: add `environment: release` to the publish job, an environment limited to the release branch.
+# Recommended: add `environment: release` to the publish job, an environment limited to the release branch. Create the
+# environment before the first run that names it: GitHub otherwise creates it unprotected.
 on:
   workflow_dispatch:
     inputs:
@@ -40,7 +42,8 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == format('refs/heads/{0}', vars.RELEASE_BRANCH || github.event.repository.default_branch)
+    # by hand, or a caller on a push: a pull_request_target, schedule or workflow_run caller never releases
+    if: github.ref == format('refs/heads/{0}', vars.RELEASE_BRANCH || github.event.repository.default_branch) && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","windows"]') }}
     permissions:
       contents: read
@@ -122,7 +125,7 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","windows"]') }}
     permissions:
       contents: write
@@ -142,10 +145,12 @@ jobs:
           # Windows PowerShell 5.1 turns a native command's stderr into a terminating error under 'Stop' (the runner's
           # default), and a tag that does not exist (the normal case) makes gh write "Not Found" there
           $ErrorActionPreference = 'Continue'
-          gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/v$v" --silent 2>$null
+          $out = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/v$v" --silent 2>&1 | Out-String
           $code = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
           if ($code -eq 0) { throw "tag v$v already exists: bump the version to publish again" }
+          # fail closed: only a 404 means "no tag"; any other lookup error refuses
+          if ($out -notmatch 'HTTP 404') { throw "could not check tag v${v}: $out" }
           $sums = Get-ChildItem release-files -Recurse -Filter SHA256SUMS | Select-Object -First 1
           if (-not $sums) { throw "no SHA256SUMS in the build artifact" }
           $d = $sums.DirectoryName
