@@ -44,7 +44,8 @@ instead; the owner re-enables auto-merge once the gate has passed. No secret is 
 
 A fork or a contributor without the owner's runner still gets real checks from the toolkit's reusable workflow
 `.github/workflows/hosted-mod.yml`: clean GitHub-hosted runners, `contents: read`, no secrets, no caches, no game files.
-It checks out the toolkit at the mod's `toolkit.version` pin (with the PluginSDK submodule for the plugin job) and runs:
+A `hosted-pin` job reads the mod's `toolkit.version` pin (the first non-blank, non-comment line, a full 40-character
+SHA), and the jobs below check out the toolkit at it (with the PluginSDK submodule for the plugin job) and runs:
 
 - `hosted-python (ubuntu-latest | windows-latest, no game data)`: `unittest discover` on synthetic fixtures, then
   `ruff check` when `ruff-version` is set. The toolkit is found through `D2R_TOOLKIT` with `D2R_TOOLKIT_STRICT=1`.
@@ -55,7 +56,7 @@ bump it with the pin):
 
 ```yaml
 name: hosted
-on: [pull_request, workflow_dispatch]
+on: [pull_request, workflow_dispatch]   # pull_request only: never pull_request_target (fork code with a write token)
 permissions:
   contents: read
 jobs:
