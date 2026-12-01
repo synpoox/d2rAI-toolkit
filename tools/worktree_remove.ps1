@@ -97,7 +97,10 @@ if ($DeleteBranch) {
         [void](Native 'git' @('-C', $repo, 'fetch', 'origin', '--prune', '-q'))
         # shortcut: the first default_branch line, not a TOML parse; [project] is the only table that has one
         $dev = 'main'; $cfg = Join-Path $repo '.d2r-project.toml'
-        $line = if (Test-Path -LiteralPath $cfg) { @(Get-Content -LiteralPath $cfg) -match '^\s*default_branch\s*=' | Select-Object -First 1 }
+        # the remote default branch's copy (origin/HEAD), else the main checkout's file
+        $shown = Native 'git' @('-C', $repo, 'show', 'origin/HEAD:.d2r-project.toml')
+        $text = if ($shown.Code -eq 0) { $shown.Out } elseif (Test-Path -LiteralPath $cfg) { @(Get-Content -LiteralPath $cfg) } else { @() }
+        $line = @($text) -match '^\s*default_branch\s*=' | Select-Object -First 1
         if ("$line" -match '^\s*default_branch\s*=\s*"([\w./-]+)"') { $dev = $Matches[1] }
         if ((Native 'git' @('-C', $repo, 'merge-base', '--is-ancestor', $tip, "origin/$dev")).Code -eq 0) {
             $branchDelete = $true; $branchVerdict = "deleted local branch $branch (tip $($tip.Substring(0, 9)) is in origin/$dev)"

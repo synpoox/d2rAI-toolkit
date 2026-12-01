@@ -101,7 +101,7 @@ directory:
 
 ```bash
 git fetch origin
-git worktree add ../lanes/fix-crash-andariel -b ticket/123-fix-crash-andariel origin/main   # origin/<development branch>
+git worktree add ../lanes/fix-crash-andariel -b ticket/123-fix-crash-andariel origin/<development branch>
 ```
 
 The **development branch** is `[project].default_branch` in `.d2r-project.toml` (default `main`). A project that splits

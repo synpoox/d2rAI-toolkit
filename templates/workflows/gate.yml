@@ -68,7 +68,7 @@ jobs:
     runs-on: ${{ (needs.changes.result != 'success' || needs.changes.outputs.docs_only == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && fromJSON('["ubuntu-latest"]') || fromJSON(vars.RUNNER_LABELS || '["self-hosted","windows"]') }}
     permissions:
       contents: read
-      actions: read  # gh run download of main's baseline artifact
+      actions: read  # gh run download of the base branch's baseline artifact
       pull-requests: read  # the PR's labels, read at run time (a rerun keeps the old event payload)
     env:
       PYTHONPATH: ${{ vars.D2R_TOOLKIT }}
@@ -145,6 +145,7 @@ jobs:
         if: ${{ !cancelled() && env.HOSTED != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # The label now, not the event payload's: gate-control.yml reruns this run when the label changes.
           $dropOk = "false"
@@ -152,12 +153,17 @@ jobs:
             $labels = (gh pr view $env:PR_NUMBER --repo $env:GITHUB_REPOSITORY --json labels | ConvertFrom-Json).labels.name
             if ($labels -contains $env:OK_LABEL) { $dropOk = "true" }
           }
-          # PRs compare with the latest successful push run's baseline artifact on the PR's base branch.
+          # PRs compare with the latest successful push run's baseline artifact: the PR's base branch, else (a stacked PR
+          # whose base never ran a push gate) the default branch, else main, so a PR never skips the compare that way.
           if ($env:EVENT_NAME -ne "push") {
-            $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow gate.yml --branch $env:GITHUB_BASE_REF --event push --status success --limit 1 --json databaseId -q '.[0].databaseId'
-            if ($run) { gh run download $run --repo $env:GITHUB_REPOSITORY --name $env:BASELINE --dir baseline/main }
-            $global:LASTEXITCODE = 0  # no artifact on that run is not an error: the warning below covers it
-            if (-not (Test-Path baseline/main)) { "::warning::no $env:BASELINE artifact from ${env:GITHUB_BASE_REF}: nothing to compare with" }
+            foreach ($b in @($env:GITHUB_BASE_REF, $env:DEFAULT_BRANCH, 'main') | Where-Object { $_ } | Select-Object -Unique) {
+              $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow gate.yml --branch $b --event push --status success --limit 1 --json databaseId -q '.[0].databaseId'
+              if ($run) { gh run download $run --repo $env:GITHUB_REPOSITORY --name $env:BASELINE --dir baseline/main }
+              if (Test-Path baseline/main) { "baseline from $b (run $run)"; break }
+            }
+            $global:LASTEXITCODE = 0  # no artifact on those runs is not an error: the warning below covers it
+            # only a repository with no baseline on any of them yet (before its first push gate) gets here
+            if (-not (Test-Path baseline/main)) { "::warning::no $env:BASELINE artifact on $env:GITHUB_BASE_REF, $env:DEFAULT_BRANCH or main: nothing to compare with" }
           }
           # EDIT: the mod's baseline command. On push write baseline/ (uploaded below); on a PR compare with
           # baseline/main and fail on a drop unless $dropOk is "true" (then report it in the step summary only).
