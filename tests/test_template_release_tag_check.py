@@ -16,6 +16,12 @@ class TemplateReleaseTagCheckTests(unittest.TestCase):
                  r"#[^\n]*", r"if \(\$out -notmatch 'HTTP 404'\) \{ throw"]   # a failed lookup refuses, like a tag
         self.assertRegex(text, r"\n\s*".join(steps))
 
+    def test_an_existing_tag_points_to_recovery_never_to_a_bump(self):
+        text = (ROOT / "templates/workflows/release.yml").read_text("utf-8")
+        refusal = re.search(r'if \(\$code -eq 0\) \{ throw "([^"]*)"', text).group(1)
+        self.assertIn("never bump the version", refusal)
+        self.assertIn("maintainer release doc", refusal)
+
     def test_dry_run_skips_publish_and_only_dispatch_or_push_on_the_release_branch_runs(self):
         text = (ROOT / "templates/workflows/release.yml").read_text("utf-8").replace("\r\n", "\n")
         events = "(github.event_name == 'workflow_dispatch' || github.event_name == 'push')"
