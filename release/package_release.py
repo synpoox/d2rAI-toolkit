@@ -728,6 +728,8 @@ def read_manifest(src, opener=None, size=None, sha=None) -> dict:
         raise ValueError(f"{src}: not JSON: {e}")
     if not isinstance(man, dict) or not isinstance(man.get("files"), list):
         raise ValueError(f"{src}: not a release manifest")
+    if man.get("schema_version") != PACK_SCHEMA and len(data) > MAX_SCHEMA3_MANIFEST:
+        raise ValueError(f"{src}: over the launcher's {MAX_SCHEMA3_MANIFEST} B")
     return man
 
 
@@ -741,7 +743,7 @@ def recommended_manifest(feed: dict, product_id: str, opener=None):
 
 
 def json_bytes(obj, compact=False) -> bytes:
-    """compact: no indent (schema 4, so a ~30k-file product stays under the launcher's 8 MiB)."""
+    """compact: no indent (schema 4, so a ~30k-file product stays under 8 MiB, which launchers up to 0.1.9 read)."""
     text = json.dumps(obj, separators=(",", ":"), ensure_ascii=False) if compact else json.dumps(obj, indent=1, ensure_ascii=False)
     return (text + "\n").encode("utf-8")
 
@@ -781,8 +783,13 @@ SEMVER_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
 DATE_RE = re.compile(r"\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])")
 EXECUTABLE_KEYS = ("command", "cmd", "script", "execute", "shell", "hook", "argument")
 RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-MAX_MANIFEST = 8 << 20  # the launcher's read limits
+# The launcher's read limits (its docs/specs/release-packs.md): MAX_MANIFEST_SIZE for schema 4 (packs),
+# MAX_SCHEMA3_MANIFEST_SIZE for schema 3; launchers up to 0.1.9 refuse any feed pointing at more than 8 MiB.
+MAX_MANIFEST = 64 << 20
+MAX_SCHEMA3_MANIFEST = 8 << 20
 MAX_FEED = 1 << 20
+OLD_LAUNCHER_WARNING = ("warning: the manifest is {} B, over 8 MiB: launchers 0.1.9 and older show a generic refresh or "
+                        "offline error for every product until they self-update")
 MANIFEST_KEYS = {"schema_version", "product_id", "release_id", "display_version", "release_date", "status", "release_notes",
                  "min_launcher_version", "install_root", "archive", "files", "empty_dirs", "compatibility", "saves"}
 OPTIONAL_MANIFEST_KEYS = {"release_notes_header_image"}
@@ -1034,8 +1041,9 @@ def catalog_problems(man: dict, feed: dict = None, man_bytes: bytes = None, arch
     keys, optional = MANIFEST_KEYS, OPTIONAL_MANIFEST_KEYS
     if schema == PACK_SCHEMA:  # the complete archive is optional, packs are required
         keys, optional = MANIFEST_KEYS - {"archive"} | {"packs"}, OPTIONAL_MANIFEST_KEYS | {"archive"}
-    if man_bytes is not None and len(man_bytes) > MAX_MANIFEST:
-        add(f"the manifest is {len(man_bytes)} B, over the launcher's {MAX_MANIFEST} B")
+    cap = MAX_MANIFEST if schema == PACK_SCHEMA else MAX_SCHEMA3_MANIFEST
+    if man_bytes is not None and len(man_bytes) > cap:
+        add(f"the manifest is {len(man_bytes)} B, over the launcher's {cap} B")
     if feed_bytes is not None and len(feed_bytes) > MAX_FEED:
         add(f"the feed is {len(feed_bytes)} B, over the launcher's {MAX_FEED} B")
     if not keys <= set(man) <= keys | optional:
@@ -1507,6 +1515,8 @@ def main(argv=None) -> int:
                 p.unlink(missing_ok=True)
             shutil.rmtree(out / "stage", ignore_errors=True)
             return 1
+        if len(cman_bytes) > MAX_SCHEMA3_MANIFEST:  # only schema 4 gets here; allowed, the exit code stays 0
+            print(OLD_LAUNCHER_WARNING.format(len(cman_bytes)))
         (out / CATALOG_MANIFEST).write_bytes(cman_bytes)
         (out / FEED).write_bytes(json_bytes(cfeed))
         written = [out / CATALOG_MANIFEST, out / FEED]

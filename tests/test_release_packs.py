@@ -437,6 +437,19 @@ class PackageMainTests(MainBase):
         self.assertNotIn(b"\n ", man_bytes)  # compact JSON
         self.assertEqual(gr.check_assets(out, "", None, None, packs), [])
         self.assertIn("5 packs: 0 reused, 5 new; upload", text)
+        self.assertNotIn("over 8 MiB", text)
+
+    def test_a_pack_manifest_over_8_mib_is_built_with_one_warning(self):
+        code, _, out = self.main("1.0.0")
+        small = len((out / pr.CATALOG_MANIFEST).read_bytes())
+        with mock.patch.object(pr, "MAX_SCHEMA3_MANIFEST", small - 1):  # stands in for a manifest just over 8 MiB
+            code, text, big = self.main("1.0.1")
+        self.assertEqual((code, text.count("over 8 MiB: launchers 0.1.9 and older")), (0, 1), text)
+        self.assertTrue((big / pr.CATALOG_MANIFEST).is_file())
+        with mock.patch.object(pr, "MAX_MANIFEST", small - 1):  # just over 64 MiB
+            code, text, refused = self.main("1.0.2")
+        self.assertEqual((code, (refused / pr.CATALOG_MANIFEST).exists()), (1, False), text)
+        self.assertIn("over the launcher's", text)
 
     def test_complete_archive_is_an_option(self):
         code, text, out = self.main("1.0.0", None, complete_archive=True)

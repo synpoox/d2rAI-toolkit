@@ -304,7 +304,7 @@ A version that is public never changes. To fix a published release, package a ne
 - The archive URL is `https://github.com/<repos.github>/releases/download/v<version>/<7z>`; the feed's `recommended`
   points at the `release-manifest.json` asset next to it, with its exact size and sha256.
 - The packager checks everything the launcher would refuse before it writes anything: placeholder or zero hashes,
-  non-HTTPS URLs, unsafe or case-duplicate paths, counts, command keys, size limits (manifest 8 MiB, feed 1 MiB), the
+  non-HTTPS URLs, unsafe or case-duplicate paths, counts, command keys, size limits (manifest 8 MiB, 64 MiB for schema 4; feed 1 MiB), the
   7z's own size and sha256 against `archive`, its top folder against `install_root`, and its entry list against
   `files` + `empty_dirs`. One problem and nothing is written. An `--incomplete` build gets no schema 3 files.
 - `--assets` (needs `gh`, signed in): creates `v<version>` as a **draft**, uploads the 7z, `release-manifest.json`,
@@ -424,7 +424,8 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   folder it does not even stage a copy of the mod); reuse is by `content_id` alone there. A real run prints the
   same table with the built sizes.
 - **Output.** `dist/` holds the new `pack-<content_id>.7z` files, `release-manifest.json` (compact JSON, so ~30k files
-  stay under the 8 MiB limit), `feed.json`, notes and `SHA256SUMS` (the new packs, the manifest and the per-release
+  stay under 8 MiB; the limit is 64 MiB, and above 8 MiB the build prints one non-failing warning: launchers 0.1.9
+  and older show a generic refresh or offline error for every product until they self-update), `feed.json`, notes and `SHA256SUMS` (the new packs, the manifest and the per-release
   feed). Pack-only by default: no complete 7z and no `downloader-manifest.json` (schema 2 needs the 7z); with
   `complete_archive = true` both come back. Every check of schema 3 runs, plus the pack rules, and each new pack's
   own 7z listing must be exactly its members under `<folder>/`.

@@ -162,6 +162,13 @@ class PreviousDefaultTests(CatalogBase):
             pr.read_manifest(path, sha="c" * 64)
         with self.assertRaises(ValueError):
             pr.read_manifest(self.tmp / "none.json")
+        big = self.tmp / "big.json"
+        for schema, ok in ((3, False), (pr.PACK_SCHEMA, True)):  # over 8 MiB: only a pack manifest may be
+            big.write_bytes(json.dumps(dict(man, schema_version=schema)).encode() + b" " * pr.MAX_SCHEMA3_MANIFEST)
+            if ok:
+                self.assertEqual(pr.read_manifest(big)["schema_version"], schema)
+            else:
+                self.assertRaises(ValueError, pr.read_manifest, big)
         feed = {"products": [{"product_id": "mymod", "recommended": {
             "manifest_url": str(path), "manifest_size": len(b), "manifest_sha256": hashlib.sha256(b).hexdigest()}}]}
         self.assertEqual(pr.recommended_manifest(feed, "mymod"), man)
@@ -334,7 +341,10 @@ class RefusalTests(CatalogBase):
 
     def test_size_caps(self):
         man, b, feed = self.generate()
-        self.assertTrue(any("over the launcher's" in p for p in pr.catalog_problems(man, feed, b + b" " * pr.MAX_MANIFEST)))
+        over = lambda m, n: any("over the launcher's" in p for p in pr.catalog_problems(m, feed, b + b" " * n))  # noqa: E731
+        pack = dict(man, schema_version=pr.PACK_SCHEMA)
+        self.assertEqual([over(man, 0), over(man, pr.MAX_SCHEMA3_MANIFEST)], [False, True])  # schema 3: 8 MiB
+        self.assertEqual([over(pack, pr.MAX_SCHEMA3_MANIFEST), over(pack, pr.MAX_MANIFEST)], [False, True])  # 4: 64 MiB
         self.assertTrue(any("the feed is" in p for p in
                             pr.catalog_problems(man, feed, b, feed_bytes=b" " * (pr.MAX_FEED + 1))))
 
