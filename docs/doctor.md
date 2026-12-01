@@ -9,7 +9,17 @@ git clone <toolkit url> <repos>\d2rAI-toolkit          # once, beside the mod (o
 py -3 <repos>\d2rAI-toolkit\tools\doctor.py --project <repos>\<mod> --capability plugin --install
 ```
 
-Rerunning is safe: a second run changes nothing and prints the same lines.
+When the toolkit is not at the mod's `toolkit.version` pin, the doctor stops and prints the two commands for the
+pinned worktree (the default route; the found checkout is never moved):
+
+```
+git -C "<repos>\d2rAI-toolkit" worktree add --detach "<repos>\d2rAI-toolkit-<sha12>" <pin>
+set "D2R_TOOLKIT=<repos>\d2rAI-toolkit-<sha12>"                 (cmd)
+$env:D2R_TOOLKIT = '<repos>\d2rAI-toolkit-<sha12>'             (PowerShell)
+```
+
+Run them, then rerun the doctor in the same shell. Rerunning is safe: a second run changes nothing and prints the
+same lines.
 
 ## Capabilities
 
@@ -27,20 +37,18 @@ matching `toolkit.version` pin. On top of that:
 ## Output
 
 One line per item: `OK: <item>`, `MISSING: <item> - <fix>` for an item a chosen capability needs, or
-`OPTIONAL: <item> - <fix> (needed for: ...)` for an item only other capabilities need. `NOTE:` lines say what
-`--install` changed. Exit code 1 when anything is `MISSING`, else 0. No pin is `OPTIONAL` (the finder allows it).
+`OPTIONAL: <item> - <fix> (needed for: ...)` for an item only other capabilities need. `NOTE:` lines report a failed
+submodule update or a bad testing config. Exit code 1 when anything is `MISSING`, else 0. No pin is `OPTIONAL` (the finder allows it).
 
 ## What `--install` does, and never does
 
-- **Pin.** When the toolkit HEAD does not match `toolkit.version`, it fetches if needed and checks the pin out
-  detached in the found toolkit, then prints the branch it left and the command to go back. It refuses when the
-  toolkit has uncommitted changes to tracked files. That checkout is the same folder every other project and
-  worktree beside it uses, so to keep a shared toolkit where it is, point `D2R_TOOLKIT` at a pinned worktree
-  instead (`git -C <toolkit> worktree add --detach <dir> <pin>`).
-- **Submodules.** `git submodule update --init` for the submodules the chosen capabilities need (PluginSDK for
-  `plugin`, CascLib for `data`), also when the pin changed the recorded commit.
+- **Pin.** It fetches a pin the found toolkit does not have yet, so the printed worktree command works. It never
+  checks the pin out in the found toolkit: that folder is shared by every project and worktree beside it.
+- **Submodules.** `git submodule update --init` for empty submodules the chosen capabilities need (PluginSDK for
+  `plugin`, CascLib for `data`). A submodule at another commit than the toolkit records may hold local work, so it is
+  reported `MISSING` with the update command, never moved.
 - It never clones, moves, renames or deletes a checkout, and never touches a game install, slot or cache.
   Builds (CascLib, plugins, data) stay their own commands: the doctor prints them.
 
-Tests: `tests/test_doctor.py` (a clean setup and its rerun in temp folders with no game install, a dirty toolkit
-left alone, a project with no pin).
+Tests: `tests/test_doctor.py` (a clean setup through a pinned worktree and its rerun in temp folders with no game
+install, the found checkout and a moved submodule left alone, a project with no pin).

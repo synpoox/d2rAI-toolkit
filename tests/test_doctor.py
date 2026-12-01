@@ -68,18 +68,27 @@ class DoctorTest(unittest.TestCase):
         self.git(mod, "init", "-q")
         (mod / "toolkit.version").write_text(pin + "\n", encoding="utf-8")
 
-        check = self.doctor(tk, mod, "--capability", "plugin")
-        self.assertEqual(check.returncode, 1, check.stdout)
-        self.assertIn(f"MISSING: toolkit pin {pin}", check.stdout)
-        self.assertIn("MISSING: submodule third_party/PluginSDK", check.stdout)
-        self.assertNotEqual(self.git(tk, "rev-parse", "HEAD"), pin, "a check without --install changes nothing")
+        branch = self.git(tk, "symbolic-ref", "HEAD")
+        head = self.git(tk, "rev-parse", "HEAD")
+        for extra in ((), ("--install",)):  # neither a check nor --install moves the found checkout
+            check = self.doctor(tk, mod, "--capability", "plugin", *extra)
+            self.assertEqual(check.returncode, 1, check.stdout)
+            self.assertIn(f"MISSING: toolkit pin {pin}", check.stdout)
+            self.assertNotIn("submodule", check.stdout, "the run stops at a pin problem")
+            self.assertEqual((self.git(tk, "symbolic-ref", "HEAD"), self.git(tk, "rev-parse", "HEAD")), (branch, head))
+        wt = Path(f"{tk}-{pin[:12]}")
+        cmd = f'git -C "{tk}" worktree add --detach "{wt}" {pin}'
+        self.assertIn(cmd, check.stdout)
+        self.assertIn(f'set "D2R_TOOLKIT={wt}"', check.stdout)
+        self.assertIn(f"$env:D2R_TOOLKIT = '{wt}'", check.stdout)
+        self.git(tk, "worktree", "add", "-q", "--detach", str(wt), pin)  # what the printed command does
+        self.env["D2R_TOOLKIT"] = str(wt)
 
         first = self.doctor(tk, mod, "--capability", "plugin", "--install")
-        self.assertIn("NOTE: moved", first.stdout)
+        self.assertIn(f"OK: toolkit {wt}", first.stdout)
         self.assertIn(f"OK: toolkit pin {pin}", first.stdout)
         self.assertIn("OK: submodule third_party/PluginSDK", first.stdout)
-        self.assertEqual(self.git(tk, "rev-parse", "HEAD"), pin)
-        self.assertTrue((tk / "third_party" / "PluginSDK" / "include" / "x.h").is_file())
+        self.assertTrue((wt / "third_party" / "PluginSDK" / "include" / "x.h").is_file())
         # no game install: game and RE inputs are optional for plugin work, never missing
         self.assertIn("OPTIONAL: D2R install", first.stdout)
         self.assertIn("OPTIONAL: Ghidra", first.stdout)
@@ -88,24 +97,24 @@ class DoctorTest(unittest.TestCase):
                           and not ln.startswith(("MISSING: CMake", "MISSING: MSVC"))], first.stdout)
 
         rerun = self.doctor(tk, mod, "--capability", "plugin", "--install")
+        self.assertEqual(rerun.stdout, first.stdout)
         self.assertNotIn("NOTE:", rerun.stdout)
-        self.assertEqual(rerun.stdout, first.stdout.replace(next(ln + "\n" for ln in first.stdout.splitlines()
-                                                                 if ln.startswith("NOTE: moved")), ""))
-        self.assertEqual(self.git(tk, "rev-parse", "HEAD"), pin)
+        self.assertEqual((self.git(tk, "symbolic-ref", "HEAD"), self.git(tk, "rev-parse", "HEAD")), (branch, head))
 
-    def test_dirty_toolkit_is_left_alone(self):
+    def test_moved_submodule_is_left_alone(self):
         up, pin = self.make_upstream()
         tk = self.tmp / "r" / "d2rAI-toolkit"
-        self.git(self.tmp, "clone", "-q", str(up), str(tk))
-        (tk / "later.txt").write_text("local edit", encoding="utf-8")
+        self.git(self.tmp, "clone", "-q", "--recurse-submodules", str(up), str(tk))
+        sdk = tk / "third_party" / "PluginSDK"
+        self.git(sdk, "commit", "-q", "--allow-empty", "-m", "local work")
+        moved = self.git(sdk, "rev-parse", "HEAD")
         mod = self.tmp / "r" / "mod"
         mod.mkdir()
-        (mod / "toolkit.version").write_text(pin, encoding="utf-8")
-        head = self.git(tk, "rev-parse", "HEAD")
-        out = self.doctor(tk, mod, "--install")
+        out = self.doctor(tk, mod, "--capability", "plugin", "--install")
         self.assertEqual(out.returncode, 1, out.stdout)
-        self.assertIn("uncommitted changes", out.stdout)
-        self.assertEqual(self.git(tk, "rev-parse", "HEAD"), head)
+        self.assertIn("MISSING: submodule third_party/PluginSDK - not at the commit the toolkit records", out.stdout)
+        self.assertIn(f'git -C "{tk.resolve()}" submodule update --init third_party/PluginSDK', out.stdout)
+        self.assertEqual(self.git(sdk, "rev-parse", "HEAD"), moved)
 
     def test_no_pin_and_docs_only(self):
         tk = self.tmp / "d2rAI-toolkit"

@@ -130,8 +130,8 @@ problem is `message(WARNING)`, or `FATAL_ERROR` when strict.
 
 ## Setup and checks
 
-`tools/doctor.py` uses these rules to check a mod checkout's prerequisites and, with `--install`, check out the
-pin: see [doctor.md](doctor.md).
+`tools/doctor.py` uses these rules to check a mod checkout's prerequisites and print the
+pinned-worktree commands when the toolkit is off the pin: see [doctor.md](doctor.md).
 
 ## Tests
 
