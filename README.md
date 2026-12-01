@@ -380,6 +380,7 @@ py -3 tools\check_public.py --no-history  # files only
 - It also checks **your own private-words list** (other projects' names, your real name, server names). Keep that
   list **outside** the repo, in `~/.d2r-modkit/private_terms.txt` (one word per line), or point
   `D2RAI_PRIVATE_TERMS` at it. Hits are printed masked, so logs don't leak the words.
+- `--portability` (opt-in) also flags fixed drive paths in scripts and config; see [docs/downstream-setup.md](docs/downstream-setup.md).
 - Generic false positives go in [`check_public.allow`](check_public.allow). Private-word hits can't be allow-listed.
 - CI runs the tests and the generic scan on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 - Commit with a no-reply identity. To publish a squashed public copy of a private repo, see
