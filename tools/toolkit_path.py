@@ -28,7 +28,7 @@ PIN_FILE = "toolkit.version"
 _SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 
 
-class ToolkitNotFound(Exception):
+class ToolkitNotFound(FileNotFoundError):
     pass
 
 

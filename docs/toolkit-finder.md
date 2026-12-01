@@ -69,6 +69,19 @@ from toolkit_path import find_toolkit                      # find_toolkit(start=
 toolkit = find_toolkit()                                   # raises ToolkitNotFound / PinMismatch
 ```
 
+**Bootstrap file.** `templates/toolkit_boot.py` is that pattern as one small file to copy into the mod (env
+`D2R_TOOLKIT`, else the nearest `d2rAI-toolkit/tools/toolkit_path.py` walking up, then the toolkit's own
+`find_toolkit(start, strict)` does the lookup and the pin check, so the copy cannot drift):
+
+```python
+from toolkit_boot import find_toolkit   # the copied file, next to your script
+toolkit = find_toolkit()                # Path; raises FileNotFoundError, or PinMismatch when strict
+# afterwards `import toolkit_path` is the toolkit's own module (in sys.modules): catch toolkit_path.PinMismatch
+```
+
+The walk-up finds a sibling `d2rAI-toolkit` in every parent folder (finder rule 2), and a folder counts only with
+`modkit/` and `tools/toolkit_path.py`. `ToolkitNotFound` is a `FileNotFoundError`.
+
 Importing the finder needs the toolkit path, so a project with no `D2R_TOOLKIT` set calls the CLI instead (or
 vendors the script): `py -3 <toolkit>\tools\toolkit_path.py [--from DIR] [--strict]` prints the path. Exit code 1:
 no toolkit; 2: pin problem under `--strict`. Warnings go to stderr.
@@ -116,6 +129,8 @@ Optional input: `-DD2R_TOOLKIT_FROM=<dir>` sets the start folder (default `CMAKE
 problem is `message(WARNING)`, or `FATAL_ERROR` when strict.
 
 ## Tests
+
+`tests/test_toolkit_boot.py` covers the Python bootstrap (env, walk-up, temp-dir toolkit, pin hand-off).
 
 `tests/test_toolkit_finder.py` builds synthetic folder layouts (mod, mod worktree, toolkit, toolkit worktree) and
 runs all three finders against each case: lookup order, worktrees, the environment variable, relative paths after
