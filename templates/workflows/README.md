@@ -13,6 +13,7 @@ Variables) with the defaults shown.
 | `gate-control.yml` | Cancels a closed PR's gate run and reruns it when the "accept this drop" label changes. Pair of `gate.yml`. It pauses auto-merge on a label removal and leaves it paused (see below). | Hosted runner |
 | `cache-verify.yml` | Nightly check that a cached build gives byte-identical output to a fresh one. | Self-hosted |
 | `release.yml` | Manual full build, package and GitHub release. | Self-hosted |
+| toolkit `hosted-mod.yml` | Reusable hosted tier (not a copy): Python tests on Ubuntu and Windows, ruff, plugin build and ctest, against the pinned toolkit. See "Hosted tier". | Hosted runner |
 
 Merge rule that goes with the gate (full text in the `d2r-project-conventions` skill): a docs-only PR skips it unless it
 touches the gate's inputs; otherwise merge on green checks for the final head and a MERGEABLE PR. With the runner
@@ -38,6 +39,38 @@ Auto-merge and the "accept this drop" label: removing the label pauses auto-merg
 `gate-control.yml` does not turn it back on. A merge made with the workflow token starts no `push` workflows, so
 `gate.yml` would never run on that `main` commit and the baseline artifact would go stale. The job posts a PR comment
 instead; the owner re-enables auto-merge once the gate has passed. No secret is needed.
+
+## Hosted tier
+
+A fork or a contributor without the owner's runner still gets real checks from the toolkit's reusable workflow
+`.github/workflows/hosted-mod.yml`: clean GitHub-hosted runners, `contents: read`, no secrets, no caches, no game files.
+It checks out the toolkit at the mod's `toolkit.version` pin (with the PluginSDK submodule for the plugin job) and runs:
+
+- `hosted-python (ubuntu-latest | windows-latest, no game data)`: `unittest discover` on synthetic fixtures, then
+  `ruff check` when `ruff-version` is set. The toolkit is found through `D2R_TOOLKIT` with `D2R_TOOLKIT_STRICT=1`.
+- `hosted-plugin (windows-latest, no game)`: `<plugin-dir>/build.ps1 -Tests` (compile plus ctest), when `plugin-dir` is set.
+
+Call it from the mod's own workflow, pinned to a toolkit commit (a `uses:` ref cannot come from `toolkit.version`;
+bump it with the pin):
+
+```yaml
+name: hosted
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  hosted:
+    uses: synpoox/d2rAI-toolkit/.github/workflows/hosted-mod.yml@<toolkit sha>
+    with:
+      test-dir: tools/tests      # inputs: toolkit-ref (default: toolkit.version), python-version, test-dir,
+      ruff-version: 0.17.5       # requirements, ruff-version, ruff-dir, plugin-dir
+      plugin-dir: plugin
+```
+
+The hosted tier never proves game-data parity. Its checks are all named `hosted-*` and their summaries say so; never
+make one stand in for the `table-diff` gate (`GATE_CHECK_NAME`) or rename a caller job to the gate's name. A job
+skipped because its input is empty counts as passing, so make `hosted-plugin` required only where `plugin-dir` is set.
+The toolkit's own `hosted-example.yml` runs it on every toolkit PR with `examples/hosted-mod` and `plugin-template`.
 
 ## Repository variables
 
