@@ -276,6 +276,27 @@ class InstallTests(SiteBase):
         ri.restore(self.cfg, 2, owner="lane-a", log=self.log.append)
         self.assertTrue(Path(self.cfg.mod_dir(2), "dev-only.txt").exists())
 
+    @unittest.skipUnless(os.name == "nt", "directory junctions are Windows-only")
+    def test_a_mod_folder_junction_is_unlinked_never_written_through(self):  # #350
+        build_site(self.site_dir)
+        self.prepare_slot()
+        self.install()
+        dev = Path(self.dir, "dev-build")
+        dev.mkdir()
+        (dev / "mine.txt").write_text("dev")
+        mod = Path(self.cfg.mod_dir(2))
+        shutil.rmtree(mod)
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(mod), str(dev)], check=True, capture_output=True)
+        self.install()  # reinstall over the junction
+        self.assertFalse(os.path.isjunction(mod))
+        self.assertTrue((mod / "MyMod.mpq" / "modinfo.json").is_file())
+        self.assertEqual(sorted(p.name for p in dev.iterdir()), ["mine.txt"])
+        shutil.rmtree(mod)
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(mod), str(dev)], check=True, capture_output=True)
+        ri.restore(self.cfg, 2, owner="lane-a", log=self.log.append)  # restore over the junction
+        self.assertEqual((mod / "dev-only.txt").read_text(), "developer install")
+        self.assertEqual(sorted(p.name for p in dev.iterdir()), ["mine.txt"])
+
     def test_slot_without_a_mod_folder_yet(self):
         build_site(self.site_dir)
         self.assertTrue(gs.acquire(self.cfg, 2, "lane-a", pid=0)[0])
@@ -374,6 +395,15 @@ class InstallRefusalTests(SiteBase):
         with self.assertRaisesRegex(ri.ReleaseError, "delete it yourself"):
             self.install()
         self.assertTrue(Path(self.cfg.mod_dir(2), "dev-only.txt").exists())
+
+    def test_a_slot_folder_that_overlaps_another_slot_is_refused(self):  # #350
+        t = Path(self.dir).as_posix()
+        self.cfg = make_cfg(self.dir, game={"slot_dirs": {"3": f"{t}/slots/slot-2"}})
+        build_site(self.site_dir)
+        self.prepare_slot()
+        with self.assertRaises(ri.ReleaseError):
+            self.install()
+        self.assertFalse(os.path.exists(ri.backup_dir(self.cfg, 2)))
 
     def test_install_will_not_replace_a_folder_outside_the_slots_mods(self):
         build_site(self.site_dir)

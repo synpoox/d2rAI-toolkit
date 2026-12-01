@@ -10,6 +10,7 @@ install_dir = "C:/Program Files (x86)/Diablo II Resurrected"
 slots_dir = "D:/d2r-slots"
 slot_dir_template = "slot-{slot}"
 # slot_dirs = { "2" = "E:/somewhere/else" }    # optional: a slot in its own folder
+# A slot folder may not overlap the install or another slot, also through a junction or link (setup refuses).
 slot_count = 3                                  # slots 1..3 (slot 1 is yours, 2 and 3 are for tests)
 loader_exe = "D2RLoader.exe"                    # slot N >= 2 runs a copy named D2RLoader-sN.exe
 game_exe = "D2R.exe"
@@ -32,7 +33,7 @@ modinfo_files = ["{folder}.mpq/modinfo.json", "modinfo.json"]   # savepath is wr
 [saves]
 root = "~/Saved Games/Diablo II Resurrected/mods"
 slot1_name = "{folder}"                         # your own characters
-slot_name = "{folder}-s{slot}"                  # slot 2 saves into MyMod-s2/
+slot_name = "{folder}-s{slot}"                  # slot 2 saves into MyMod-s2/ (no two slots may share one)
 
 [loader]
 config_file = "d2rloader/config/d2rloader.toml" # inside the game folder (each slot has its own copy)
