@@ -641,6 +641,57 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(gs.SlotError):
             gs.setup(same, 2)
 
+    @unittest.skipUnless(os.name == "nt", "directory junctions are Windows-only")
+    def test_slot_folder_that_is_a_junction_to_the_install_is_refused(self):  # #350
+        import subprocess
+        slots = Path(self.cfg.slot_dir(2)).parent
+        slots.mkdir(parents=True)
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(slots / "slot-2"), self.cfg.install_dir], check=True,
+                       capture_output=True)
+        before = sorted(p.name for p in Path(self.cfg.install_dir).rglob("*"))
+        for fn in (gs.setup, gs.copy_install):
+            with self.assertRaises(gs.SlotError):
+                fn(self.cfg, 2)
+        self.assertEqual(sorted(p.name for p in Path(self.cfg.install_dir).rglob("*")), before)
+
+    def test_two_slots_in_one_folder_are_refused(self):  # #350: one lock per slot would not keep the other out
+        t = Path(self.tmp.name).as_posix()
+        for other in (f"{t}/slots/slot-2", f"{t}/slots/slot-2/inner"):
+            cfg = make_cfg(self.tmp.name, game={"slot_dirs": {"3": other}})
+            with self.assertRaises(gs.SlotError):
+                gs.guard_writable(cfg, 2)
+            with self.assertRaises(gs.SlotError):
+                gs.prepare_save_dir(cfg, 3)
+        gs.guard_writable(make_cfg(self.tmp.name, game={"slot_dirs": {"3": f"{t}/slots/slot-20"}}), 2)  # a prefix only
+
+    def test_slots_on_any_root_resolve_from_the_config(self):  # #350: no drive or folder is assumed
+        t = Path(self.tmp.name)
+        cfg = tc.Config({"game": {"install_dir": "game", "slots_dir": "$L350_ROOT/s", "slot_count": 3,
+                                  "slot_dirs": {"3": "other/three"}},
+                         "saves": {"root": "saves"}, "runs": {"dir": "runs"}},
+                        base_dir=str(t / "cfgdir"))
+        with mock.patch.dict(os.environ, {"L350_ROOT": str(t / "anywhere")}):
+            self.assertEqual(cfg.slot_dir(2), os.path.normpath(str(t / "anywhere" / "s" / "slot-2")))
+        self.assertEqual(cfg.slot_dir(3), os.path.normpath(str(t / "cfgdir" / "other" / "three")))
+        self.assertEqual(cfg.install_dir, os.path.normpath(str(t / "cfgdir" / "game")))
+        self.assertEqual(cfg.runs_dir, os.path.normpath(str(t / "cfgdir" / "runs")))
+        self.assertEqual(cfg.lock_path(2), os.path.join(cfg.runs_dir, "game.lock.2"))
+        self.assertEqual(len({cfg.save_dir(n) for n in (1, 2, 3)}), 3)  # every slot its own save folder
+
+    def test_shared_save_folder_is_a_config_error(self):  # #350: isolated saves
+        with self.assertRaises(tc.ConfigError):
+            make_cfg(self.tmp.name, saves={"slot1_name": "{folder}-s2"})
+
+    def test_plugin_sources_are_relative_to_the_config_and_only_copied(self):  # #350: no plugin is moved
+        t = Path(self.tmp.name)
+        (t / "build").mkdir()
+        (t / "build" / "my-plugin.dll").write_bytes(b"built")
+        cfg = make_cfg(self.tmp.name, mod={"plugin_sources": ["build"]})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gs.restore_plugin_dlls(cfg, 2, out=lambda m: None), ["my-plugin.dll"])
+        self.assertEqual(Path(cfg.plugins_dir(2), "my-plugin.dll").read_bytes(), b"built")
+        self.assertEqual((t / "build" / "my-plugin.dll").read_bytes(), b"built")  # the build is still there
+
     def test_missing_install(self):
         cfg = make_cfg(self.tmp.name, game={"install_dir": f"{Path(self.tmp.name).as_posix()}/nope"})
         with self.assertRaises(gs.SlotError):

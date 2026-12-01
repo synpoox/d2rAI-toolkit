@@ -273,11 +273,24 @@ def backup_dir(cfg: tc.Config, n: int) -> str:
     return os.path.normpath(cfg.slot_dir(n)) + ".release-backup"
 
 
+def drop_folder(path: str) -> None:
+    """Delete a folder. A link or junction is unlinked only: rmtree skips it silently, and the move that follows
+    would then write into its target, which is someone else's folder."""
+    if os.path.islink(path) or os.path.isjunction(path):
+        os.unlink(path)
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def check_slot(cfg: tc.Config, n: int, owner: str | None = None, env: dict | None = None) -> int:
     """Slot 1 never; the slot lock must be held by MODKIT_RUN; no game running in the slot."""
     n = cfg.check_slot_number(n)
     if cfg.is_slot_one(n):
         raise ReleaseError(game_slots.SLOT1_MSG)
+    try:
+        game_slots.guard_writable(cfg, n)  # a slot folder that reaches the user's install or another slot
+    except game_slots.SlotError as e:
+        raise ReleaseError(str(e)) from None
     owner = owner or tc.env_run(env)
     info = game_slots.lock_info(cfg, n)
     if not owner or info is None or info.owner != owner:
@@ -349,7 +362,7 @@ def install(cfg: tc.Config, n: int, channel: str | None = None, site_spec: str |
     cfg_toml = cfg.loader_config_path(n)
     if os.path.exists(sf):
         log("the slot already holds a release install: its backup stays, the release is installed again")
-        shutil.rmtree(mod, ignore_errors=True)
+        drop_folder(mod)
     else:
         if os.path.exists(bak):
             raise ReleaseError(f"{bak} exists but there is no install record: check what it holds, then delete it yourself")
@@ -396,7 +409,7 @@ def restore(cfg: tc.Config, n: int, owner: str | None = None, log=print) -> None
     sf, bak, mod = state_file(cfg, n), backup_dir(cfg, n), cfg.mod_dir(n)
     if not os.path.exists(sf):
         raise ReleaseError(f"slot {n} holds no release install (no {sf})")
-    shutil.rmtree(mod, ignore_errors=True)
+    drop_folder(mod)
     kept = os.path.join(bak, cfg.mod_folder())
     if os.path.isdir(kept):
         shutil.move(kept, mod)

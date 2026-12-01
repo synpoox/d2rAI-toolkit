@@ -207,6 +207,9 @@ class Config:
             raise ConfigError("saves.slot_name must contain {slot}")
         if not re.fullmatch(r"[A-Za-z0-9._ -]+", self.data["mod"]["folder"]):
             raise ConfigError("mod.folder must be a plain folder name")
+        names = [self.save_name(k).lower() for k in range(1, g["slot_count"] + 1)]
+        if len(set(names)) != len(names):  # a shared save folder would let one slot's run change another's characters
+            raise ConfigError("saves.slot1_name and saves.slot_name give two slots the same save folder")
 
     # ------------------------------------------------------------ slots
 

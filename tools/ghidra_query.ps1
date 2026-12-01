@@ -37,12 +37,12 @@ if (-not $Work) { $Work = if ($env:MODKIT_GHIDRA_WORK) { $env:MODKIT_GHIDRA_WORK
 $headless = Join-Path $Ghidra "support\analyzeHeadless.bat"
 # Keep settings (and the OSGi script cache) in the work dir: the default roaming folder can fail in Felix.
 $env:_JAVA_OPTIONS = "-Dapplication.settingsdir=$(Join-Path $Work 'settings')"
-if (-not (Test-Path $headless)) { throw "Ghidra not found: $headless (set -Ghidra or MODKIT_GHIDRA)" }
+if (-not (Test-Path -LiteralPath $headless)) { throw "Ghidra not found: $headless (set -Ghidra or MODKIT_GHIDRA)" }
 if ($Project -ne "D2R") {
     $cfg = if ($env:MODKIT_GHIDRA_PROJECTS) { $env:MODKIT_GHIDRA_PROJECTS } else { Join-Path $HOME ".d2r-modkit\ghidra_projects.json" }
-    if (-not (Test-Path $cfg)) { throw "unknown project '$Project': no config file $cfg (see the header of this script)" }
+    if (-not (Test-Path -LiteralPath $cfg)) { throw "unknown project '$Project': no config file $cfg (see the header of this script)" }
     $entry = $null
-    $props = (Get-Content $cfg -Raw | ConvertFrom-Json).PSObject.Properties
+    $props = (Get-Content -LiteralPath $cfg -Raw | ConvertFrom-Json).PSObject.Properties
     if ($props | Where-Object { $_.Name -ieq "D2R" }) { Write-Warning "${cfg}: an entry named D2R is ignored; the built-in D2R project is always used for -Project D2R" }
     foreach ($prop in $props) { if ($prop.Name -ieq $Project) { $entry = $prop.Value } }
     if ($null -eq $entry) { throw "project '$Project' is not listed in $cfg" }
@@ -50,7 +50,7 @@ if ($Project -ne "D2R") {
     if (-not $gpr) { throw "project '$Project' in $cfg has no .gpr path" }
     if ($gpr -match '^~([\\/]|$)') { $gpr = Join-Path $HOME $gpr.Substring(1).TrimStart('\', '/') }
     if (-not [IO.Path]::IsPathRooted($gpr)) { $gpr = Join-Path $Work $gpr }
-    if (-not (Test-Path $gpr)) { throw "no Ghidra project file $gpr (project '$Project' in $cfg)" }
+    if (-not (Test-Path -LiteralPath $gpr)) { throw "no Ghidra project file $gpr (project '$Project' in $cfg)" }
     $projDir = Split-Path -Parent $gpr
     $projName = [IO.Path]::GetFileNameWithoutExtension($gpr)
     if (-not $Program -and $entry -isnot [string] -and $entry.program) { $Program = $entry.program }
@@ -58,9 +58,9 @@ if ($Project -ne "D2R") {
 } else {
     $projDir = Join-Path $Work "project"
     $projName = "D2R"
-    if (-not (Test-Path (Join-Path $projDir "D2R.gpr"))) { throw "no D2R project in $projDir; run tools/ghidra_analyze.ps1 first" }
+    if (-not (Test-Path -LiteralPath (Join-Path $projDir "D2R.gpr"))) { throw "no D2R project in $projDir; run tools/ghidra_analyze.ps1 first" }
     if (-not $Program) {
-        $dump = Get-ChildItem $Work -Filter "D2RLoader_*_dump.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $dump = Get-ChildItem -LiteralPath $Work -Filter "D2RLoader_*_dump.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (-not $dump) { throw "no D2RLoader_*_dump.exe in $Work" }
         $Program = $dump.Name
     }
@@ -75,7 +75,7 @@ if (-not $log) {
 }
 $env:GHIDRA_HEADLESS_MAXMEM = "6G"
 $argLine = @("`"$projDir`"", "`"$projName`"", "-process", "`"$Program`"", "-noanalysis", "-readOnly",
-             "-scriptPath", "`"$(Join-Path $PSScriptRoot 'ghidra_scripts')`"", "-postScript", $Script) + $ScriptArgs
+             "-scriptPath", "`"$(Join-Path $PSScriptRoot 'ghidra_scripts')`"", "-postScript", $Script) + @($ScriptArgs | Where-Object { $_ })   # none given: no null element, which Start-Process refuses
 $deadline = (Get-Date).AddSeconds($LockWaitSeconds)
 $told = $false
 while ($true) {
