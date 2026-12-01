@@ -20,7 +20,7 @@ class TemplateReleaseTagCheckTests(unittest.TestCase):
         text = (ROOT / "templates/workflows/release.yml").read_text("utf-8").replace("\r\n", "\n")
         events = "(github.event_name == 'workflow_dispatch' || github.event_name == 'push')"
         self.assertEqual(len(re.findall(r"dry_run:\n(?:\s+\w+: .*\n)*?\s+default: true", text)), 2)  # dispatch, call
-        self.assertIn(f"\n  publish:\n    needs: build\n    if: ${{{{ !inputs.dry_run && {events} }}}}\n", text)
+        self.assertIn(f"\n  publish:\n    needs: build\n    if: ${{{{ format('{{0}}', inputs.dry_run) == 'false' && {events} }}}}\n", text)
         self.assertIn("if: github.ref == format('refs/heads/{0}', vars.RELEASE_BRANCH || "
                       f"github.event.repository.default_branch) && {events}\n", text)
 

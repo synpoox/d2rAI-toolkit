@@ -123,9 +123,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # publish needs dry_run exactly false: a trigger without the input (a direct push) gives null, and null == false is true
   publish:
     needs: build
-    if: ${{ !inputs.dry_run && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ format('{0}', inputs.dry_run) == 'false' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","windows"]') }}
     permissions:
       contents: write
