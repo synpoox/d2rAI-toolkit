@@ -168,14 +168,16 @@ def fix_mtimes(mod: Path) -> None:
         os.utime(p, (t, t))
 
 
-def write_7z(mod: Path, out: Path, sevenzip=None) -> None:
+def write_7z(mod: Path, out: Path, sevenzip=None, stamp=True) -> None:
     """Solid LZMA2 7z of the folder, its own name as the top folder (empty folders kept). Sets the folder's file times to
-    STAMP. Raises RuntimeError when there is no 7-Zip or it fails; nothing is left behind then."""
+    STAMP unless `stamp` is False (a folder read in place is not written to; -mtm=off keeps times out of the archive
+    either way). Raises RuntimeError when there is no 7-Zip or it fails; nothing is left behind then."""
     mod, out = Path(mod), Path(out)
     exe = sevenzip or find_7z()
     if not exe:
         raise RuntimeError(NO_7Z)
-    fix_mtimes(mod)
+    if stamp:
+        fix_mtimes(mod)
     out.unlink(missing_ok=True)  # `7z a` would add to an existing archive
     r = subprocess.run([exe, *SEVENZ_ARGS, str(out.resolve()), mod.name], cwd=mod.parent, capture_output=True, text=True,
                        errors="replace")
@@ -1453,9 +1455,9 @@ def main(argv=None) -> int:
         return 1
     out.mkdir(parents=True, exist_ok=True)
     whole = not packs_on or cfg["packs"]["complete_archive"]  # pack mode is pack-only unless the complete 7z is asked for
-    # the mod folder is read in place when staging would change nothing and nothing writes to the tree (the complete
-    # 7z sets mtimes, the Nexus 7z adds a file): a dry run, or a pack-only run of a folder named mod.folder
-    reads_only = a.dry_run or (not whole and not a.nexus and Path(a.mod_dir).name == folder)
+    # the mod folder is read in place when staging would change nothing and nothing writes to the tree (the Nexus 7z
+    # adds a file; the complete 7z skips its mtimes then): a dry run, or a pack run of a folder named mod.folder
+    reads_only = a.dry_run or (packs_on and not a.nexus and Path(a.mod_dir).name == folder)
     plain = reads_only and not a.plugin and not a.game_extract and \
         not any(p.is_symlink() or p.is_junction() for p in Path(a.mod_dir).rglob("*"))  # the copy follows links
     mod = Path(a.mod_dir) if plain else stage(a.mod_dir, out / "stage" / folder, a.plugin, pkg["plugin_dir"])
@@ -1478,7 +1480,7 @@ def main(argv=None) -> int:
     t7 = time.time()
     try:
         if whole and not a.dry_run:
-            write_7z(mod, seven_path, sevenzip)
+            write_7z(mod, seven_path, sevenzip, stamp=not plain)
     except RuntimeError as e:
         print(f"error: {e}")
         shutil.rmtree(out / "stage", ignore_errors=True)

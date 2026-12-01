@@ -152,7 +152,7 @@ Writes into `dist/` (`package.dist`):
 | `RELEASE_NOTES-1.0.1.md` | A skeleton: requirements and install steps. Fill in the `TODO` parts if you ship it. |
 | `SHA256SUMS` | sha256 of the files above (`sha256sum -c` format). With `[catalog]` set, only of the GitHub release assets: the 7z, `release-manifest.json` and `feed.json`. |
 
-It copies the folder to `dist/stage/` first and works on the copy (a pack-only run of a folder named `mod.folder`,
+It copies the folder to `dist/stage/` first and works on the copy (a pack run of a folder named `mod.folder`,
 without `--plugin`, `--game-extract`, `--nexus` or links in it, only reads it and makes no copy). A `--mod-dir` inside
 `<out>/stage/`, or an `--out` inside the mod folder or a folder linked from it (for `stage.py`: inside `out/data/`, or
 `generated/companions/` when `stage.companions` is on, or a folder linked from them), is refused before anything is
@@ -437,8 +437,8 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   against `dist/` (one without a digest is downloaded back), the other assets are downloaded back and checked,
   `validate-release` runs once for the release (the manifest, the feed, every new pack, then one `--reused` followed by every other pack's content_id), and only then is the release made public, which moves the feed. The dry run prints the new and reused packs and the upload bytes.
 - **Disk.** Packs are built straight from the staged folder through 7-Zip list files; nothing is copied per pack.
-  A pack-only run reads the folder it is given in place (with `release/stage.py`, its `.stage-mod/` copy), so peak use
-  is one unpacked copy plus the new packs (at most the compressed size); `packs.complete_archive` or `--nexus` adds the
+  A pack run reads the folder it is given in place (with `release/stage.py`, its `.stage-mod/` copy), so peak use
+  is one unpacked copy plus the new packs and, with `packs.complete_archive`, the complete 7z; only `--nexus` adds the
   `dist/stage/` copy back. Nothing outside `dist/` is written, so a project's build caches are untouched.
 
 ## Companion plugins
