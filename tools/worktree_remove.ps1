@@ -10,7 +10,8 @@
 # <Cache>\extract folder (-Cache, else $env:MODKIT_CACHE_GUARDS, a ';' separated list), unlink every reparse point
 # under the worktree (never descending into one), re-scan and abort if any remain, `git worktree remove --force`
 # (plain remove refuses with submodules), `git worktree prune`, and check the fingerprints are unchanged.
-# -DeleteBranch deletes the local branch only if its tip is an ancestor of origin/main, or `gh pr list --head <branch>
+# -DeleteBranch deletes the local branch only if its tip is an ancestor of origin/<dev> ([project].default_branch in
+# the repo's .d2r-project.toml, else main), or `gh pr list --head <branch>
 # --state merged` returns a PR whose head SHA equals the tip; otherwise the branch is kept. Decided before removal.
 param(
     [Parameter(Mandatory)] [string]$Path,
@@ -94,8 +95,12 @@ if ($DeleteBranch) {
     else {
         $tip = (GitC @('rev-parse', '--verify', "refs/heads/$branch")) -join ''
         [void](Native 'git' @('-C', $repo, 'fetch', 'origin', '--prune', '-q'))
-        if ((Native 'git' @('-C', $repo, 'merge-base', '--is-ancestor', $tip, 'origin/main')).Code -eq 0) {
-            $branchDelete = $true; $branchVerdict = "deleted local branch $branch (tip $($tip.Substring(0, 9)) is in origin/main)"
+        # shortcut: the first default_branch line, not a TOML parse; [project] is the only table that has one
+        $dev = 'main'; $cfg = Join-Path $repo '.d2r-project.toml'
+        $line = if (Test-Path -LiteralPath $cfg) { @(Get-Content -LiteralPath $cfg) -match '^\s*default_branch\s*=' | Select-Object -First 1 }
+        if ("$line" -match '^\s*default_branch\s*=\s*"([\w./-]+)"') { $dev = $Matches[1] }
+        if ((Native 'git' @('-C', $repo, 'merge-base', '--is-ancestor', $tip, "origin/$dev")).Code -eq 0) {
+            $branchDelete = $true; $branchVerdict = "deleted local branch $branch (tip $($tip.Substring(0, 9)) is in origin/$dev)"
         } else {
             # The remote name comes from the real upstream, which may differ from the local name.
             $up = ((Native 'git' @('-C', $repo, 'for-each-ref', '--format=%(upstream:short)', "refs/heads/$branch")).Out -join '').Trim()
@@ -105,7 +110,7 @@ if ($DeleteBranch) {
             if ($g.Code -eq 0 -and ($g.Out -contains $tip)) {
                 $branchDelete = $true; $branchVerdict = "deleted local branch $branch (a merged PR's head is its tip $($tip.Substring(0, 9)))"
             } else {
-                $branchVerdict = "kept branch $branch (tip $($tip.Substring(0, 9)) is not in origin/main and no merged PR has it as head)"
+                $branchVerdict = "kept branch $branch (tip $($tip.Substring(0, 9)) is not in origin/$dev and no merged PR has it as head)"
             }
         }
     }

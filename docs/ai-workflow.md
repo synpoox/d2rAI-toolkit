@@ -101,8 +101,13 @@ directory:
 
 ```bash
 git fetch origin
-git worktree add ../lanes/fix-crash-andariel -b ticket/123-fix-crash-andariel origin/main
+git worktree add ../lanes/fix-crash-andariel -b ticket/123-fix-crash-andariel origin/main   # origin/<development branch>
 ```
+
+The **development branch** is `[project].default_branch` in `.d2r-project.toml` (default `main`). A project that splits
+development from releases sets it to `next`: lanes then start from and target `origin/next`, and `main` takes only
+release and hotfix promotions. Agents never merge into, or arm auto-merge on, a PR that targets `main` in such a
+project; the owner merges promotions.
 
 To remove a finished lane worktree, use `tools/worktree_remove.ps1 -Path <worktree> [-DeleteBranch]`. A plain recursive
 delete walks through a junction to a shared data cache and destroys it; the script unlinks every junction first, checks
@@ -110,7 +115,7 @@ the targets (and any `-Cache` folders; a relative symlink target counts from the
 
 Rules that keep this safe:
 
-- A lane branch is named `ticket/<n>-<slug>` (`research/<topic>`, `refactor/<topic>`; see the `d2r-project-conventions` skill) and starts from the current `origin/main`. The conventions skill and agent contract carry this rule. A lane
+- A lane branch is named `ticket/<n>-<slug>` (`research/<topic>`, `refactor/<topic>`; see the `d2r-project-conventions` skill) and starts from the current `origin/<development branch>`. The conventions skill and agent contract carry this rule. A lane
   that starts from some other branch drags that branch's changes into its PR.
 - **Implementers open PRs and never merge.** A separate reviewer reads the diff and checks the tests; the
   orchestrator squash-merges once the reviewer reports no blocking findings and resolves conflicts. This is the main quality gate.
@@ -122,7 +127,7 @@ Rules that keep this safe:
   the checks later. A docs-only PR skips the gate unless it touches its configured inputs (`d2r-project-conventions` skill).
 - A lane only edits the files its job needs. If it finds a second problem, it writes it down in its report instead
   of fixing it. The orchestrator turns that into a new issue and a new lane.
-- Merge in a separate worktree (`git worktree add --detach ../merge-wt origin/main`), not in the checkout a release
+- Merge in a separate worktree (`git worktree add --detach ../merge-wt origin/<development branch>`), not in the checkout a release
   job is using. Merges are **squash merges**; delete the branch afterwards (never `research/*`, `issue-assets`,
   `handoff/*`, `backup/*`).
 - The lane's final report always has the same shape: PR link, head commit, what changed, what was tested and how,
@@ -338,7 +343,7 @@ Keep new standing rules at their canonical owner, not in each prompt. See the ma
 | What goes wrong | Why | Fix |
 |---|---|---|
 | A lane "completes" but nothing was pushed. | It ended its turn while a build or run was still going, or it ran out of steam. | Check the branch and worktree. Send a follow-up that says to continue. Put "never end a turn while something you started is running" in the rules. |
-| A lane's PR contains unrelated changes. | The lane started from a branch other than `main`, or the orchestrator had another branch checked out. | Always branch from `origin/main`. Start lanes from `main`. Cherry-pick the real commits into a clean branch. |
+| A lane's PR contains unrelated changes. | The lane started from a branch other than the development branch, or the orchestrator had another branch checked out. | Always branch from `origin/<development branch>` (`default_branch`, default `main`). Cherry-pick the real commits into a clean branch. |
 | Two lanes fix the same root cause two ways. | The duplicate issues were never closed. | Keep one approach. Turn the other into a self-check so nothing is corrected twice. Close duplicates before assigning. |
 | One lane overwrote another's installed build or save. | No lock, or the lane unlocked between install and test. | Lock a slot for the whole session, check the lock right before installing, put the slot on every command. |
 | A lane killed someone else's game. | Broad process kill. | Kill only process ids the lane started. |
@@ -420,9 +425,11 @@ Notes:
   is written as `${CLAUDE_PLUGIN_ROOT}/...`, so it resolves from any project. Inside this repository nothing
   substitutes it, and the placeholder means the repository root. Write new skills the same way.
 - The plugin also registers a `SessionStart` hook (`hooks/hooks.json`, script `hooks/stale_branch.sh`) that runs in
-  every session which loads the plugin. It fetches `origin/main` (capped at 5 seconds, never prompts) and prints a
-  one-line warning when the checkout's HEAD does not contain it, so a lane does not build or open a PR on a stale
-  base. It only warns, always exits 0, and prints nothing outside a git repo, without `origin/main`, or when HEAD is current. Set
+  every session which loads the plugin. It fetches `origin/<development branch>` (`default_branch` in `.d2r-project.toml`, else
+  `main`; capped at 5 seconds, never prompts) and prints a one-line warning when the checkout's HEAD does not contain it,
+  or, with a development branch other than `main`, when the checkout is on `main` or built on `main` commits it lacks
+  (`hotfix/*` exempt), so a lane does not build or open a PR on a stale
+  base. It only warns, always exits 0, and prints nothing outside a git repo, without that remote branch, or when HEAD is current. Set
   `D2R_STALE_NO_FETCH=1` to skip the fetch (offline work).
 - `python -m modkit build <project>` still runs with the toolkit checkout as the working directory and the mod
   project as the argument. `tools/check_public.py` scans its `--root` (default: the current directory), so run it
