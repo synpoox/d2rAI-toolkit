@@ -76,7 +76,11 @@ toolkit = find_toolkit()                                   # raises ToolkitNotFo
 ```python
 from toolkit_boot import find_toolkit   # the copied file, next to your script
 toolkit = find_toolkit()                # Path; raises FileNotFoundError, or PinMismatch when strict
+# afterwards `import toolkit_path` is the toolkit's own module (in sys.modules): catch toolkit_path.PinMismatch
 ```
+
+The walk-up finds a sibling `d2rAI-toolkit` in every parent folder (finder rule 2), and a folder counts only with
+`modkit/` and `tools/toolkit_path.py`. `ToolkitNotFound` is a `FileNotFoundError`.
 
 Importing the finder needs the toolkit path, so a project with no `D2R_TOOLKIT` set calls the CLI instead (or
 vendors the script): `py -3 <toolkit>\tools\toolkit_path.py [--from DIR] [--strict]` prints the path. Exit code 1:
