@@ -453,10 +453,6 @@ class HookTests(unittest.TestCase):
         self.assertIn("rerun install_hooks.py", res.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PortabilityTests(unittest.TestCase):
     def hits(self, path, text, on=True):
         sc = cp.Scanner([], cp.Allow(), on)
@@ -481,6 +477,14 @@ class PortabilityTests(unittest.TestCase):
         sc.scan_text("tests/fixtures/a.json", "D:/x/y", allow_path="tests/fixtures/a.json")
         self.assertEqual(sc.hits, [])
 
+    def test_escaped_backslashes_and_cmake(self):
+        self.assertEqual(self.hits("a.json", r'{"root": "D:\\x\\y"}'), ["machine-path"])
+        self.assertEqual(self.hits("CMakeLists.txt", "set(X E:/games)"), ["machine-path"])
+        self.assertEqual(self.hits("notes.txt", "set(X E:/games)"), [])
+        self.assertEqual(self.hits("a.py", r"class C:\n  pass"), [])
+        self.assertEqual(self.hits("a.py", "P = 'C:/x'  # portability: ok"), ["machine-path"])   # reason required
+        self.assertEqual(self.hits("a.py", r"P = 'C:\Users\realperson\x'"), ["user-path"])
+
     def test_cli_flag(self):
         with tempfile.TemporaryDirectory() as d:
             git(d, "init", "-q")
@@ -490,3 +494,7 @@ class PortabilityTests(unittest.TestCase):
             rc, out, _ = run_main("--root", d, "--no-history", "--portability")
             self.assertEqual(rc, 1)
             self.assertIn("[machine-path]", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

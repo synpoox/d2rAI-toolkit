@@ -151,19 +151,27 @@ def generic_line_hits(text: str, binary: bool = False) -> list[tuple[str, str, s
 
 
 # Opt-in portability check (--portability): fixed drive-root paths in files that run or configure something. Docs
-# (.md, .txt, .rst) are exempt so documented examples stay legal; a line may carry `portability: ok`, and the
+# (.md, .txt, .rst) are exempt so documented examples stay legal; a line may carry `portability: ok (<reason>)`, and the
 # allow file takes the rest. Placeholders (<x>, %X%, $X, {x}) and URLs ("https://") never match.
 PORTABILITY_EXTS = {".py", ".ps1", ".psm1", ".sh", ".bat", ".cmd", ".toml", ".json", ".yml", ".yaml", ".cmake",
-                    ".ini", ".cfg", ".cpp", ".h", ".txt.in"}
-DRIVEPATH_RE = re.compile(r"(?<![\w/:.\\-])[A-Za-z]:[\\/](?![\\/])[^\s\"'<>|*?:{}$%]+")
-PORTABILITY_OK = "portability: ok"
+                    ".ini", ".cfg", ".cpp", ".h"}
+# Drive letter + single or escaped-double backslash or slash; "C:" + a string escape (n, t, r) is not a path.
+DRIVEPATH_RE = re.compile(r"(?<![\w/:.\\-])[A-Za-z]:(?:\\\\|\\(?![nrt]\b)|/)(?![\\/])[^\s\"'<>|*?:{}$%]+")
+PORTABILITY_OK = re.compile(r"portability: ok \(\S[^)]*\)")   # the reason in brackets is required
 
 
 def portability_hits(text: str, path: str) -> list[tuple[str, str, str]]:
-    if Path(path).suffix.lower() not in PORTABILITY_EXTS or PORTABILITY_OK in text:
+    name = Path(path).name
+    if (Path(path).suffix.lower() not in PORTABILITY_EXTS and name != "CMakeLists.txt" and not name.endswith(".txt.in")) or PORTABILITY_OK.search(text):
         return []
-    return [("machine-path", "fixed drive path (use a config value, env var or relative path)", m.group(0))
-            for m in DRIVEPATH_RE.finditer(text)]
+    out = []
+    for m in DRIVEPATH_RE.finditer(text):
+        w = WINPATH_RE.match(text, m.start())   # a real-looking drive:/Users/<name> is already a user-path hit
+        if w and w.group(1).lower() not in _PLACEHOLDER_USERS and not w.group(1).startswith(("<", "%", "$", "{")):
+            continue
+        out.append(("machine-path", "fixed drive path (use a config value, env var or relative path)", m.group(0)))
+    return out
+
 
 
 # ---------------------------------------------------------------------------------------------------------------
