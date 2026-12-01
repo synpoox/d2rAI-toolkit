@@ -128,6 +128,11 @@ own `cmake/` folder (the module needs nothing from the toolkit), at the cost of 
 Optional input: `-DD2R_TOOLKIT_FROM=<dir>` sets the start folder (default `CMAKE_CURRENT_SOURCE_DIR`). A pin
 problem is `message(WARNING)`, or `FATAL_ERROR` when strict.
 
+## Setup and checks
+
+`tools/doctor.py` uses these rules to check a mod checkout's prerequisites and, with `--install`, check out the
+pin: see [doctor.md](doctor.md).
+
 ## Tests
 
 `tests/test_toolkit_boot.py` covers the Python bootstrap (env, walk-up, temp-dir toolkit, pin hand-off).

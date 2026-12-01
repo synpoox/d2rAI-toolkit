@@ -33,6 +33,7 @@ For the agent's install and restore procedure see [slot commands](testing.md#slo
 | [distribution.md](distribution.md) | Where players get the files: your own host + CDN + downloader, GitHub Releases, Nexus Mods (archive layout, uploads, API limits, Vortex), and combinations, with a comparison table |
 | [toolkit-finder.md](toolkit-finder.md) | Finding the toolkit from a mod project (also from worktrees) in Python, PowerShell and CMake, and pinning a toolkit commit with `toolkit.version` |
 | [downstream-setup.md](downstream-setup.md) | Minimal setup for a mod project by contribution capability, local config, clean-checkout tests, the `--portability` scan, hosted vs trusted validation, troubleshooting |
+| [doctor.md](doctor.md) | Setting up a mod checkout: `tools/doctor.py` checks prerequisites by capability (docs, data, plugin, game, RE) and with `--install` checks out the pin and submodules |
 | [runtime-qualification.md](runtime-qualification.md) | Qualifying a game build and loader release: choosing a loader policy (rolling or pinned), what to record, the baseline checklist |
 | [downloader.md](downloader.md) | The player-facing installer and updater: what it does, building your own from one config header |
 | [../templates/](../templates/) | Fill-in files: orchestrator prompt, handoff, lane rules, lane prompt, `PLAN.md`, decision record, deviations, research doc, player README, glossary, `changelog.d/`, owner update |
