@@ -12,7 +12,7 @@ Variables) with the defaults shown.
 | `gate.yml` | A table-diff style gate on every PR and push to `main`: needs the game's files, so it runs on the owner's runner. A docs-only PR runs the same job on a hosted runner and passes at once, so the required check always reports. | Self-hosted (hosted for docs-only and fork PRs) |
 | `gate-control.yml` | Cancels a closed PR's gate run and reruns it when the "accept this drop" label changes. Pair of `gate.yml`. It pauses auto-merge on a label removal and leaves it paused (see below). | Hosted runner |
 | `cache-verify.yml` | Nightly check that a cached build gives byte-identical output to a fresh one. | Self-hosted |
-| `release.yml` | Manual full build, package and GitHub release. | Self-hosted |
+| `release.yml` | Manual full build, package and GitHub release; a plain click is a dry run (untick `dry_run` to publish). Create a `release` environment before a run names it. | Self-hosted |
 | toolkit `hosted-mod.yml` | Reusable hosted tier (not a copy): Python tests on Ubuntu and Windows, ruff, plugin build and ctest, against the pinned toolkit. See "Hosted tier". | Hosted runner |
 
 Merge rule that goes with the gate (full text in the `d2r-project-conventions` skill): a docs-only PR skips it unless it
@@ -93,6 +93,7 @@ The toolkit's own `hosted-example.yml` runs it on every toolkit PR with `example
 | `GATE_CHECK_NAME` | gate, gate-control | `table-diff` | Name of the required check (the gate job's name) |
 | `GATE_OK_LABEL` | gate, gate-control | `gate-drop-ok` | PR label that accepts an intended drop |
 | `BASELINE_ARTIFACT` | gate | `gate-baseline` | Artifact `main` uploads and PRs compare against |
+| `RELEASE_BRANCH` | release | the default branch | The only branch that releases; set it before another branch becomes the default |
 | `RELEASE_TITLE` | release | `Release` | GitHub release title prefix |
 | `VERSION_FILE` | release | `mod.json` | JSON file whose `version` is the release tag |
 
