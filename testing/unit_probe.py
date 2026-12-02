@@ -11,7 +11,7 @@ by MODKIT_RUN, and takes the pid from the slot's own process list. The addresses
 (shared/plugin-common/src/rvas_93847*.h, knowledge/d2r-93847-addresses.md); tests/test_testing_unit_probe.py fails when
 they differ.
 
-Build 93847 only (PE timestamp 0x6ab3782c, knowledge/d2r-93847-addresses.md): the client keeps each unit type in a
+The default layout is build 93847 (PE timestamp 0x6ab3782c, knowledge/d2r-93847-addresses.md). The client keeps each unit type in a
 128-bucket hash table (unit id & 0x7f), lists linked through unit +0x158. Players, monsters, objects and items are in
 tables of the same shape, 0x400 bytes apart; missiles have their own table. The probe refuses an image it does not
 know, and tolerates a list changing under it (a unit freed while walked is skipped). It reads memory with

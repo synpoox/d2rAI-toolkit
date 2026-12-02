@@ -149,6 +149,12 @@ int main() {
 	const sigscan::Cache fixedCache[] = {{0x11112222, fixedRows, 1}};
 	sigscan::Resolve(fixedOnly, 1, image.base(), fixedCache, 1);
 	Check(fixed.state == sigscan::State::Ok && fixed.rva == 0x1500, "a fixed entry resolves on its stamp");
+	sigscan::Entry* splitEntries[] = {&none, &fixed};
+	const sigscan::Cache splitCache[] = {{0x11112222, rows, 1}, {0x11112222, fixedRows, 1}};
+	sigscan::Resolve(splitEntries, 2, image.base(), splitCache, 2);
+	Check(none.cached && none.rva == 0x1234 && fixed.cached && fixed.rva == 0x1500,
+	      "legacy Resolve uses both disjoint caches for a single game stamp");
+
 	FakeImage otherBuild(0x33334444);
 	sigscan::Resolve(fixedOnly, 1, otherBuild.base(), fixedCache, 1);
 	Check(fixed.state == sigscan::State::CacheOnly && fixed.address == 0, "a fixed entry stays off on any other stamp");

@@ -226,7 +226,9 @@ void Resolve(Entry* const* entries, size_t count, uint64_t exeBase, const Cache*
 			e.rva = row.rva;
 			e.address = (row.rva != 0 || !coreStamp) ? exeBase + row.rva : 0;
 		}
-		break;
+		if (coreStamp) {
+			break;
+		}
 	}
 	uint32_t histogram[256] = {};
 	bool counted = false;
