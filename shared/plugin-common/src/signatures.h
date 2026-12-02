@@ -42,9 +42,16 @@ inline const sigscan::CacheRow Cache6ab3782c[] = {
 	{&RecordOffsets, 0},  // the offsets in rvas_93847/ were found on this build
 };
 
+// Loader 1.4.0 image (stamp 0x69a774a9): the same compile as 93847 (RSDS 677feeec-8f66-6948-837a-24aad1cfe4b7, age 1 in
+// both), so the record offsets hold; every other entry resolves by scan (#395)
+inline const sigscan::CacheRow Cache69a774a9[] = {
+	{&RecordOffsets, 0},
+};
+
 // The known builds (a new build: generate its cache and add it here)
 inline const sigscan::Cache Caches[] = {
 	{0x6ab3782c, Cache6ab3782c, sizeof(Cache6ab3782c) / sizeof(Cache6ab3782c[0])},
+	{0x69a774a9, Cache69a774a9, sizeof(Cache69a774a9) / sizeof(Cache69a774a9[0])},
 };
 
 }  // namespace d2r::sig
