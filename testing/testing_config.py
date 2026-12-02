@@ -82,6 +82,7 @@ DEFAULTS: dict[str, Any] = {
         "idx_flags": 7, "idx_cmd_seq": 8, "idx_cmd_ack": 9, "idx_cmd_result": 10,
         "idx_player_x": -1, "idx_player_y": -1, "idx_player_level": -1,  # optional (-1 = the plugin offers none): the player's world subtile and level id
         "flag_background": 1,           # value written to idx_flags: do not bring the game window to the front
+        "dll": "test-harness.dll",        # the harness DLL in mod.plugin_dlls; `lock` does not copy it into a 1.4.x slot
         "word_file": "my-testharness.txt",              # in the plugins folder; its presence turns the harness on
         "console_file": "my-testharness-console.txt",   # in the plugins folder; the plugin appends command output
         "words": [],                    # words written into word_file, {slot} is replaced

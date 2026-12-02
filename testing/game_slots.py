@@ -29,6 +29,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -36,6 +37,8 @@ import uuid
 from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "release"))
+from publish_release import exe_version  # noqa: E402
 import slot_registry as sr  # noqa: E402
 import testing_config as tc  # noqa: E402
 
@@ -551,13 +554,27 @@ def copy_install(cfg: tc.Config, n: int, link: bool | None = None, dry_run: bool
     return stats
 
 
+def loader_version(exe: str) -> str:
+    """x.y.z from the version resource of D2RLoader.exe, or "" when it has none or cannot be read."""
+    try:
+        return exe_version(exe)
+    except OSError:
+        return ""
+
+
 def restore_plugin_dlls(cfg: tc.Config, n: int, out=print) -> list[str]:
     """Slot sync never copies d2rloader/plugins and a mod install does not bring the test harness, so a slot can
     lack a plugin DLL game checks need (#306). Copy each missing mod.plugin_dlls from the newest build found in
     mod.plugin_sources. Without plugin_sources only warn; raise SlotError when sources are set and none holds the
     DLL, or the copy fails. A DLL already in the slot is never replaced."""
     got = []
+    ver = loader_version(cfg.base_loader_path(n))
+    harness = cfg["harness"]["dll"].lower()
     for dll in cfg["mod"]["plugin_dlls"]:
+        if ver.startswith("1.4.") and dll.lower() == harness:
+            # interim: the harness copy ends a 1.4.x game with an integrity stop; remove once the harness runs there
+            out(f"slot {n}: loader {ver}; skipped copying {dll} (the test harness cannot run there yet)")
+            continue
         dst = os.path.join(cfg.plugins_dir(n), dll)
         if os.path.isfile(dst):
             continue
@@ -676,9 +693,18 @@ def set_legacy_graphics_keybind(cfg: tc.Config, n: int) -> bool:
     return True
 
 
-def setup(cfg: tc.Config, n: int, link: bool | None = None, dry_run: bool = False, out=print) -> dict:
-    """Make slot N ready: copy/sync the install, loader copy, savepath, default mod, save folder."""
+def setup(cfg: tc.Config, n: int, link: bool | None = None, dry_run: bool = False, out=print,
+          allow_loader_change: bool = False) -> dict:
+    """Make slot N ready: copy/sync the install, loader copy, savepath, default mod, save folder.
+    Stops when the install's loader version differs from the one the slot already has, unless allow_loader_change."""
     guard_writable(cfg, n)
+    slot_exe = cfg.base_loader_path(n)
+    if os.path.isfile(slot_exe) and not allow_loader_change:
+        have, new = loader_version(slot_exe), loader_version(os.path.join(cfg.install_dir, cfg["game"]["loader_exe"]))
+        if not have or not new or have != new:  # fail closed: an unreadable version counts as different
+            raise SlotError(f"slot {n} has loader {have or 'of unreadable version'} but the install has "
+                            f"{new or 'one of unreadable version'}: refusing to move the slot; "
+                            "pass --allow-loader-change to do it")
     stats = copy_install(cfg, n, link, dry_run, out=None)
     res = {"slot": n, "dir": cfg.slot_dir(n), "files": stats, "saves": cfg.save_dir(n), "loader": cfg.loader_name(n)}
     if dry_run:
@@ -745,6 +771,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("slots", nargs="*", type=int)
         p.add_argument("--link", action="store_true", help="hard-link game.link_dirs instead of copying")
         p.add_argument("--dry-run", action="store_true")
+        p.add_argument("--allow-loader-change", action="store_true", help="let the slot move to another loader version")
     p = sub.add_parser("lock")
     p.add_argument("slot", nargs="?", help="slot number or 'any'")
     p.add_argument("owner", nargs="?")
@@ -792,7 +819,7 @@ def _run(cfg: tc.Config, a) -> int:
         rc = 0
         for n in a.slots or list(range(2, cfg.slot_count + 1)):
             try:
-                r = setup(cfg, cfg.check_slot_number(n), a.link or None, a.dry_run)
+                r = setup(cfg, cfg.check_slot_number(n), a.link or None, a.dry_run, allow_loader_change=a.allow_loader_change)
                 print(json.dumps(r, indent=2))
             except SlotError as e:
                 print(f"slot {n}: {e}", file=sys.stderr)
@@ -804,13 +831,13 @@ def _run(cfg: tc.Config, a) -> int:
         owner = owner or "manual"
         # pid 0 (manual): this process ends right away, and a lock tied to a dead pid counts as stale
         registry = sr.load(a.slots_file)  # None: no table, nothing enforced; a broken table raises (fail closed)
-        ok, msg, _, refused = acquire_wait_ex(cfg, n, owner, a.wait, pid=0, registry=registry, project=a.project)
+        ok, msg, got, refused = acquire_wait_ex(cfg, n, owner, a.wait, pid=0, registry=registry, project=a.project)
         print(msg)
         if not ok and (n == 1 or refused):
             return 2
         if ok:
             try:
-                restore_plugin_dlls(cfg, n)
+                restore_plugin_dlls(cfg, got)
             except SlotError as e:
                 print(f"error: {e} (the lock is still held: unlock it)", file=sys.stderr)
                 return 3

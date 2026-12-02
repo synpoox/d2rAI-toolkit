@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the toolkit root, for modkit
-from modkit.saves import finalize  # noqa: E402
+from modkit.saves import check_version, finalize  # noqa: E402
 
 PROGRESSION = 0x15
 ALL_DONE = 0x0F
@@ -39,6 +39,10 @@ def unlocked(data: bytes, current: str = "hell", act: int = 1) -> bytes:
         raise SaveEditError(f"act must be 1..5, not {act}")
     if data[:4] != b"\x55\xaa\x55\xaa":
         raise SaveEditError("not a .d2s (bad signature)")
+    try:
+        check_version(data, "save")
+    except ValueError as e:
+        raise SaveEditError(str(e)) from e
     out = bytearray(data)
     out[PROGRESSION] = ALL_DONE
     for i, name in enumerate(DIFFICULTIES):
