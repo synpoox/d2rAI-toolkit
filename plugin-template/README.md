@@ -4,8 +4,8 @@ A minimal mod-scoped D2RLoader plugin for Diablo II: Resurrected. Copy this fold
 it. It is the part of an overhaul that data files alone cannot do: new skill functions, formula codes, hooks on
 engine functions.
 
-Target: **D2R 3.3.0 build 93847 + D2RLoader 1.3.1, PluginSDK 0.4.0.** The engine addresses are found by
-signature (see [Engine addresses by signature](#engine-addresses-by-signature)): on build 93847 from its cache, on
+Target: **D2RLoader 1.4.0-beta with PluginSDK ABI 5.** The engine addresses are found by signature
+(see [Engine addresses by signature](#engine-addresses-by-signature)): on build 93847 from its cache, on
 another build by a scan of the image. A part gated on its addresses runs wherever all of them are found exactly once,
 and stays off, naming the address, where one is not. A part that reads fixed `d2r::rva::` values runs only on build
 93847's image (PE timestamp `0x6ab3782c`).
@@ -13,7 +13,7 @@ and stays off, naming the address, where one is not. A part that reads fixed `d2
 | File | What it is |
 | --- | --- |
 | `src/plugin.cpp` | Entry point: `PluginInfo`, the parts table (`g_parts`), the status console command |
-| `src/plugin.rc` | Plugin manifest resource (RCDATA 1001 = plugin ABI version). D2RLoader reads it before loading; without it the DLL is rejected as "an old alpha plugin". Keep it in every plugin |
+| `src/plugin.rc` | Plugin manifest resource (RCDATA 1001 stores ABI 5 from the SDK). D2RLoader reads it before loading; without it the DLL is rejected as "an old alpha plugin". Keep it in every plugin |
 | `../shared/plugin-common` | The toolkit's shared plugin library, linked as `plugin_common`: log, image check (`build_guard.h`), off switch, environment guard, crash guard, the build 93847 bindings (`rvas_93847.h`, `d2r.h`). See its README |
 | `src/sound_guard.*` | Sound-table guard: catches sound ids past the loaded table (the first-start cache) and asks for a restart |
 | `src/item_type_check.*`, `src/item_type_ids.h` | Item type id self-check: the ids D2R.exe tests by number, against the mod's |
@@ -80,6 +80,14 @@ The plugin declares `Shared | ModScopedOnly | NativeHooks`:
 - **NativeHooks**: it may patch game code.
 
 Fully restart the game after replacing the DLL.
+
+### ABI 5 smoke check
+
+Install the built template in a D2RLoader 1.4.0-beta test slot for the active mod. To exercise only the SDK
+listener and environment guard, put `soundguard typeids skills hook` in `<name>-off.txt` beside the DLL.
+Start the slot and confirm it reaches the menu. Check the plugin log for the version's `loaded` line and
+`lifecycle on: GameJoined listener registered`. Join a single-player game with a test character and look for
+`lifecycle: GameJoined listener fired` in the same log. Save and Exit, then stop the slot.
 
 ## Logs and status
 
