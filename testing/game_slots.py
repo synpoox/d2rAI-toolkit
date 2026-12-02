@@ -568,13 +568,7 @@ def restore_plugin_dlls(cfg: tc.Config, n: int, out=print) -> list[str]:
     mod.plugin_sources. Without plugin_sources only warn; raise SlotError when sources are set and none holds the
     DLL, or the copy fails. A DLL already in the slot is never replaced."""
     got = []
-    ver = loader_version(cfg.base_loader_path(n))
-    harness = cfg["harness"]["dll"].lower()
     for dll in cfg["mod"]["plugin_dlls"]:
-        if ver.startswith("1.4.") and dll.lower() == harness:
-            # interim: the harness copy ends a 1.4.x game with an integrity stop; remove once the harness runs there
-            out(f"slot {n}: loader {ver}; skipped copying {dll} (the test harness cannot run there yet)")
-            continue
         dst = os.path.join(cfg.plugins_dir(n), dll)
         if os.path.isfile(dst):
             continue
