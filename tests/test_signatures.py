@@ -39,6 +39,14 @@ class SignaturesTest(unittest.TestCase):
                 at = int(m.group(4))
                 self.assertLess(at if m.group(3) == "Code" else at + 3, len(pat), line)
 
+    def test_loader_140_entries_and_cache_row(self):
+        inc = (ms.SIG / "shared.inc").read_text(encoding="utf-8")
+        self.assertIn('D2R_SIG(PathSetTargetXY, units, Code, 0, 0, "48 85 c9 74 11 66 89 51 10 66 44 89 41 12 48 c7 41 70 00 00 00 00 c3")', inc)
+        self.assertIn('D2R_SIG(PoisonApply, damage, Rip, 9, 13, "c7 44 24 20 ff ff ff ff e8 ?? ?? ?? ?? 48 83 c3 0c 49 3b df")', inc)
+        header = (ms.SIG.parent / "signatures.h").read_text(encoding="utf-8")
+        self.assertRegex(header, r"\{0x69a774a9, Cache69a774a9, ")
+        self.assertRegex(header, r"Cache69a774a9\[\] = \{\s*\{&RecordOffsets, 0\},\s*\};")
+
 
 if __name__ == "__main__":
     unittest.main()
