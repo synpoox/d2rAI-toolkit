@@ -768,6 +768,17 @@ class LoaderVersionGuardTests(unittest.TestCase):  # #382
             self.assertTrue(Path(cfg.plugins_dir(2), "other.dll").exists())
             self.assertEqual(any("skipped" in m for m in msgs), not harness_copied)
 
+    def test_default_config_skips_test_harness_dll_on_1_4(self):
+        t = Path(self.tmp.name)
+        cfg = make_cfg(self.tmp.name, mod={"plugin_dlls": ["test-harness.dll"], "plugin_sources": [str(t / "src")]})
+        (t / "src").mkdir()
+        (t / "src" / "test-harness.dll").write_bytes(b"x")
+        for ver, copied in (("1.4.0", False), ("1.3.1", True)):
+            self.loader(cfg.slot_dir(2), exe_stub(ver))
+            Path(cfg.plugins_dir(2), "test-harness.dll").unlink(missing_ok=True)
+            gs.restore_plugin_dlls(cfg, 2, out=lambda m: None)
+            self.assertEqual(Path(cfg.plugins_dir(2), "test-harness.dll").exists(), copied)
+
 
 class StatusAndCliTests(unittest.TestCase):
     def setUp(self):
