@@ -19,11 +19,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace sigscan {
 
 enum class Kind : uint8_t { Code, Rip, Abs };
-enum class State : uint8_t { Unresolved, Ok, NotFound, Ambiguous, BadPattern, OutOfImage, CacheOnly };
+enum class State : uint8_t { Unresolved, Ok, NotFound, Ambiguous, BadPattern, OutOfImage, CacheOnly, BytesChanged };
 
 struct Entry {
 	const char* name;
@@ -37,17 +38,20 @@ struct Entry {
 	bool cached = false;   // taken from the build's cache, not scanned
 	uint64_t rva = 0;      // 0 unless Ok
 	uint64_t address = 0;  // image base + rva, 0 unless Ok
+	const char* expectedBytes = nullptr;  // optional pattern at the resolved address
 };
 
 // One build's cache: the RVA of each entry on the image with that PE TimeDateStamp (generated, sig/cache_*.inc).
 struct CacheRow {
 	Entry* entry;
 	uint64_t rva;
+	const char* expectedBytes = nullptr;  // cache-specific pattern at this RVA
 };
 struct Cache {
 	uint32_t stamp;
 	const CacheRow* rows;
 	size_t count;
+	uint32_t coreStamp = 0;  // zero is reserved for legacy game-only caches
 };
 
 inline constexpr size_t MaxPattern = 256;
@@ -68,7 +72,9 @@ auto Target(const Entry& entry, const uint8_t* image, const uint8_t* match) noex
 // Fills every entry for the PE image at exeBase: from the cache whose stamp is the image's (entries it lacks are
 // scanned), else by scanning the executable sections. An entry is Ok only for exactly one match whose address lies in
 // the image (in an executable section for Code).
-void Resolve(Entry* const* entries, size_t count, uint64_t exeBase, const Cache* caches, size_t cacheCount) noexcept;
+// coreStamp omitted uses legacy game-only caches. A supplied stamp requires an exact pair (zero uses no cache).
+void Resolve(Entry* const* entries, size_t count, uint64_t exeBase, const Cache* caches, size_t cacheCount,
+             std::optional<uint32_t> coreStamp = std::nullopt) noexcept;
 
 // One pattern, no Entry: how many times `pattern` matches in the executable sections of the image at exeBase (counted up to
 // 64), and when exactly once, its RVA + `offset` (the offset from the match to e.g. a function entry, may be negative) in

@@ -8,7 +8,7 @@ on other builds where their code is found. `plugin-template/` is the working exa
 
 | File | What it is |
 | --- | --- |
-| `src/build_guard.h` | Image check: the PE TimeDateStamp of the running game against `rva::ImageStamp` (`0x6ab3782c`), and the log/status line |
+| `src/build_guard.h` | Image check: the running game PE TimeDateStamp and an optional list of accepted D2RCore PE stamps |
 | `src/rvas_93847.h` | Engine facts for build 93847: `ImageStamp`, and the RVAs and record offsets by area in `src/rvas_93847/` (tables, damage, units, offsets, stats, items, levels, ai, client, pools). One header per build. The structures (`MissileParams`, `SummonParams` and the rest) and helpers are in `d2r.h` |
 | `src/sig.h`, `src/sig.cpp` | The signature resolver: `sigscan::Entry` (a byte pattern and how to get the address from its match), `Find`, `Resolve` (build cache or scan) |
 | `src/sig_hook.h` | `sigscan::HookBySignature(context, name, pattern, offset, entry, size, Hook, &orig)`: scan for one unique match (`sigscan::ScanUnique` in `sig.h` returns the count and the RVA), log `found <name> at <rva>` or `skipped <name>: <n> matches`, install the inline hook. The way every new hook gets its address |
@@ -50,6 +50,36 @@ const bool imageOk = d2r::Bind(context->exeBase); // true only on build 93847: p
 ```
 
 and `crash_guard::Remove()` on unload.
+
+## Pinning a game and loader image
+
+Consumers can pass a policy to `d2r::Bind` instead of using game-only legacy binding. Use the game PE timestamp and
+the PE timestamps of the loaded D2RCore builds you qualified. Pass the same policy to `build_guard::Describe` for
+the status line. An empty core list checks the game alone.
+
+```cpp
+const build_guard::Policy policy {ExpectedGameStamp, AcceptedCoreStamps};
+const bool fixedRvasOk = d2r::Bind(context->exeBase, policy, gameAndCoreCaches);
+if (d2r::ImageGuardFailure() == nullptr) {
+    sigscan::Resolve(ownEntries, std::size(ownEntries), context->exeBase,
+                     ownCaches, std::size(ownCaches), d2r::BoundCoreStamp());
+}
+parts::InstallAll(g_parts, std::size(g_parts), context, PluginName, fixedRvasOk);
+```
+
+A refused image clears the shared addresses and keeps every part in the table off. Use `ImageGuardFailure()` before
+resolving plugin-local entries or running engine work outside the parts table. Binding logs the observed D2RCore
+stamp and the SDK version text when the loaded module exports it. Configured consumers use entries in each part's
+`uses` and keep the legacy fixed-RVA table off. Qualify any structure offsets used by the part for the new pair.
+
+Each configured cache identifies an exact game and D2RCore stamp pair. Set `Cache::coreStamp` to the observed
+qualified value and attach the expected byte pattern to `CacheRow::expectedBytes` at its target RVA. An address
+without a byte pattern is resolved from a live signature if available. To require bytes at a target found by a
+scan, set `Entry::expectedBytes`. A byte mismatch leaves that address unresolved, and only parts that depend on it
+stay off. A zero-RVA row is for a verified layout marker such as `RecordOffsets` and exposes no address.
+
+Use the same qualified stamp for tools that read fixed layouts. `testing/unit_probe.py` accepts a consumer
+`UnitLayout` with the stamp, table RVAs and record offsets as one value. Its default layout stays on build 93847.
 
 ## Engine addresses by signature
 

@@ -149,9 +149,48 @@ int main() {
 	const sigscan::Cache fixedCache[] = {{0x11112222, fixedRows, 1}};
 	sigscan::Resolve(fixedOnly, 1, image.base(), fixedCache, 1);
 	Check(fixed.state == sigscan::State::Ok && fixed.rva == 0x1500, "a fixed entry resolves on its stamp");
+	sigscan::Entry* splitEntries[] = {&none, &fixed};
+	const sigscan::Cache splitCache[] = {{0x11112222, rows, 1}, {0x11112222, fixedRows, 1}};
+	sigscan::Resolve(splitEntries, 2, image.base(), splitCache, 2);
+	Check(none.cached && none.rva == 0x1234 && fixed.cached && fixed.rva == 0x1500,
+	      "legacy Resolve uses both disjoint caches for a single game stamp");
+
 	FakeImage otherBuild(0x33334444);
 	sigscan::Resolve(fixedOnly, 1, otherBuild.base(), fixedCache, 1);
 	Check(fixed.state == sigscan::State::CacheOnly && fixed.address == 0, "a fixed entry stays off on any other stamp");
+
+	// Equal game stamps can identify different layouts when the loader changed.
+	const sigscan::CacheRow pairedRows[] = {{&code, 0x1015, "57 48 83"}, {&none, 0x1040, "48 8d 0d"}};
+	const sigscan::Cache paired[] = {{0x11112222, rows, 1}, {0x11112222, pairedRows, 2, 0x1234}};
+	sigscan::Resolve(all, 10, image.base(), paired, 2, 0x5678);
+	Check(none.state == sigscan::State::NotFound && code.state == sigscan::State::Ok && !code.cached,
+	      "new loader identity uses neither a different loader's cache nor the legacy cache");
+	sigscan::Resolve(all, 10, image.base(), paired, 2, 0);
+	Check(none.state == sigscan::State::NotFound, "unreadable loader identity uses no cache");
+	sigscan::Resolve(all, 10, image.base(), paired, 2, 0x1234);
+	Check(code.state == sigscan::State::Ok && code.cached && none.state == sigscan::State::Ok && none.cached,
+	      "exact game and loader pair with matching bytes uses its cache");
+	image.bytes[0x1016] = 0x90;
+	sigscan::Resolve(all, 10, image.base(), paired, 2, 0x1234);
+	Check(code.state == sigscan::State::BytesChanged && code.address == 0 && !code.cached,
+	      "changed bytes clear the affected entry even when the locating pattern still matches");
+	sigscan::Entry* changedUses[] = {&code};
+	sigscan::Entry* untouchedUses[] = {&none};
+	parts::Part guarded[] = {
+		{"changed", true, Install, nullptr, changedUses},
+		{"untouched", true, Install, nullptr, untouchedUses},
+	};
+	parts::InstallAll(guarded, 2, nullptr, "test-plugin", false);
+	Check(std::strstr(guarded[0].report, "Code has different bytes") != nullptr &&
+	          std::strcmp(guarded[1].report, "on") == 0,
+	      "only a part that needs the changed address stays off");
+	g_installs = 0;
+	image.bytes[0x1016] = 0x48;
+	rip.expectedBytes = "48 8d";
+	sigscan::Resolve(all, 10, image.base(), nullptr, 0);
+	Check(rip.state == sigscan::State::BytesChanged && rip.address == 0,
+	      "a scanned entry compares expected bytes at its target, not at the reference");
+	rip.expectedBytes = nullptr;
 
 	// --- ScanUnique ---
 	uint64_t r = 7;
