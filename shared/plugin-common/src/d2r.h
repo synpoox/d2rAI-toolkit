@@ -210,16 +210,16 @@ struct Api {
 };
 extern Api api;
 // Image base when it is the image rvas_93847.h describes (0 before Bind() and on any other image). Engine<Fn>(rva) is
-// for functions only one part calls.
+// for functions only one part calls. It returns null while imageBase is 0 (image refused, Bind() not run): never 0 + offset.
 extern uint64_t imageBase;
 template <typename Fn>
 inline auto Engine(uint64_t offset) noexcept -> Fn {
-	return reinterpret_cast<Fn>(imageBase + offset);
+	return imageBase == 0 ? nullptr : reinterpret_cast<Fn>(imageBase + offset);
 }
 // The function a resolved entry found (null when it did not resolve): Engine<Fn>(d2r::sig::GetSkillRecord).
 template <typename Fn>
 inline auto Engine(const sigscan::Entry& entry) noexcept -> Fn {
-	return reinterpret_cast<Fn>(entry.address);
+	return entry.state == sigscan::State::Ok ? reinterpret_cast<Fn>(entry.address) : nullptr;
 }
 // Resolves every d2r::sig entry and binds api from them (on any PE image); true only when the image is the one
 // rvas_93847.h describes, the image the fixed rva:: values (and parts without `uses`) need.
@@ -286,8 +286,12 @@ inline auto RandomBelow(uint32_t* seed, uint32_t n) noexcept -> uint32_t {
 // none; clear: an object in place), then the list if it outgrew its inline space (capacity without the inline bit).
 // A part that calls it lists &d2r::sig::EngineAllocator in its `uses`.
 inline void ReleaseDamage(LeapKnockback& damage) noexcept {
-	const auto release = [](void* p) {
-		void* allocator = Engine<void* (*)() noexcept>(sig::EngineAllocator)();
+	const auto allocatorFn = Engine<void* (*)() noexcept>(sig::EngineAllocator);
+	if (allocatorFn == nullptr) {
+		return;  // entry unresolved: call nothing
+	}
+	const auto release = [allocatorFn](void* p) {
+		void* allocator = allocatorFn();
 		(*reinterpret_cast<void (***)(void*, void*) noexcept>(allocator))[4](allocator, p);
 	};
 	const uint64_t tagged = damage.tagged[0];

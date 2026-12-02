@@ -47,6 +47,9 @@ struct Target {
 
 auto WriteSlot(uint64_t slotRva, uint64_t expectedRva, ThinkFn trampoline, void* user) noexcept -> bool {
 	const auto* target = static_cast<const Target*>(user);
+	if (target->base == 0) {
+		return false;  // no image base: write nothing
+	}
 	const uint64_t vanilla = target->base + expectedRva;
 	uint8_t expected[8];
 	std::memcpy(expected, &vanilla, sizeof(expected));
@@ -122,7 +125,7 @@ auto RegisterAtWith(SlotWriter write, void* user, const sigscan::Entry& table, i
 		return false;  // an unresolved entry: touch nothing
 	}
 	const uint64_t base = table.address - table.rva;
-	if (d2rThinkAddress < base) {
+	if (base == 0 || d2rThinkAddress < base) {
 		return false;
 	}
 	return RegisterWithTable(write, user, table.rva, monaiRow, d2rThinkAddress - base,
@@ -132,8 +135,8 @@ auto RegisterAtWith(SlotWriter write, void* user, const sigscan::Entry& table, i
 auto RegisterAt(const D2RL::PluginContext* context, int32_t monaiRow, uint64_t d2rThinkAddress, int32_t classId,
                 ThinkFn think) noexcept -> bool {
 	const sigscan::Entry& table = d2r::sig::AiTable;
-	if (table.state != sigscan::State::Ok || table.address < table.rva) {
-		return false;
+	if (table.state != sigscan::State::Ok || table.address <= table.rva) {
+		return false;  // unresolved, or base 0
 	}
 	Target target {context, table.address - table.rva};
 	return RegisterAtWith(&WriteSlot, &target, table, monaiRow, d2rThinkAddress, classId, think);
