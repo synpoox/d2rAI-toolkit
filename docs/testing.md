@@ -108,7 +108,7 @@ What makes a slot independent:
 Set `mods_policy = "copy"` to copy your own mods folder as well.
 
 `tools/install_plugins.ps1 -Game <slot folder> -Project <mod> -Plugins a,b [-Data]` wraps these for a mod with built
-plugins. `-Game` must be a test slot (2 and up) whose lock `MODKIT_RUN` holds, and `D2R.exe` must be version 3.3; both
+plugins. `-Game` must be a test slot (2 and up) whose lock `MODKIT_RUN` holds, and `D2R.exe` must be version 3.3 or 3.4; both
 are checked first, before anything changes. It copies `<Project>\plugin\build\Release\<name>.dll` into the slot's
 mod-scoped `mods\<Mod>\d2rloader\plugins\`, moves every other file there (stray third-party plugins; not the
 `<name>-off.txt` toggles or the plugins' own files) and any copy of its DLLs in the game-wide `d2rloader\plugins\` to a

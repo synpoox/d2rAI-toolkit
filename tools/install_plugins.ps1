@@ -10,7 +10,7 @@
 # With -Data, `modkit build` runs first and testing\slot_install.py (which calls `modkit install`, and so copies the
 # mod.json "plugins" and sets the slot's own savepath) installs the data and those plugins; a -Plugins name that
 # mod.json does not list is copied afterwards. Without -Data the DLLs are copied directly.
-# The game version must be 3.3 (major.minor, never the build number); a D2R.exe without a version resource only warns.
+# The game version must be 3.3 or 3.4 (major.minor, never the build number); a D2R.exe without a version resource only warns.
 #
 # Strays are MOVED to a backup folder, never deleted: files in the mod's plugin folder that are not ours, and copies of
 # OUR DLL names in the game-wide <Game>\d2rloader\plugins (they would load with every mod and hook twice). Ours are the
@@ -71,11 +71,14 @@ $out = @($gate | py -3 - $Toolkit $Game)   # via stdin: PowerShell 5.1 strips do
 if ($LASTEXITCODE -ne 0) { throw ($out -join "`n") }
 $slot = ($out | Where-Object { $_ -like 'slot=*' }) -replace '^slot=', ''
 $version = ($out | Where-Object { $_ -like 'version=*' }) -replace '^version=', ''
+# The plugins' image check (shared/plugin-common build_guard.h) accepts one image, 0x6ab3782c: D2R 3.3, and 3.4, which
+# D2RLoader 1.3.1 runs on that same 3.3 image (knowledge/d2r-93847-addresses.md). Add a version here with its image.
+$supported = @('3.3', '3.4')
 if (-not $version) {
-    Write-Warning "$exe has no version resource: cannot check the game version (expected 3.3)"
+    Write-Warning "$exe has no version resource: cannot check the game version (expected $($supported -join ' or '))"
 } else {
     $mm = ($version -split '\.')[0..1] -join '.'
-    if ($mm -ne '3.3') { throw "D2R.exe is version ${version}: this toolkit targets 3.3 (major.minor); refusing" }
+    if ($supported -notcontains $mm) { throw "D2R.exe is version ${version}: this toolkit supports $($supported -join ' and ') (major.minor); refusing" }
 }
 
 # 2. Exact folder match (slot1 must not match slot10); a process whose path cannot be read counts as maybe running.
