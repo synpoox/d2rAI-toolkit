@@ -10,6 +10,7 @@ import io
 import json
 import os
 import sys
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,6 +54,13 @@ def make_cfg(tmp: str, **over) -> tc.Config:
     }
     data = tc.deep_merge(data, over)
     return tc.Config(data, base_dir=tmp)
+
+
+def exe_stub(ver: str = "1.3.1") -> bytes:
+    """Bytes with just a VS_FIXEDFILEINFO after the UTF-16 key: what release/publish_release.exe_version reads."""
+    ma, mi, pa = (int(x) for x in ver.split("."))
+    return (b"MZ" + "VS_VERSION_INFO".encode("utf-16-le") + b"\0\0" + bytes.fromhex("bd04effe")
+            + struct.pack("<III", 0x10000, (ma << 16) | mi, pa << 16))
 
 
 def dead(_pid):
@@ -530,7 +538,7 @@ class SetupTests(unittest.TestCase):
         (inst / "Data" / "data" / "big.bin").write_bytes(b"x" * 1000)
         (inst / "Logs").mkdir()
         (inst / "Logs" / "a.log").write_text("log")
-        (inst / "D2RLoader.exe").write_bytes(b"loader-bytes")
+        (inst / "D2RLoader.exe").write_bytes(exe_stub())
         (inst / "D2R.exe").write_bytes(b"game-bytes")
         (inst / "d2rloader" / "config").mkdir(parents=True)
         (inst / "d2rloader" / "config" / "d2rloader.toml").write_text('[d2rloader]\n# default_mod = ""\n')
@@ -541,7 +549,7 @@ class SetupTests(unittest.TestCase):
         r = gs.setup(self.cfg, 2, out=lambda m: None)
         dst = Path(self.cfg.slot_dir(2))
         self.assertEqual((dst / "Data" / "data" / "big.bin").read_bytes(), b"x" * 1000)
-        self.assertEqual((dst / "D2RLoader-s2.exe").read_bytes(), b"loader-bytes")
+        self.assertEqual((dst / "D2RLoader-s2.exe").read_bytes(), exe_stub())
         self.assertFalse((dst / "Logs").exists())  # excluded
         self.assertFalse((dst / "mods").exists())  # mods_policy skip
         self.assertTrue(os.path.isdir(self.cfg.save_dir(2)))
@@ -715,33 +723,50 @@ class LoaderVersionGuardTests(unittest.TestCase):  # #382
         self.cfg = make_cfg(self.tmp.name)
         Path(self.cfg.install_dir).mkdir(parents=True)
 
-    def loader(self, folder, ver):
+    def loader(self, folder, data):
         Path(folder).mkdir(parents=True, exist_ok=True)
-        (Path(folder) / "D2RLoader.exe").write_bytes(b"MZ Build: " + ver.encode() + b"\r\nProcess: ")
+        (Path(folder) / "D2RLoader.exe").write_bytes(data)
+        self.t = getattr(self, "t", 1000) + 100  # same size: the sync goes by mtime
+        os.utime(Path(folder) / "D2RLoader.exe", (self.t, self.t))
 
     def test_setup_stops_when_the_loader_version_differs_unless_allowed(self):
-        self.loader(self.cfg.install_dir, "1.3.1-beta")
+        self.loader(self.cfg.install_dir, exe_stub("1.3.1"))
         gs.setup(self.cfg, 2, out=lambda m: None)  # a new slot takes the install's loader
-        self.loader(self.cfg.install_dir, "1.4.0-beta")
-        os.utime(Path(self.cfg.install_dir) / "D2RLoader.exe", (1, 1))  # same size: the sync goes by mtime
+        self.assertEqual(gs.loader_version(self.cfg.base_loader_path(2)), "1.3.1")
+        self.loader(self.cfg.install_dir, exe_stub("1.4.0"))
         with self.assertRaises(gs.SlotError) as e:
             gs.setup(self.cfg, 2, out=lambda m: None)
         self.assertIn("--allow-loader-change", str(e.exception))
-        self.assertEqual(gs.loader_version(self.cfg.base_loader_path(2)), "1.3.1-beta")
+        self.assertEqual(gs.loader_version(self.cfg.base_loader_path(2)), "1.3.1")
         gs.setup(self.cfg, 2, out=lambda m: None, allow_loader_change=True)
-        self.assertEqual(gs.loader_version(self.cfg.base_loader_path(2)), "1.4.0-beta")
+        self.assertEqual(gs.loader_version(self.cfg.base_loader_path(2)), "1.4.0")
 
-    def test_lock_skips_the_dll_copy_in_a_1_4_slot(self):
+    def test_setup_refuses_when_a_version_cannot_be_read(self):
+        self.loader(self.cfg.install_dir, exe_stub("1.3.1"))
+        gs.setup(self.cfg, 2, out=lambda m: None)
+        for slot_exe, inst_exe in ((b"MZ no version", exe_stub("1.3.1")), (exe_stub("1.3.1"), b"MZ no version")):
+            self.loader(self.cfg.slot_dir(2), slot_exe)
+            self.loader(self.cfg.install_dir, inst_exe)
+            with self.assertRaisesRegex(gs.SlotError, "unreadable"):
+                gs.setup(self.cfg, 2, out=lambda m: None)
+            gs.setup(self.cfg, 2, out=lambda m: None, allow_loader_change=True)
+
+    def test_lock_skips_only_the_harness_dll_in_a_1_4_slot(self):
         t = Path(self.tmp.name)
-        cfg = make_cfg(self.tmp.name, mod={"plugin_dlls": ["h.dll"], "plugin_sources": [str(t / "src")]})
+        cfg = make_cfg(self.tmp.name, mod={"plugin_dlls": ["h.dll", "other.dll"], "plugin_sources": [str(t / "src")]},
+                       harness={"dll": "H.dll"})
         (t / "src").mkdir()
-        (t / "src" / "h.dll").write_bytes(b"h")
-        for ver, copied in (("1.4.0-beta", False), ("1.3.1-beta", True)):
-            self.loader(cfg.slot_dir(2), ver)
+        for d in ("h.dll", "other.dll"):
+            (t / "src" / d).write_bytes(b"x")
+        for ver, harness_copied in (("1.4.0", False), ("1.3.1", True)):
+            self.loader(cfg.slot_dir(2), exe_stub(ver))
+            for d in ("h.dll", "other.dll"):
+                Path(cfg.plugins_dir(2), d).unlink(missing_ok=True)
             msgs = []
             gs.restore_plugin_dlls(cfg, 2, out=msgs.append)
-            self.assertEqual(Path(cfg.plugins_dir(2), "h.dll").exists(), copied)
-            self.assertEqual(any("skipped" in m for m in msgs), not copied)
+            self.assertEqual(Path(cfg.plugins_dir(2), "h.dll").exists(), harness_copied)
+            self.assertTrue(Path(cfg.plugins_dir(2), "other.dll").exists())
+            self.assertEqual(any("skipped" in m for m in msgs), not harness_copied)
 
 
 class StatusAndCliTests(unittest.TestCase):

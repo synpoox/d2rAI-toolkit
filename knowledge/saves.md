@@ -185,6 +185,7 @@ affixes, 4095 uniques and sets).
 | Fact | Source |
 |---|---|
 | The extended format first shipped in loader 1.3.0-beta (2026-09-15); 1.3.1-beta followed on 2026-09-24. Every release is labelled beta | doc |
+| The save tools (`modkit/saves.py`, `testing/save_edit.py`) refuse any version word but `0x69` and `0x44520005`, so a loader 1.4.0 save (`0x44520006`) cannot be read or edited yet | code |
 | It has changed once (not yet in saves written by loader 1.3.1): SDK 0.4.0 moved the character version `0x44520005` to `0x44520006` and the item version 5 to 6. Older saves still load and **are rewritten in the new format on their next save**. Old custom-page items do not name their plugin: load and save them once with only their original page active | doc |
 | Whether an older loader reads a save written by a newer one is not documented: assume one-way | unverified |
 | Multiplayer checks the save format; TCP/IP also checks loader version, mod, shared plugins and the `itemstatcost` schema | doc |
