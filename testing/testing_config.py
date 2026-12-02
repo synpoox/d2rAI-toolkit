@@ -95,6 +95,7 @@ DEFAULTS: dict[str, Any] = {
         "modules": ["example_checks"],  # modules that register checks with @check
         "paths": [],                    # extra folders put on sys.path to find them
         "start_timeout": 120,
+        "expected_plugins": 0,          # smoke check loader-reports: the "N plugins loaded" count to assert (0 = do not assert)
         "echo_command": "echo modkit-check",
         "menu_min_mean": 6.0,           # example check main-menu-visible: a screen is "not blank" above these
         "menu_min_stddev": 8.0,

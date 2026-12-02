@@ -469,7 +469,8 @@ Run the Python scripts below from `<toolkit>/testing/` or use their full paths.
 | Install built mod | `slot_install.py --slot <N> <project>`. For plugin-only use `powershell -ExecutionPolicy Bypass -File <toolkit>/tools/install_plugins.ps1 -Game <N> -Project <mod> -Plugins <name>`. For releases see [Test what players get](#test-what-players-get). |
 | Verify savepath | `game_checks.py --module stock_checks run slot-savepath --slot <N>`. `--module` precedes `run`. Plain `modkit install` writes the project save path, not the slot's. |
 | Start and control | `game_ctl.py --slot <N> start`, then `game_ctl.py --slot <N> console "<line>"` (one line at a time). |
-| Stop and return the slot | `game_ctl.py --slot <N> stop`, restore any [DS1 pin](#pin-a-ds1-variant) or release install, `game_slots.py unlock <N> <lane>`, then `game_slots.py status`. |
+| Smoke check of loader output | `game_checks.py run loader-reports --slot <N>`: asserts `checks.expected_plugins`, reads 1.4.0 monitor reports; exit codes of the game are in `exit-codes.json` (from `game_ctl stop`) and in `results.json` of a run that stopped the game. |
+| Stop and return the slot | `game_ctl.py --slot <N> stop`, restore any [DS1 pin](#pin-a-ds1-variant) or release install, `game_slots.py unlock <N> <lane>`, then `game_slots.py status`. `stop` exits 2 and keeps the lock when a process of the slot survives. |
 
 After reaching the menu with the full plugin set, use the following scan or its shell equivalent.
 New disabled parts count as findings even when the named check passes. Existing hooks can obscure the

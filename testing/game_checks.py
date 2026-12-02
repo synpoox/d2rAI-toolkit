@@ -153,6 +153,8 @@ class RunReport:
     finished: str = ""
     duration_s: float = 0.0
     results: list = field(default_factory=list)
+    exit_codes: dict = field(default_factory=dict)  # pid -> game exit code, read when the run stopped the game
+    stop_error: str = ""  # set when the game could not be stopped
 
     @property
     def counts(self) -> dict:
@@ -163,11 +165,13 @@ class RunReport:
 
     @property
     def exit_code(self) -> int:
-        return 1 if self.counts["fail"] else 0
+        return 1 if self.counts["fail"] or self.stop_error else 0
 
     def as_dict(self) -> dict:
         return {"run_id": self.run_id, "slot": self.slot, "started": self.started, "finished": self.finished,
                 "duration_s": round(self.duration_s, 3), "counts": self.counts,
+                "exit_codes": {str(p): (None if c is None else hex(c)) for p, c in self.exit_codes.items()},
+                "stop_error": self.stop_error,
                 "results": [r.as_dict() for r in self.results]}
 
     def summary(self) -> str:
@@ -177,6 +181,10 @@ class RunReport:
         for r in self.results:
             lines.append(f"{r.status.upper():<5} {r.name}  ({r.duration_s:.1f} s)" + (f"  {r.message}" if r.message else ""))
             lines.extend(f"        screenshot: {s}" for s in r.screenshots)
+        if self.exit_codes:
+            lines.append("exit codes: " + ", ".join(f"{p}={'unknown' if c is None else hex(c)}" for p, c in self.exit_codes.items()))
+        if self.stop_error:
+            lines.append(f"FAIL  stop: {self.stop_error}")
         return "\n".join(lines) + "\n"
 
     def write(self) -> None:
@@ -312,8 +320,10 @@ def run(selected, slot: int, cfg: tc.Config | None = None, game=None, run_id: st
             try:
                 game.stop()
             except Exception as e:
-                out(f"could not stop the game: {e}")
-        if taken:
+                report.stop_error = str(e)
+                out(f"FAIL  could not stop the game: {e}")
+            report.exit_codes = dict(getattr(game, "exit_codes", {}))
+        if taken and not report.stop_error:  # a game that survived keeps its lock
             game_slots.release(cfg, slot, run_id, manual=True)  # this run made the lock, so it frees it
         report.write()
     return report

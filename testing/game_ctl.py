@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import shutil
 import struct
@@ -48,6 +49,10 @@ class GameUnavailable(GameCtlError):
     """Not possible here: not Windows, or the game is not running, or the plugin harness is off."""
 
 
+class EarlyExit(GameCtlError):
+    """The game ended before its start-up line (start retries once)."""
+
+
 class WaitTimeout(GameCtlError):
     pass
 
@@ -59,6 +64,38 @@ def on_windows() -> bool:
 def need_windows(what: str = "this") -> None:
     if not on_windows():
         raise GameUnavailable(f"{what} needs Windows (the game and its window run only there)")
+
+
+# ---------------------------------------------------------------- start-up line and exit codes
+
+LOADER_140_STARTUP = "Startup complete"  # loader 1.4.0 logs "Startup complete in N s. The game is running."; 1.3.1 "D2R startup complete."
+MONITOR_REPORT = "d2r-monitor-crash-report"  # loader 1.4.0: one per session, removed on a clean exit
+
+
+def startup_seen(text: str, line: str) -> bool:
+    """True when the loader log text holds the configured start-up line (loader 1.3.1) or the 1.4.0 one. An empty line waits for nothing."""
+    return not line or line in text or LOADER_140_STARTUP in text
+
+
+def open_for_exit_code(pids) -> dict:
+    """pid -> process handle (None where it cannot be opened), taken before the game is closed so the exit code can be read after."""
+    if not on_windows():
+        return {}
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = ctypes.c_void_p
+    return {pid: k.OpenProcess(0x100000 | 0x1000, False, pid) for pid in pids}  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+
+
+def read_exit_code(h) -> int | None:
+    import ctypes
+    if not h:
+        return None
+    k = ctypes.windll.kernel32
+    code = ctypes.c_ulong()
+    ok = k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code)) and code.value != 259  # 259 = still active
+    k.CloseHandle(ctypes.c_void_p(h))
+    return code.value if ok else None
 
 
 # ---------------------------------------------------------------- waiting
@@ -572,6 +609,7 @@ class Game:
         self.took_lock = False
         self._harness: Harness | None = None
         self._harness_pid: int | None = None
+        self.exit_codes: dict = {}
 
     # ------------------------------------------------------------ process and window
 
@@ -734,7 +772,8 @@ class Game:
     def new_crash_files(self, before: list[str]) -> list[str]:
         d = self.cfg.crash_dir(self.slot)
         now = sorted(os.listdir(d)) if os.path.isdir(d) else []
-        return [c for c in now if c not in before]
+        live = self.is_running()  # 1.4.0 keeps a monitor report while the game runs; only one that survives the session is a crash
+        return [c for c in now if c not in before and not (live and c.startswith(MONITOR_REPORT))]
 
     def crash_files(self) -> list[str]:
         d = self.cfg.crash_dir(self.slot)
@@ -765,29 +804,46 @@ class Game:
         if not ok:
             raise GameCtlError(msg)
         if not self.is_running():
-            loader = self.owner_loader()
-            off = self.log_mark()
-            ident = file_id(self.cfg.loader_log(self.slot))
-            self.harness_switch(True)
-            si = subprocess.STARTUPINFO()
-            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            si.wShowWindow = 4  # SW_SHOWNOACTIVATE
-            subprocess.Popen([loader], cwd=self.cfg.slot_dir(self.slot), startupinfo=si)
-            self.log(f"launched {os.path.basename(loader)} in slot {self.slot}")
-            line = self.cfg["logs"]["startup_line"]
-            log = self.cfg.loader_log(self.slot)
-
-            def loaded() -> bool:  # keep the window windowed and tagged while the mod loads (minutes, full screen otherwise)
-                self.fit_once()
-                return not line or line in read_from(log, off, ident)
             try:
-                wait_for(loaded, timeout, 1.0, f"{line!r} in the loader log")
-            except WaitTimeout:
-                raise GameCtlError(f"timed out after {timeout:g} s waiting for {line!r} in the loader log") from None
+                self.launch_and_wait(timeout)
+            except EarlyExit as e:
+                self.log(f"retry: {e}; launching once more")
+                self.launch_and_wait(timeout)
         hwnd = wait_for(self.window, 60, 1.0, "the game window")
         send_to_back(hwnd)
         self.settle_window()
         return True
+
+    def launch_and_wait(self, timeout: float) -> None:
+        """Launch the loader and wait for its start-up line. Raises EarlyExit when the game ends before the line shows."""
+        loader = self.owner_loader()
+        off = self.log_mark()
+        ident = file_id(self.cfg.loader_log(self.slot))
+        self.harness_switch(True)
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 4  # SW_SHOWNOACTIVATE
+        subprocess.Popen([loader], cwd=self.cfg.slot_dir(self.slot), startupinfo=si)
+        self.log(f"launched {os.path.basename(loader)} in slot {self.slot}")
+        line = self.cfg["logs"]["startup_line"]
+        log = self.cfg.loader_log(self.slot)
+        seen_running = []
+
+        def loaded() -> bool:  # keep the window windowed and tagged while the mod loads (minutes, full screen otherwise)
+            self.fit_once()
+            text = read_from(log, off, ident)
+            if startup_seen(text, line):
+                self.log(f"start-up line matched: {line if line in text else LOADER_140_STARTUP!r}")
+                return True
+            if self.is_running():
+                seen_running.append(1)
+            elif seen_running:
+                raise EarlyExit(f"the game of slot {self.slot} ended before the start-up line")
+            return False
+        try:
+            wait_for(loaded, timeout, 1.0, f"{line!r} or {LOADER_140_STARTUP!r} in the loader log")
+        except WaitTimeout:
+            raise GameCtlError(f"timed out after {timeout:g} s waiting for {line!r} or {LOADER_140_STARTUP!r} in the loader log") from None
 
     def fit_once(self) -> bool:
         """Fit the slot window to client_size and tag its title once. True when both already held (False: no window
@@ -873,7 +929,9 @@ class Game:
     def stop(self, timeout: float = 20.0) -> None:
         """Close the game of this slot (WM_CLOSE, then kill only the slot's own PIDs), remove the harness word
         file and release the lock this owner holds."""
+        self.exit_codes = {}
         if self.is_running():
+            handles = open_for_exit_code(self.pids())
             if on_windows():
                 hwnd = self.window()
                 if hwnd:
@@ -885,6 +943,13 @@ class Game:
                 self.log(f"killing pid {pid} (slot {self.slot})")
                 subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
             time.sleep(1)
+            self.exit_codes = {pid: read_exit_code(h) for pid, h in handles.items()}
+            for pid, code in self.exit_codes.items():
+                self.log(f"pid {pid} exit code: {'unknown' if code is None else hex(code)}")
+        left = self.pids()
+        if left:  # keep the lock: the slot is not free
+            raise GameCtlError(f"stop failed: pid(s) {left} of slot {self.slot} are still running")
+        self.log("stop verified: no process of the slot is left")
         self._harness = self._harness_pid = None
         self.harness_switch(False)
         game_slots.release(self.cfg, self.slot, self.owner)
@@ -955,7 +1020,13 @@ def _run(g: Game, a) -> int:
         g.start()
         print(f"slot {g.slot} is up (pids {g.pids()})")
     elif c == "stop":
-        g.stop()
+        try:
+            g.stop()
+        finally:  # the codes are read before the survivor check, so a failed stop still records them
+            run = os.path.join(g.cfg.run_dir(tc.env_run() or g.owner))
+            os.makedirs(run, exist_ok=True)
+            with open(os.path.join(run, "exit-codes.json"), "w", encoding="utf-8", newline="\n") as f:
+                json.dump({str(p): (None if x is None else hex(x)) for p, x in g.exit_codes.items()}, f)
         print(f"slot {g.slot} stopped")
     elif c == "shot":
         print(g.shot(os.path.join(run_screens_dir(g.cfg), args[0] if args else "shot")))
