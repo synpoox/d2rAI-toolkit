@@ -156,10 +156,12 @@ class InstallPluginsTests(unittest.TestCase):
         (self.game / "D2R.exe").write_bytes(exe_with_version(3, 2, 33))
         r = self.run_script()
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("3.3", r.stdout + r.stderr)
+        self.assertIn("3.3 and 3.4", r.stdout + r.stderr)
         self.assert_untouched()
-        (self.game / "D2R.exe").write_bytes(exe_with_version(3, 3, 60000))  # any 3.3 build passes
-        self.assertEqual(self.run_script().returncode, 0)
+        for minor in (3, 4):  # any 3.3 or 3.4 build passes
+            (self.game / "D2R.exe").write_bytes(exe_with_version(3, minor, 60000))
+            r = self.run_script()
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_no_version_resource_only_warns(self):
         (self.game / "D2R.exe").write_bytes(b"MZ")
