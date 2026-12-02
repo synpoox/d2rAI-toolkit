@@ -49,8 +49,7 @@ class StatsTest(unittest.TestCase):
 def fake_save(size: int = 0x200) -> bytearray:
     d = bytearray(size)
     d[:4] = b"\x55\xaa\x55\xaa"
-    d[4:6] = struct.pack("<H", 0x69)
-    d[6:8] = b"RD"
+    d[4:8] = struct.pack("<I", 0x44520005)  # extended save written by loader 1.3.1
     d[0x18] = 4
     d[0x1B] = 1
     d[0x98:0x9B] = b"\x80\x00\x00"  # Normal active

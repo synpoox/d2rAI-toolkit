@@ -22,6 +22,19 @@ import time
 from pathlib import Path
 
 
+# the u32 at +4: retail 0x69, D2RLoader extended 0x44520000 | version (5 is what loader 1.3.1 writes; 6 from 1.4.0 is
+# not listed: nothing here has been checked against a version 6 file)
+KNOWN_VERSIONS = (0x69, 0x44520005)
+
+
+def check_version(data: bytes, name: object = "save") -> None:
+    """Raises ValueError for a .d2s whose version word is not in KNOWN_VERSIONS."""
+    v = struct.unpack_from("<I", data, 4)[0]
+    if v not in KNOWN_VERSIONS:
+        raise ValueError(f"{name}: save version word {v:#010x} is not one this tool lists "
+                         f"({', '.join(f'{k:#x}' for k in KNOWN_VERSIONS)}); not reading or editing it")
+
+
 def checksum(data: bytes) -> int:
     buf = bytearray(data)
     buf[0xC:0x10] = b"\0\0\0\0"
@@ -185,6 +198,7 @@ class Save:
         self.data = bytearray(self.path.read_bytes())
         if struct.unpack_from("<I", self.data, 0)[0] != 0xAA55AA55:
             raise ValueError(f"{path}: not a .d2s")
+        check_version(self.data, path)
         self.bits, self.id_bits = bits, id_bits
         self.gf = self.data.find(b"gf", 0x2FD)
         if self.gf < 0:

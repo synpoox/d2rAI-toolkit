@@ -708,6 +708,42 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(t3, '[d2rloader]\nk = "v"\n')
 
 
+class LoaderVersionGuardTests(unittest.TestCase):  # #382
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = make_cfg(self.tmp.name)
+        Path(self.cfg.install_dir).mkdir(parents=True)
+
+    def loader(self, folder, ver):
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        (Path(folder) / "D2RLoader.exe").write_bytes(b"MZ Build: " + ver.encode() + b"\r\nProcess: ")
+
+    def test_setup_stops_when_the_loader_version_differs_unless_allowed(self):
+        self.loader(self.cfg.install_dir, "1.3.1-beta")
+        gs.setup(self.cfg, 2, out=lambda m: None)  # a new slot takes the install's loader
+        self.loader(self.cfg.install_dir, "1.4.0-beta")
+        os.utime(Path(self.cfg.install_dir) / "D2RLoader.exe", (1, 1))  # same size: the sync goes by mtime
+        with self.assertRaises(gs.SlotError) as e:
+            gs.setup(self.cfg, 2, out=lambda m: None)
+        self.assertIn("--allow-loader-change", str(e.exception))
+        self.assertEqual(gs.loader_version(self.cfg.base_loader_path(2)), "1.3.1-beta")
+        gs.setup(self.cfg, 2, out=lambda m: None, allow_loader_change=True)
+        self.assertEqual(gs.loader_version(self.cfg.base_loader_path(2)), "1.4.0-beta")
+
+    def test_lock_skips_the_dll_copy_in_a_1_4_slot(self):
+        t = Path(self.tmp.name)
+        cfg = make_cfg(self.tmp.name, mod={"plugin_dlls": ["h.dll"], "plugin_sources": [str(t / "src")]})
+        (t / "src").mkdir()
+        (t / "src" / "h.dll").write_bytes(b"h")
+        for ver, copied in (("1.4.0-beta", False), ("1.3.1-beta", True)):
+            self.loader(cfg.slot_dir(2), ver)
+            msgs = []
+            gs.restore_plugin_dlls(cfg, 2, out=msgs.append)
+            self.assertEqual(Path(cfg.plugins_dir(2), "h.dll").exists(), copied)
+            self.assertEqual(any("skipped" in m for m in msgs), not copied)
+
+
 class StatusAndCliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
