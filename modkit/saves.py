@@ -15,6 +15,7 @@ stamina are stored << 8. Never hand-write items: the extended item layout differ
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import struct
 import time
@@ -31,11 +32,31 @@ def checksum(data: bytes) -> int:
     return s
 
 
+def _bak(path: Path) -> Path:
+    return path.with_name(path.name + ".modkit-bak")
+
+
+def recover(path: Path) -> list[Path]:
+    """Puts back the .d2s/.d2rl pair a failed finalize left as <file>.modkit-bak; returns the restored files."""
+    path = Path(path)
+    done = []
+    for f in (path, path.with_suffix(".d2rl")):
+        if _bak(f).exists():
+            os.replace(_bak(f), f)
+            done.append(f)
+    return done
+
+
 def finalize(path: Path, data: bytearray) -> None:
-    """Writes the .d2s with size + checksum and updates the .d2rl sidecar if there is one."""
+    """Writes the .d2s with size + checksum and updates the .d2rl sidecar if there is one.
+
+    The pair is one transaction: both new files are written to temp files, the old pair is copied to
+    <file>.modkit-bak, then both are swapped in. Any failure restores the old pair; if even that fails, the
+    error names the backups and recover() puts them back. A leftover backup pair blocks the next write."""
+    path = Path(path)
     struct.pack_into("<I", data, 8, len(data))
     struct.pack_into("<I", data, 0xC, checksum(bytes(data)))
-    path.write_bytes(bytes(data))
+    files = {path: bytes(data)}
     side = path.with_suffix(".d2rl")
     if side.exists():
         s = bytearray(side.read_bytes())
@@ -44,7 +65,40 @@ def finalize(path: Path, data: bytearray) -> None:
             struct.pack_into("<I", s, 0x38, len(data))
             s[0x3C:0x5C] = hashlib.sha256(bytes(data)).digest()
             s[0x0C:0x2C] = hashlib.sha256(bytes(s[0x2C:])).digest()
-            side.write_bytes(bytes(s))
+            files[side] = bytes(s)
+    left = [_bak(f) for f in (path, side) if _bak(f).exists()]
+    if left:
+        raise OSError(f"an earlier save edit did not finish; its backups {[str(b) for b in left]} hold the old "
+                      f"pair. Run modkit.saves.recover({str(path)!r}) (or rename them back) first")
+    tmps = {f: f.with_name(f.name + ".modkit-tmp") for f in files}
+    baks = [f for f in files if f.exists()]
+    replaced = []
+    try:
+        for f, b in files.items():
+            tmps[f].write_bytes(b)
+        for f in baks:
+            shutil.copy2(f, _bak(f))
+        for f in files:
+            os.replace(tmps[f], f)
+            replaced.append(f)
+    except BaseException as e:
+        try:
+            for f in replaced:
+                os.replace(_bak(f), f)
+            for f in baks:
+                _bak(f).unlink(missing_ok=True)
+        except OSError as r:
+            raise OSError(f"save edit failed ({e}) and restoring failed ({r}); the old pair is in "
+                          f"{[str(_bak(f)) for f in baks]}: run modkit.saves.recover({str(path)!r})") from e
+        raise
+    finally:
+        for t in tmps.values():
+            try:
+                t.unlink(missing_ok=True)
+            except OSError:
+                pass
+    for f in baks:
+        _bak(f).unlink(missing_ok=True)
 
 
 def backup(save_dir: Path, dest_root: Path | None = None, label: str = "") -> Path:
