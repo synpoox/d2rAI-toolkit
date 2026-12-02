@@ -7,6 +7,9 @@ Save folder for a mod with `"savepath": "<Mod>/"` in its modinfo.json: `%USERPRO
 Resurrected\mods\<Mod>\` (kept apart from retail saves). D2RLoader also writes its own backups to
 `Saved Games\Diablo II Resurrected\D2RLoader Backups\`.
 
+`modkit.saves.finalize` writes the `.d2s` and `.d2rl` as one pair: on a failure it puts the old pair back or leaves
+it as `<file>.modkit-bak` (restore with `modkit.saves.recover`), and it refuses to write while such backups exist.
+
 ## Header
 
 | Offset | Size | Field |
