@@ -36,69 +36,103 @@ def _bak(path: Path) -> Path:
     return path.with_name(path.name + ".modkit-bak")
 
 
+def _write(path: Path, data: bytes) -> None:
+    with open(path, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())  # the data must be on disk before a rename can publish it
+
+
+def _drop(*paths: Path) -> None:
+    for p in paths:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass  # a leftover backup or temp is harmless: the live pair is checked before it is ever used
+
+
+def _pair_ok(d2s: bytes, side: bytes | None) -> bool:
+    """True when the sidecar (if it is a D2RL one) names this exact .d2s by size and SHA-256."""
+    if not side or side[:4] != b"D2RL":
+        return True
+    return struct.unpack_from("<I", side, 0x38)[0] == len(d2s) and side[0x3C:0x5C] == hashlib.sha256(d2s).digest()
+
+
+def _read(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None
+
+
 def recover(path: Path) -> list[Path]:
-    """Puts back the .d2s/.d2rl pair a failed finalize left as <file>.modkit-bak; returns the restored files."""
+    """Repairs the .d2s/.d2rl pair after an interrupted finalize; returns the files it restored.
+
+    A live pair that matches is kept (its backups are only dropped). Otherwise the old pair is put back from the
+    <file>.modkit-bak files, and only when those form a complete matching pair."""
     path = Path(path)
-    done = []
-    for f in (path, path.with_suffix(".d2rl")):
-        if _bak(f).exists():
-            os.replace(_bak(f), f)
-            done.append(f)
-    return done
+    side = path.with_suffix(".d2rl")
+    if _pair_ok(path.read_bytes(), _read(side)):
+        _drop(_bak(path), _bak(side))
+        return []
+    pair = [f for f in (path, side) if f.exists()]
+    if not all(_bak(f).exists() for f in pair) or not _pair_ok(_bak(path).read_bytes(), _read(_bak(side))):
+        raise OSError(f"{path}: the character and its sidecar do not match and no complete backup pair is left; "
+                      "restore them from a backup folder")
+    for f in pair:
+        os.replace(_bak(f), f)
+    return pair
 
 
 def finalize(path: Path, data: bytearray) -> None:
     """Writes the .d2s with size + checksum and updates the .d2rl sidecar if there is one.
 
-    The pair is one transaction: both new files are written to temp files, the old pair is copied to
-    <file>.modkit-bak, then both are swapped in. Any failure restores the old pair; if even that fails, the
-    error names the backups and recover() puts them back. A leftover backup pair blocks the next write."""
+    The pair is one transaction: both new files are written to fsynced temp files, the old pair is copied to
+    <file>.modkit-bak (via a temp, so a backup is always complete), then both are swapped in. Any failure restores
+    the old pair; if even that fails, the error names the backups and recover() puts them back. A broken live pair
+    blocks the next write until recover() runs."""
     path = Path(path)
     struct.pack_into("<I", data, 8, len(data))
     struct.pack_into("<I", data, 0xC, checksum(bytes(data)))
     files = {path: bytes(data)}
     side = path.with_suffix(".d2rl")
-    if side.exists():
-        s = bytearray(side.read_bytes())
-        if s[:4] == b"D2RL":
-            struct.pack_into("<I", s, 0x34, struct.unpack_from("<I", data, 0xC)[0])
-            struct.pack_into("<I", s, 0x38, len(data))
-            s[0x3C:0x5C] = hashlib.sha256(bytes(data)).digest()
-            s[0x0C:0x2C] = hashlib.sha256(bytes(s[0x2C:])).digest()
-            files[side] = bytes(s)
-    left = [_bak(f) for f in (path, side) if _bak(f).exists()]
-    if left:
-        raise OSError(f"an earlier save edit did not finish; its backups {[str(b) for b in left]} hold the old "
-                      f"pair. Run modkit.saves.recover({str(path)!r}) (or rename them back) first")
+    old_side = _read(side)
+    if old_side and old_side[:4] == b"D2RL":
+        s = bytearray(old_side)
+        struct.pack_into("<I", s, 0x34, struct.unpack_from("<I", data, 0xC)[0])
+        struct.pack_into("<I", s, 0x38, len(data))
+        s[0x3C:0x5C] = hashlib.sha256(bytes(data)).digest()
+        s[0x0C:0x2C] = hashlib.sha256(bytes(s[0x2C:])).digest()
+        files[side] = bytes(s)
+    if (_bak(path).exists() or _bak(side).exists()) and not _pair_ok(path.read_bytes(), old_side):
+        raise OSError(f"an earlier save edit of {path} did not finish and the pair does not match. "
+                      f"Run modkit.saves.recover({str(path)!r}) first")
     tmps = {f: f.with_name(f.name + ".modkit-tmp") for f in files}
+    bak_tmps = {f: f.with_name(f.name + ".modkit-bak-tmp") for f in files}
     baks = [f for f in files if f.exists()]
     replaced = []
     try:
         for f, b in files.items():
-            tmps[f].write_bytes(b)
+            _write(tmps[f], b)
         for f in baks:
-            shutil.copy2(f, _bak(f))
+            _write(bak_tmps[f], f.read_bytes())
+            os.replace(bak_tmps[f], _bak(f))
         for f in files:
+            replaced.append(f)  # before the swap: restoring an unswapped file from its backup is harmless
             os.replace(tmps[f], f)
-            replaced.append(f)
     except BaseException as e:
         try:
             for f in replaced:
-                os.replace(_bak(f), f)
-            for f in baks:
-                _bak(f).unlink(missing_ok=True)
+                if f in baks:
+                    os.replace(_bak(f), f)
+                else:
+                    f.unlink(missing_ok=True)
         except OSError as r:
-            raise OSError(f"save edit failed ({e}) and restoring failed ({r}); the old pair is in "
-                          f"{[str(_bak(f)) for f in baks]}: run modkit.saves.recover({str(path)!r})") from e
+            left = [str(_bak(f)) for f in baks if _bak(f).exists()]
+            raise OSError(f"save edit failed ({e}) and restoring failed ({r}); the old files are in {left}: "
+                          f"run modkit.saves.recover({str(path)!r})") from e
+        _drop(*(_bak(f) for f in baks))
         raise
     finally:
-        for t in tmps.values():
-            try:
-                t.unlink(missing_ok=True)
-            except OSError:
-                pass
-    for f in baks:
-        _bak(f).unlink(missing_ok=True)
+        _drop(*tmps.values(), *bak_tmps.values())
+    _drop(*(_bak(f) for f in baks))
 
 
 def backup(save_dir: Path, dest_root: Path | None = None, label: str = "") -> Path:
