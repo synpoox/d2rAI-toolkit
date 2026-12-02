@@ -18,6 +18,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
+#include <span>
+
+namespace build_guard { struct Policy; }
 
 namespace d2r {
 
@@ -224,6 +228,15 @@ inline auto Engine(const sigscan::Entry& entry) noexcept -> Fn {
 // Resolves every d2r::sig entry and binds api from them (on any PE image); true only when the image is the one
 // rvas_93847.h describes, the image the fixed rva:: values (and parts without `uses`) need.
 auto Bind(uint64_t exeBase) noexcept -> bool;
+
+// Configured binding refuses unexpected images before resolving any address. The return value still
+// reports whether the legacy fixed RVAs are usable. An accepted configured image uses signature entries.
+// Include build_guard.h to set the policy.
+auto Bind(uint64_t exeBase, const build_guard::Policy& policy,
+          std::span<const sigscan::Cache> caches = {}) noexcept -> bool;
+auto ImageGuardFailure() noexcept -> const char*;
+auto BoundCoreStamp() noexcept -> std::optional<uint32_t>;
+
 
 // --- Helpers ------------------------------------------------------------------------------------------------------
 // Read a field of an opaque game structure: At<int32_t>(unit, rva::UnitType).

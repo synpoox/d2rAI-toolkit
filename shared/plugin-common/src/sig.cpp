@@ -78,6 +78,29 @@ auto IsFunctionStart(uint64_t base, int64_t rva) noexcept -> bool {
 	return false;
 }
 
+// Byte checks are at the target, even when the locating signature matched elsewhere.
+auto MatchesExpectedBytes(const uint8_t* image, uint32_t imageSize, uint64_t rva, const char* pattern) noexcept -> bool {
+	if (pattern == nullptr) {
+		return true;
+	}
+	uint8_t bytes[MaxPattern];
+	bool fixed[MaxPattern];
+	const int length = Parse(pattern, bytes, fixed);
+	if (length <= 0 || rva >= imageSize || static_cast<uint64_t>(length) > imageSize - rva) {
+		return false;
+	}
+	uint8_t actual[MaxPattern];
+	if (ReadProcessMemory(GetCurrentProcess(), image + rva, actual, static_cast<SIZE_T>(length), nullptr) == 0) {
+		return false;
+	}
+	for (int i = 0; i < length; ++i) {
+		if (fixed[i] && actual[i] != bytes[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 }  // namespace
 
 auto Parse(const char* pattern, uint8_t* bytes, bool* fixed) noexcept -> int {
@@ -162,7 +185,8 @@ auto Target(const Entry& entry, const uint8_t* image, const uint8_t* match) noex
 	                               : static_cast<int64_t>(static_cast<uint32_t>(field)) + entry.next;
 }
 
-void Resolve(Entry* const* entries, size_t count, uint64_t exeBase, const Cache* caches, size_t cacheCount) noexcept {
+void Resolve(Entry* const* entries, size_t count, uint64_t exeBase, const Cache* caches, size_t cacheCount,
+             std::optional<uint32_t> coreStamp) noexcept {
 	for (size_t i = 0; i < count; ++i) {
 		Entry& e = *entries[i];
 		e.state = State::Unresolved;
@@ -183,22 +207,32 @@ void Resolve(Entry* const* entries, size_t count, uint64_t exeBase, const Cache*
 		exeBase + static_cast<uint64_t>(reinterpret_cast<const IMAGE_DOS_HEADER*>(exeBase)->e_lfanew));
 	const uint32_t stamp = nt->FileHeader.TimeDateStamp;
 	for (size_t c = 0; c < cacheCount; ++c) {
-		if (caches[c].stamp != stamp) {
+		if (caches[c].stamp != stamp || caches[c].coreStamp != coreStamp.value_or(0) || coreStamp == 0u) {
 			continue;
 		}
 		for (size_t r = 0; r < caches[c].count; ++r) {
-			Entry& e = *caches[c].rows[r].entry;
+			const CacheRow& row = caches[c].rows[r];
+			Entry& e = *row.entry;
+			if (coreStamp && row.rva != 0 && row.expectedBytes == nullptr && e.expectedBytes == nullptr) {
+				continue;  // resolve from the live signature when the cached address lacks a byte check
+			}
+			if (!MatchesExpectedBytes(image, imageSize, row.rva, row.expectedBytes) ||
+			    !MatchesExpectedBytes(image, imageSize, row.rva, e.expectedBytes)) {
+				e.state = State::BytesChanged;
+				continue;
+			}
 			e.state = State::Ok;
 			e.cached = true;
-			e.rva = caches[c].rows[r].rva;
-			e.address = exeBase + e.rva;
+			e.rva = row.rva;
+			e.address = (row.rva != 0 || !coreStamp) ? exeBase + row.rva : 0;
 		}
+		break;
 	}
 	uint32_t histogram[256] = {};
 	bool counted = false;
 	for (size_t i = 0; i < count; ++i) {
 		Entry& e = *entries[i];
-		if (e.state == State::Ok) {
+		if (e.state != State::Unresolved) {
 			continue;
 		}
 		if (e.pattern != nullptr && e.pattern[0] == '\0') {
@@ -245,6 +279,10 @@ void Resolve(Entry* const* entries, size_t count, uint64_t exeBase, const Cache*
 		inside = inside && (e.kind != Kind::Code || e.at >= 0 || IsFunctionStart(exeBase, target));
 		if (!inside) {
 			e.state = State::OutOfImage;
+			continue;
+		}
+		if (!MatchesExpectedBytes(image, imageSize, static_cast<uint64_t>(target), e.expectedBytes)) {
+			e.state = State::BytesChanged;
 			continue;
 		}
 		e.state = State::Ok;
@@ -297,6 +335,7 @@ auto StateText(State state) noexcept -> const char* {
 	case State::BadPattern: return "has a bad pattern";
 	case State::OutOfImage: return "points outside the image";
 	case State::CacheOnly: return "has no signature (known builds only)";
+	case State::BytesChanged: return "has different bytes";
 	case State::Unresolved: break;
 	}
 	return "not resolved (Bind not run)";

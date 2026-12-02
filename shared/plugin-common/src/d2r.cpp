@@ -4,6 +4,8 @@
 #include "build_guard.h"
 #include "log.h"
 
+#include <D2RLPlugin/core_exports.h>
+
 #include <cstdio>
 #include <iterator>
 
@@ -13,6 +15,9 @@ Api api {};
 uint64_t imageBase = 0;
 
 namespace {
+
+const char* g_imageGuardFailure = nullptr;
+std::optional<uint32_t> g_coreStamp;
 
 template <typename Fn>
 void BindOne(Fn& slot, const sigscan::Entry& entry) noexcept {
@@ -42,12 +47,40 @@ void LogEntries(uint32_t stamp) noexcept {
 	}
 }
 
-}  // namespace
-
-auto Bind(uint64_t exeBase) noexcept -> bool {
+auto BindImage(uint64_t exeBase, const build_guard::Policy* policy,
+               std::span<const sigscan::Cache> caches) noexcept -> bool {
 	imageBase = 0;
+	api = {};
+	g_imageGuardFailure = nullptr;
+	g_coreStamp.reset();
 	const uint32_t stamp = build_guard::ImageStamp(static_cast<uintptr_t>(exeBase));
-	sigscan::Resolve(sig::Shared, std::size(sig::Shared), stamp != 0 ? exeBase : 0, sig::Caches, std::size(sig::Caches));
+	if (policy != nullptr) {
+		using namespace D2RL::CoreExports;
+		const HMODULE core = GetModuleHandleA(CoreDllName);
+		const uint32_t coreStamp = build_guard::ImageStamp(reinterpret_cast<uintptr_t>(core));
+		const char* version = nullptr;
+		if (core != nullptr) {
+			const FARPROC proc = GetProcAddress(core, VersionInfo.name);
+			if (proc != nullptr) {
+				version = reinterpret_cast<VersionFn>(proc)();
+			}
+		}
+		plog::Info("D2RCore image 0x%08x, loader version %s", coreStamp, version != nullptr ? version : "unavailable");
+		if (!build_guard::Matches(stamp, *policy)) {
+			g_imageGuardFailure = "game image stamp mismatch";
+		} else if (!build_guard::MatchesCore(coreStamp, *policy)) {
+			g_imageGuardFailure = "D2RCore image stamp missing or unaccepted";
+		}
+		if (g_imageGuardFailure != nullptr) {
+			plog::Warn("%s (game image 0x%08x, expects 0x%08x); all parts off", g_imageGuardFailure, stamp,
+			           policy->gameStamp);
+			sigscan::Resolve(sig::Shared, std::size(sig::Shared), 0, nullptr, 0);
+			return false;
+		}
+		g_coreStamp = coreStamp;
+	}
+	sigscan::Resolve(sig::Shared, std::size(sig::Shared), stamp != 0 ? exeBase : 0, caches.data(), caches.size(),
+	                 g_coreStamp);
 	BindOne(api.getSkillRecord, sig::GetSkillRecord);
 	BindOne(api.evalSkillCalc, sig::EvalSkillCalc);
 	BindOne(api.skillTargetXY, sig::SkillTargetXY);
@@ -72,11 +105,30 @@ auto Bind(uint64_t exeBase) noexcept -> bool {
 		return false;
 	}
 	LogEntries(stamp);
-	if (!build_guard::Matches(stamp)) {
+	if (policy != nullptr || !build_guard::Matches(stamp)) {
 		return false;
 	}
 	imageBase = exeBase;
 	return true;
+}
+
+}  // namespace
+
+auto Bind(uint64_t exeBase) noexcept -> bool {
+	return BindImage(exeBase, nullptr, sig::Caches);
+}
+
+auto Bind(uint64_t exeBase, const build_guard::Policy& policy,
+          std::span<const sigscan::Cache> caches) noexcept -> bool {
+	return BindImage(exeBase, &policy, caches);
+}
+
+auto ImageGuardFailure() noexcept -> const char* {
+	return g_imageGuardFailure;
+}
+
+auto BoundCoreStamp() noexcept -> std::optional<uint32_t> {
+	return g_coreStamp;
 }
 
 }  // namespace d2r

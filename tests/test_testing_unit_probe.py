@@ -56,6 +56,21 @@ class Walk(unittest.TestCase):
         self.assertEqual(up.table_address(BASE, up.ITEM), BASE + up.CLIENT_UNITS + 0x1000)
         self.assertEqual(up.table_address(BASE, up.MISSILE), BASE + up.CLIENT_MISSILES)
 
+    def test_consumer_layout_keeps_stamp_and_offsets_together(self):
+        layout = up.UnitLayout(0x11223344, 0x2000, 0x4000, (0x08, 0x0C, 0x18, 0x1C), 0x30)
+        layout.check_stamp(0x11223344)
+        for rejected in (0, up.IMAGE_STAMP):
+            with self.assertRaisesRegex(RuntimeError, "probe expects 0x11223344"):
+                layout.check_stamp(rejected)
+        m = Memory()
+        unit = 0x50000000
+        body = bytearray(0x38)
+        for offset, value in zip(layout.unit_fields, (up.MISSILE, 9, 303, 1)):
+            struct.pack_into("<I", body, offset, value)
+        m.blocks[unit] = body
+        m.blocks[BASE + 0x4000] = struct.pack("<Q", unit) + bytes((up.BUCKETS - 1) * 8)
+        self.assertEqual(up.walk(m.read, BASE, up.MISSILE, layout), {303: 9})
+
     def test_lists_are_followed(self):
         m = Memory()
         b = m.put_unit(up.MISSILE, 7, 202)
@@ -206,9 +221,9 @@ class ForSlot(unittest.TestCase):
 
     def test_the_pid_comes_from_the_slots_own_processes(self):
         self.assertTrue(gs.acquire(self.cfg, 2, "lane-a")[0])
-        self.attach.side_effect = lambda pid: ("attached", pid)
+        self.attach.side_effect = lambda pid, layout: ("attached", pid, layout)
         with mock.patch.object(gs, "slot_processes", return_value=[(7, "loader.exe"), (42, "D2R.exe")]) as sp:
-            self.assertEqual(up.UnitProbe.for_slot(self.cfg, 2), ("attached", 42))
+            self.assertEqual(up.UnitProbe.for_slot(self.cfg, 2), ("attached", 42, up.DEFAULT_LAYOUT))
         sp.assert_called_once_with(self.cfg, 2)
 
     def test_a_bare_pid_cannot_construct_one(self):

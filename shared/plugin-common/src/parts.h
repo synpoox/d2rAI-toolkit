@@ -12,7 +12,8 @@
 //   // in the console command:
 //   parts::WriteStatus(g_parts, std::size(g_parts), command);
 //
-// Rule 6, the image gate, two ways:
+// A configured image gate takes precedence over every part, including parts without engine addresses.
+// After that check, the engine-address gate works two ways:
 // - an engine part with `uses` (the signature entries it reads, sig.h / signatures.h):
 //       sigscan::Entry* const CallsUses[] = {&d2r::sig::CreateMissile, &d2r::sig::SrvDoTable};
 //   installs on any image where every one of them resolved; else it stays off and its report names the entry.

@@ -1,5 +1,6 @@
 #include "parts.h"
 
+#include "d2r.h"
 #include "log.h"
 #include "off_switch.h"
 
@@ -9,6 +10,10 @@
 namespace parts {
 
 auto SkipReason(const Part& part, bool imageOk, const char* pluginName, char* out, size_t size) noexcept -> bool {
+	if (const char* reason = d2r::ImageGuardFailure(); reason != nullptr) {
+		std::snprintf(out, size, "off: %s", reason);
+		return true;
+	}
 	if (off_switch::Off(part.word)) {
 		std::snprintf(out, size, "off: left out by %s-off.txt", pluginName);
 		return true;

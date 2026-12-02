@@ -42,6 +42,9 @@ endif()
 
 if(PROJECT_IS_TOP_LEVEL)
 	enable_testing()
+	add_library(plugin_common_guard_test_core SHARED tests/guard_test_core.cpp)
+	set_target_properties(plugin_common_guard_test_core PROPERTIES
+		OUTPUT_NAME D2RCore RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
 	# One executable per test file: tests/<name>.cpp builds plugin_common_<name> (add the name here).
 	foreach(test guard_test fail_closed_test ai_registry_test calib_test level_palette_test parts_test sig_test sig_dump_test)
 		add_executable(plugin_common_${test} tests/${test}.cpp)
@@ -50,7 +53,12 @@ if(PROJECT_IS_TOP_LEVEL)
 			target_compile_options(plugin_common_${test} PRIVATE /W4 /permissive- /EHsc /utf-8)
 			set_property(TARGET plugin_common_${test} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 		endif()
-		add_test(NAME plugin_common_${test} COMMAND plugin_common_${test})
+		if(test STREQUAL "guard_test")
+			add_dependencies(plugin_common_guard_test plugin_common_guard_test_core)
+			add_test(NAME plugin_common_${test} COMMAND plugin_common_${test} $<TARGET_FILE:plugin_common_guard_test_core>)
+		else()
+			add_test(NAME plugin_common_${test} COMMAND plugin_common_${test})
+		endif()
 		set_tests_properties(plugin_common_${test} PROPERTIES SKIP_RETURN_CODE 77)  # sig_dump_test without a dump
 	endforeach()
 endif()

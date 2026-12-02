@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import struct
 import time
+from dataclasses import dataclass
 from typing import Callable
 
 
@@ -37,30 +38,51 @@ PLAYER, MONSTER, OBJECT, MISSILE, ITEM = 0, 1, 2, 3, 4
 MONSTER_GONE = (0, 12)         # monmode death and dead: the client keeps corpses in the table
 MAX_LIST = 4096                # a broken list must not hang a check
 
+
+@dataclass(frozen=True)
+class UnitLayout:
+    """A game stamp and its verified client unit layout. unit_fields holds the type, class, id and mode offsets."""
+
+    image_stamp: int
+    client_units: int
+    client_missiles: int
+    unit_fields: tuple[int, int, int, int]
+    unit_next: int
+
+    def check_stamp(self, stamp: int) -> None:
+        if stamp == 0 or stamp != self.image_stamp:
+            raise RuntimeError(f"image stamp {stamp:#x}, the probe expects {self.image_stamp:#x}")
+
+
+DEFAULT_LAYOUT = UnitLayout(IMAGE_STAMP, CLIENT_UNITS, CLIENT_MISSILES,
+                            (UNIT_TYPE, UNIT_CLASS, UNIT_ID, UNIT_MODE), UNIT_NEXT)
+
 Reader = Callable[[int, int], bytes]  # read(address, n) -> n bytes, OSError when unreadable
 
 
-def table_address(base: int, kind: int) -> int:
+def table_address(base: int, kind: int, layout: UnitLayout = DEFAULT_LAYOUT) -> int:
     """Address of the 128-bucket table for a unit type."""
-    return base + (CLIENT_MISSILES if kind == MISSILE else CLIENT_UNITS + kind * BUCKETS * 8)
+    return base + (layout.client_missiles if kind == MISSILE else layout.client_units + kind * BUCKETS * 8)
 
 
-def walk(read: Reader, base: int, kind: int) -> dict[int, int]:
+def walk(read: Reader, base: int, kind: int, layout: UnitLayout = DEFAULT_LAYOUT) -> dict[int, int]:
     """unit id -> class row (monstats.txt, missiles.txt, ...) of every client unit of this type alive now. `read` reads
     the game's memory; `base` is the image base."""
     out: dict[int, int] = {}
-    for unit in struct.unpack(f"<{BUCKETS}Q", read(table_address(base, kind), BUCKETS * 8)):
+    unit_size = max(max(layout.unit_fields) + 4, layout.unit_next + 8)
+    table = read(table_address(base, kind, layout), BUCKETS * 8)
+    for unit in struct.unpack(f"<{BUCKETS}Q", table):
         for _ in range(MAX_LIST):
             if not unit:
                 break
             try:
-                head = read(unit, UNIT_NEXT + 8)
+                head = read(unit, unit_size)
             except OSError:
                 break  # freed while we walked it
-            found, row, uid, mode = struct.unpack_from("<IIII", head, 0)
+            found, row, uid, mode = (struct.unpack_from("<I", head, offset)[0] for offset in layout.unit_fields)
             if found == kind and not (kind == MONSTER and mode in MONSTER_GONE):
                 out[uid] = row
-            unit = struct.unpack_from("<Q", head, UNIT_NEXT)[0]
+            unit = struct.unpack_from("<Q", head, layout.unit_next)[0]
     return out
 
 
@@ -82,7 +104,7 @@ class UnitProbe:
         raise TypeError("use UnitProbe.for_slot(cfg, n): attaching to a bare pid could read the user's own game")
 
     @classmethod
-    def for_slot(cls, cfg, n: int, owner: str | None = None) -> "UnitProbe":
+    def for_slot(cls, cfg, n: int, owner: str | None = None, *, layout: UnitLayout = DEFAULT_LAYOUT) -> "UnitProbe":
         """Attach to the game running in test slot `n`. Refuses slot 1, a slot the lock of which is not held by
         `owner` (default: MODKIT_RUN), and a slot without a running game; the pid comes from the slot's own processes."""
         import game_slots
@@ -99,12 +121,13 @@ class UnitProbe:
         if not procs:
             raise ProbeError(f"slot {n} has no running game")
         pid = next((p for p, name in procs if name.lower() == "d2r.exe"), procs[0][0])
-        return cls._attach(pid)
+        return cls._attach(pid, layout)
 
     @classmethod
-    def _attach(cls, pid: int) -> "UnitProbe":
+    def _attach(cls, pid: int, layout: UnitLayout) -> "UnitProbe":
         """UNSAFE: attaches to any process id with no slot check. Only for_slot (and tests) may call it."""
         self = object.__new__(cls)
+        self.layout = layout
         self._open(pid)
         return self
 
@@ -139,8 +162,7 @@ class UnitProbe:
                 raise OSError(f"EnumProcessModulesEx failed: {ctypes.get_last_error()}")
             self.base = mods[0]
             stamp = struct.unpack("<I", self.read(self.base + self.u32(self.base + 0x3c) + 8, 4))[0]
-            if stamp != IMAGE_STAMP:
-                raise RuntimeError(f"image stamp {stamp:#x}, the probe knows {IMAGE_STAMP:#x} (build 93847) only")
+            self.layout.check_stamp(stamp)
         except BaseException:
             self.close()
             raise
@@ -157,7 +179,7 @@ class UnitProbe:
 
     def units(self, kind: int) -> dict[int, int]:
         """unit id -> class row of every client unit of this type alive now (dead monsters left out)."""
-        return walk(self.read, self.base, kind)
+        return walk(self.read, self.base, kind, self.layout)
 
     def missiles(self) -> dict[int, int]:
         """unit id -> missiles.txt row of every client missile alive now."""
