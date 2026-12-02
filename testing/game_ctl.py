@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import shutil
 import struct
@@ -1019,7 +1020,13 @@ def _run(g: Game, a) -> int:
         g.start()
         print(f"slot {g.slot} is up (pids {g.pids()})")
     elif c == "stop":
-        g.stop()
+        try:
+            g.stop()
+        finally:  # the codes are read before the survivor check, so a failed stop still records them
+            run = os.path.join(g.cfg.run_dir(tc.env_run() or g.owner))
+            os.makedirs(run, exist_ok=True)
+            with open(os.path.join(run, "exit-codes.json"), "w", encoding="utf-8", newline="\n") as f:
+                json.dump({str(p): (None if x is None else hex(x)) for p, x in g.exit_codes.items()}, f)
         print(f"slot {g.slot} stopped")
     elif c == "shot":
         print(g.shot(os.path.join(run_screens_dir(g.cfg), args[0] if args else "shot")))

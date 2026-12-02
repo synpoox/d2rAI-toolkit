@@ -1,13 +1,16 @@
 """game_ctl start-up lines (loader 1.3.1 and 1.4.0) and the stop check that the process is really gone."""
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "testing"))
 
+import game_checks  # noqa: E402
 import game_ctl  # noqa: E402
 
 L131 = "[DONE]       D2R startup complete."
@@ -51,6 +54,50 @@ class Stop(unittest.TestCase):
     def test_survivor_fails_and_keeps_lock(self):
         with self.assertRaisesRegex(game_ctl.GameCtlError, "still running"):
             self.run_stop([123])
+
+
+class Retry(unittest.TestCase):
+    def start(self, effects):
+        g = game([])
+        g.cfg = mock.MagicMock()
+        launch = mock.Mock(side_effect=effects)
+        g.launch_and_wait = launch
+        with mock.patch.object(game_ctl, "need_windows"),                 mock.patch.object(game_ctl.game_slots, "ensure_lock", return_value=(True, "locked", True)),                 mock.patch.object(game_ctl.slot_registry, "load"), mock.patch.object(game_ctl.slot_registry, "env_project"),                 mock.patch.object(game_ctl, "wait_for", return_value=1), mock.patch.object(game_ctl, "send_to_back"):
+            g.settle_window = lambda: None
+            try:
+                g.start()
+            finally:
+                self.calls = launch.call_count
+
+    def test_early_exit_is_retried_once(self):
+        self.start([game_ctl.EarlyExit("ended"), None])
+        self.assertEqual(self.calls, 2)
+
+    def test_second_early_exit_is_an_error(self):
+        with self.assertRaises(game_ctl.EarlyExit):
+            self.start([game_ctl.EarlyExit("ended"), game_ctl.EarlyExit("ended")])
+        self.assertEqual(self.calls, 2)
+
+
+class ExitCodes(unittest.TestCase):
+    def test_run_report_records_codes_and_stop_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = game_checks.RunReport("r", 4, d, "now", exit_codes={7: 0xC0000409, 8: None}, stop_error="pid 8 still running")
+            r.write()
+            data = json.load(open(d + "/results.json", encoding="utf-8"))
+        self.assertEqual(data["exit_codes"], {"7": "0xc0000409", "8": None})
+        self.assertEqual(r.exit_code, 1)
+        self.assertIn("0xc0000409", r.summary())
+
+    def test_cli_stop_writes_exit_codes_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = game([])
+            g.exit_codes = {7: 0}
+            g.cfg.run_dir.return_value = d
+            g.stop = lambda: None
+            g.require_lock = lambda: None
+            game_ctl._run(g, mock.Mock(cmd="stop", args=[]))
+            self.assertEqual(json.load(open(d + "/exit-codes.json", encoding="utf-8")), {"7": "0x0"})
 
 
 if __name__ == "__main__":
