@@ -46,8 +46,13 @@ void __cdecl OnLevel(const D2RL::PluginContext*, const D2RL::Lifecycle::Gameplay
 	if (pal < 0 || previous < 0 || !NeedsLoad(event->previousValue, static_cast<uint8_t>(previous), static_cast<uint8_t>(pal))) {
 		return;
 	}
-	d2r::Engine<void (*)(uint32_t) noexcept>(SetActPalette)(static_cast<uint32_t>(pal));
-	d2r::Engine<void (*)(uint8_t) noexcept>(LoadActPalette)(static_cast<uint8_t>(pal));
+	const auto setPalette = d2r::Engine<void (*)(uint32_t) noexcept>(SetActPalette);
+	const auto loadPalette = d2r::Engine<void (*)(uint8_t) noexcept>(LoadActPalette);
+	if (setPalette == nullptr || loadPalette == nullptr) {
+		return;  // image not bound: call nothing
+	}
+	setPalette(static_cast<uint32_t>(pal));
+	loadPalette(static_cast<uint8_t>(pal));
 	++g_loads;
 	plog::Info("palette: level %d -> %d, act %d palette loaded", event->previousValue, event->currentValue, pal + 1);
 }
