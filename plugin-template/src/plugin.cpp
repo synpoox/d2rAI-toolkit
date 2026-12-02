@@ -1,7 +1,7 @@
 // D2RLoader plugin entry point (template). Copy plugin-template/ into your mod project and extend it. The guards, off
 // switch, log, crash guard and game bindings come from the toolkit's shared library (shared/plugin-common).
 //
-// Target: D2R 3.3.0 build 93847 under D2RLoader 1.3.1, PluginSDK 0.4.0.
+// Target: D2RLoader 1.4.0-beta, PluginSDK ABI 5.
 //
 // What it does at load:
 //  - declares itself Shared (server + client behaviour), ModScopedOnly (loads only from
@@ -16,6 +16,7 @@
 //  - env_guard.h: warns when D2RLoader runs another mod, when this DLL is not in the mod's own folder, or when a second
 //    copy of it is loaded; names the other plugins (no game address: runs even on a wrong image);
 //  - installs each part and logs one line per part;
+//  - registers a gameplay lifecycle listener and logs when a game is joined;
 //  - registers the console command "<plugin>" that prints the state of every part.
 //
 // Adding a part: write Install<Part>(context, report, size) in its own file, add a row to g_parts (parts.h in plugin-common) with a one-word
@@ -97,6 +98,31 @@ void InstallEnvironment(const D2RL::PluginContext* context, char* report, size_t
 	EnvironmentStatus(report, size);
 }
 
+void __cdecl OnGameJoined(const D2RL::PluginContext*, const D2RL::Lifecycle::GameplayEvent*, void*) noexcept {
+	plog::Info("lifecycle: GameJoined listener fired");
+}
+
+void InstallLifecycle(const D2RL::PluginContext* context, char* report, size_t size) noexcept {
+	const D2RL::LifecycleService* lifecycle = nullptr;
+	if (context->QueryService(&lifecycle) != D2RL::ServiceQueryResult::Success ||
+	    !D2RL::HasLifecycleServiceField(lifecycle, D2RL::LifecycleServiceRequiredSize)) {
+		std::snprintf(report, size, "off: lifecycle service unavailable");
+		return;
+	}
+
+	const D2RL::Lifecycle::GameplayEventListener listener {
+		.structSize = D2RL::Lifecycle::GameplayEventListenerSize,
+		.kind       = D2RL::Lifecycle::GameplayEventKind::GameJoined,
+		.callback   = OnGameJoined,
+	};
+	D2RL::Lifecycle::ListenerHandle handle = D2RL::Lifecycle::InvalidHandle;
+	if (lifecycle->registerGameplayEventListener(context, &listener, &handle) != D2RL::Lifecycle::Result::Success) {
+		std::snprintf(report, size, "off: GameJoined listener registration failed");
+		return;
+	}
+	std::snprintf(report, size, "on: GameJoined listener registered");
+}
+
 void EnvironmentState(const parts::Part&, char* out, size_t size) noexcept {
 	EnvironmentStatus(out, size);
 }
@@ -117,6 +143,7 @@ void HookState(const parts::Part& part, char* out, size_t size) noexcept {
 
 parts::Part g_parts[] = {
 	{"envguard", false, InstallEnvironment, EnvironmentState},
+	{"lifecycle", false, InstallLifecycle},
 	{"soundguard", true, InstallSounds, SoundState},
 	{"typeids", true, InstallTypeIds},
 	{"skills", true, InstallSkills, nullptr, SkillFunctionUses()},  // any build where its addresses are found

@@ -394,7 +394,7 @@ py -3 tools\check_public.py --no-history  # files only
 | Diablo II: Resurrected **3.3** (Battle.net or Steam) | The game files the mod is built from |
 | Python **3.12+** (`py -3`) | `modkit` and every script (standard library only) |
 | git, Visual Studio with the C++ workload, CMake **on `PATH`** (3.20+, 3.29+ for plugins; VS's bundled CMake in `Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin` works) | CascLib (`tools\build_casclib.ps1`), plugins (`plugin-template\build.ps1`) and the downloader |
-| [D2RLoader](https://github.com/D2RLoader) 1.3.1 *(optional)* | Plugins and extended saves |
+| [D2RLoader](https://github.com/D2RLoader) *(optional)* | Plugins and extended saves. The ABI 5 plugin template targets D2RLoader 1.4.0-beta |
 | [Ghidra](https://github.com/NationalSecurityAgency/ghidra) *(optional)* | Reverse engineering for engine work |
 | 7-Zip *(optional)* | Building release packages |
 | An AI coding agent | Claude Code is the reference; see the [FAQ](#faq) for others |
