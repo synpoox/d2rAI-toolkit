@@ -34,8 +34,8 @@ class Math(unittest.TestCase):
         self.assertEqual(warps.subtile(2550, 75), 2550 * 5 + 75 * 5 + 2)
         self.assertEqual(warps.hd_subtile(100, 25.0), 512)
         self.assertEqual(warps.selector("data\\global\\Tiles/Cave\\V2.DS1"), "v2.ds1")
-        self.assertEqual(warps.goto(144), "cheat goto 144")
-        self.assertEqual(warps.goto(144, 5, 6), "cheat goto 144,5,6")
+        self.assertEqual(warps.goto(144), "goto 144")
+        self.assertEqual(warps.goto(144, 5, 6), "goto 144,5,6")
 
 
 class Reader(unittest.TestCase):
@@ -89,8 +89,8 @@ class Folder(unittest.TestCase):
     def test_level_warps(self):
         out = warps.level_warps(self.d, 50, "A.DS1")
         self.assertEqual(out[0], "cave/a.ds1, 10x8 tiles")  # one variant named: no pin hint
-        self.assertIn(f"  centre (tile 5,4, subtile 27,22): cheat goto 50,{100 * 5 + 27},{200 * 5 + 22}", out)
-        self.assertIn("  entry: cheat goto 50", out)
+        self.assertIn(f"  centre (tile 5,4, subtile 27,22): goto 50,{100 * 5 + 27},{200 * 5 + 22}", out)
+        self.assertIn("  entry: goto 50", out)
         both = warps.level_warps(self.d, 50)
         self.assertIn("pin: testing/force_ds1.py", both[0])
         self.assertIn("DS1 not found", "\n".join(both))  # b.ds1 is absent
@@ -98,15 +98,15 @@ class Folder(unittest.TestCase):
     def test_random_origin(self):
         out = "\n".join(warps.level_warps(self.d, 51))
         self.assertIn("origin unknown", out)
-        self.assertIn("entry: cheat goto 51", out)
-        self.assertNotIn("cheat goto 51,", out)
+        self.assertIn("entry: goto 51", out)
+        self.assertNotIn("goto 51,", out)
 
     def test_doc_two_levels(self):
         doc = warps.warps_doc(self.d, [50, 51])
         self.assertIn("## Cave (50)", doc)
         self.assertIn("## Rand (51)", doc)
         self.assertLess(doc.index("## Cave (50)"), doc.index("## Rand (51)"))
-        self.assertIn("entry: cheat goto 51", doc)
+        self.assertIn("entry: goto 51", doc)
         out = self.d / "w.md"
         self.assertEqual(warps.main(["--data", str(self.d), "--level", "50", "--level", "51", "--out", str(out)]), 0)
         self.assertEqual(out.read_text(encoding="utf-8").count("\n## "), 2)

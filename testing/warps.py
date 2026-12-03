@@ -1,4 +1,4 @@
-"""Warp lines for in-game checks: `cheat goto <levelId>,<x>,<y>` for a DS1 map's reference spots (centre, waypoints,
+"""Warp lines for in-game checks: `goto <levelId>,<x>,<y>` for a DS1 map's reference spots (centre, waypoints,
 boss-like monster presets), worked out from the extracted game or mod data, so a check or a person can land on the
 preset under test. `warps_doc` makes one markdown doc for a list of levels.
 
@@ -11,7 +11,7 @@ This module is the generic core. What is specific to one mod stays in that mod's
 to a spot, the HD-preset filter, and grouping the doc per act. DS1 versions 4 to 18 are read (D2R ships 18).
 
 DIR is a data folder holding global/excel/*.txt and global/tiles/** (an extracted game, or a build's data folder).
-`cheat goto` takes absolute world subtile coordinates (knowledge/cheat-commands.md): for a DS1 tile
+`goto` takes absolute world subtile coordinates (knowledge/cheat-commands.md): for a DS1 tile
 `x = OffsetX*5 + tileX*5 + 2` (OffsetX, OffsetY from levels.txt), and for an HD preset position `x = OffsetX*5 + hdX/2`.
 A level with a negative offset is placed at random by the generator: it has no fixed origin, only in-map tiles. A level
 with several DS1 variants rolls one per game: pin it first with testing/force_ds1.py (E10, a separate change).
@@ -54,7 +54,7 @@ def norm(path: str) -> str:
 
 
 def goto(level: int, x: int | None = None, y: int | None = None) -> str:
-    return f"cheat goto {level}" if x is None or y is None else f"cheat goto {level},{x},{y}"
+    return f"goto {level}" if x is None or y is None else f"goto {level},{x},{y}"
 
 
 # ------------------------------------------------------------------------------------------------------------- DS1
@@ -209,7 +209,7 @@ def warps_doc(data_dir: Path, levels: list[int], only: str | None = None,
     """Markdown for a list of levels: one `## <levels.txt Name> (<Id>)` heading each, then its warp lines in a code
     block. `only` limits every level to the DS1 variant of that file name."""
     names = excel(Path(data_dir), "levels")
-    out = ["# Warps (`cheat goto`)", ""]
+    out = ["# Warps (`goto`)", ""]
     for level in levels:
         row = names.find(str(level), "Id")
         if row is None:

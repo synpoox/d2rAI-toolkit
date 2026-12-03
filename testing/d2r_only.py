@@ -19,7 +19,7 @@ game and the test harness. A mod's check module imports them and registers its o
 
 How Terror Zones work in the data (D2R 3.3, build 93847): `desecratedzones.json` has, per game mode and difficulty,
 `ladder_enabled`, `non_ladder_enabled` and `max_herald_tiers`; a Herald spawns only in a Terror Zone with a tier cap of
-1 or more. The in-game scan leaves town (it warps with `cheat goto`), so only the pure parts run in the unit tests; the
+1 or more. The in-game scan leaves town (it warps with `goto`), so only the pure parts run in the unit tests; the
 rest needs a game slot you locked. Every check that leaves town carries the tag `LEAVES_TOWN` ("leaves-town"): run those
 only on a slot locked for out-of-town checks, never under a starting-town-only rule.
 
@@ -103,13 +103,13 @@ def scan_zones(ctx, level_ids, settle: float = SETTLE, sleep=time.sleep, client=
     """LEAVES TOWN (tag `LEAVES_TOWN`): run only on a slot locked for out-of-town checks, never under a
     starting-town-only rule.
 
-    With the minimap overlay open (the key `tab`) and debug mode on, warp to each level with `cheat goto` and count
+    With the minimap overlay open (the key `tab`) and debug mode on, warp to each level with `goto` and count
     Terror Zone text samples. Returns {level id: samples}. The character must be in a game."""
     assert ctx.game.console("debug_mode"), "debug_mode not handled"
     ctx.game.key("tab")  # the overlay, where a terrorized level shows its line
     seen = {}
     for level in level_ids:
-        assert ctx.game.console(f"cheat goto {level}"), f"cheat goto {level} not handled"
+        assert ctx.game.console(f"goto {level}"), f"goto {level} not handled"
         sleep(settle)
         ctx.shot(f"zone-{level}")
         seen[level] = purple_in(ctx.game.screenshot(), client=client)

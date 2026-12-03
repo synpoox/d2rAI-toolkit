@@ -4,7 +4,7 @@
   python testing/game_ctl.py --slot N moved (click FX FY [right] | key KEY..) [--wait 1.5]
 
 `pair` raises the light radius (`cheat stat item_lightradius,N`, so a dark map is readable; it lasts for the rest of the
-game session), warps (`cheat goto LEVEL,X,Y`), waits `--settle` seconds, shoots, presses the toggle key (`g`, D2RLoader's legacy graphics), shoots, presses it
+game session), warps (`goto LEVEL,X,Y`), waits `--settle` seconds, shoots, presses the toggle key (`g`, D2RLoader's legacy graphics), shoots, presses it
 back, and saves HD on the left and legacy on the right as <run>/screenshots/NAME.png. Before every shot and key the
 game window is looked up again (by PID), so a window that was recreated is not lost. It warns when both shots are
 identical (the toggle did nothing, or the game is not in HD) and then exits 1. It prints the HD-to-legacy distance and the
@@ -84,7 +84,7 @@ def parse_warp(text: str) -> tuple[int, int | None, int | None]:
 
 
 def goto_line(level: int, x: int | None = None, y: int | None = None) -> str:
-    return f"cheat goto {level}" if x is None else f"cheat goto {level},{x},{y}"
+    return f"goto {level}" if x is None else f"goto {level},{x},{y}"
 
 
 def position_diff(before: tuple[int, int], after: tuple[int, int], min_move: float = MOVED_MIN

@@ -18,7 +18,7 @@ Windows is needed to run the game; everything else (locks, config, checks, relea
 | `d2r_only.py` | Checks for content the mod switches off (Terror Zones, Heralds, the Colossal Summit portal). Its in-game parts leave town: tag them `leaves-town` and run them only on a slot locked for out-of-town checks. |
 | `stock_checks.py` | Stock checks for any mod (`slot-savepath`: each modinfo savepath is the slot's own save folder). List it in `checks.modules` to use it. |
 | `slot_registry.py` | The slot-to-owner table (`~/.d2r-modkit/slots.toml`, machine config): which project may lock which slot. |
-| `warps.py` | `cheat goto` lines (and a markdown doc for a list of levels) for a DS1 map's centre, waypoints and boss presets. |
+| `warps.py` | `goto` lines (and a markdown doc for a list of levels) for a DS1 map's centre, waypoints and boss presets. |
 | `slot_install.py` | Installs a built mod project into a slot (`modkit install`), keeping the slot's own savepath. |
 | `force_ds1.py` | Test-only: pins a level to one DS1 variant in a slot's installed `lvlprest.txt`, so a warp lands on the preset under test. |
 | `unit_probe.py` | Reads the client's units (monsters, missiles) from a running game, read-only, using the build 93847 layout by default or a verified consumer layout. |
@@ -30,7 +30,7 @@ Windows is needed to run the game; everything else (locks, config, checks, relea
 | `save_edit.py` | Edits a `.d2s` save for a test (unlock difficulties, set the current location), checksum fixed. |
 | `d2r_only.py` | Checks that a mod switched off D2R 3.3's Terror Zones, Heralds and Colossal Summit portal: data checks plus in-game purple scans. |
 | `contact_sheet.py` | Turns a folder of HD \| legacy pair PNGs into one contact sheet plus brightness and black-pixel numbers. |
-| `warps.py` | `cheat goto` lines for a DS1 map's centre, waypoints and boss presets, from a data folder. |
+| `warps.py` | `goto` lines for a DS1 map's centre, waypoints and boss presets, from a data folder. |
 | `force_ds1.py` | Pins a level to one DS1 variant in a slot's installed `lvlprest.txt`, so a warp lands on the preset under test. |
 | `stock_checks.py` | Checks any mod can list in `checks.modules`: `slot-savepath`. |
 
@@ -127,7 +127,7 @@ Env vars: `MODKIT_SLOT`, `MODKIT_RUN`, `MODKIT_TESTING_CONFIG`.
 
 - `game_ctl.py --slot N pair NAME LEVEL,X,Y [--light 12] [--settle 3] [--key g]`: runs `cheat stat item_lightradius,<light>`
   (`--light 0` skips it; the radius stays raised for the rest of the game session, so use `--light 0` when lighting is what
-  you judge), `cheat goto LEVEL,X,Y`, waits, shoots HD, presses `g`, shoots legacy, presses `g` back, and saves
+  you judge), `goto LEVEL,X,Y`, waits, shoots HD, presses `g`, shoots legacy, presses `g` back, and saves
   HD (left) | legacy (right) as `<runs.dir>/<run>/screenshots/NAME.png`. The window is found again by PID before every shot
   and key. The legacy toggle is pressed back even when a shot fails. Prints the path and the HD-to-legacy distance beside the noise
   between two HD shots; warns and exits 1 when the shots are identical (within the larger of 0.5 and 3x the noise: the
