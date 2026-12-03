@@ -16,10 +16,10 @@ picks how it follows the loader. Both options are workable; they differ in what 
 |---|---|
 | Rolling latest official release (betas included) | Every new release must be requalified before the mod calls it verified, and a passing record for an older release is history. Players get loader fixes sooner. Hook addresses and service sizes can change under the mod. If the newest loader stops working with the game, the combination is incompatible until the mod or the loader is fixed |
 | Pinned release | Hook addresses, service sizes and test results stay stable, and one record covers the shipped combination. Fixes in later loader releases are missed, and moving the pin takes a deliberate bump and a requalification |
-| Supported series (`catalog.loader_series`, [release.md](release.md), "Loader series") | The release accepts any patch of one major.minor (1.4.x, prereleases included) and needs no new release per loader patch. Plugins must find their hooks by signature and refuse at load what they cannot use (the `d2r-engine` skill). Only the tested patches are verified |
+| Supported series (`catalog.loader_series`, [release.md](release.md), "Loader series") | The release accepts any patch of one major.minor (1.4.x, prereleases included) and needs no new release per loader patch. Plugins must find their hooks by signature and refuse at load what they cannot use (the `d2r-engine` skill). Only the tested builds are verified. It is what a release accepts; the rolling or pinned choice above still decides what you test |
 
 Whichever you choose, a passing record qualifies only the exact release tested: a newer version number inherits
-nothing. Keep four things apart: the **supported series** (what the release accepts), the **tested patches** (these
+nothing. Keep four things apart: the **supported series** (what the release accepts), the **tested builds** (these
 records), the **build-time SDK pin** (what the plugins compile against) and the **runtime safety gates** (the plugins'
 image and ABI checks at load). A combination stays "selected, pending qualification" until a run passes. The game build is part of the
 claim too. Steam and Wine are untested here: a Steam build has been seen running the same program image under another
