@@ -135,6 +135,8 @@ The SDK is newer than this loader (the release notes pair loader 1.3.1 with SDK 
 | Steam and Battle.net builds | Steam's 3.3 build 94995 ran the **same unpacked image** (PE timestamp `0x6ab3782c`) as Battle.net's 93847. The packed `D2R.exe` files differ on disk, so file hashes and build numbers differ |
 | What a plugin checks | The image itself: the PE `TimeDateStamp` of `context->exeBase` (plus the entry bytes of every hook). That is the real "same code" test. `context->buildVersion` / `buildName` are labels for the log |
 | `context->buildVersion` | e.g. `3.3.94995` on Steam. Print it in your log and status command: it is the first thing to read in a player's log |
+| **Declare the loader as a series (major.minor), never one patch**, in release requirements | `catalog.loader_series = ["1.4"]` accepts any 1.4.x, prereleases included ([docs/release.md](../docs/release.md), "Loader series"). A tested build is evidence, not a requirement. The plugin's own image and ABI checks at load stay the safety gate |
+| Loader 1.4.0-beta identity | `D2RLoader.exe` and `D2RCore.dll` both report ProductVersion `1.4.0-beta`; `D2RLoader.exe` has PE timestamp `0x6b0f6e7a`. On 1.3.1-beta it carried the game image's own stamp `0x6ab3782c` (above); on 1.4 it does not, so an image guard must read the game image, not the loader's. Observed in the test slots, 2026-12. The loader's own PE timestamp changes with each loader build, so do not pin it in a release config |
 
 ## Files D2RLoader keeps
 
