@@ -38,6 +38,16 @@ target_compile_features(plugin_common PUBLIC cxx_std_20)
 if(MSVC)
 	target_compile_options(plugin_common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive- /EHsc /utf-8>)
 	set_property(TARGET plugin_common PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")  # static CRT, as the plugins
+	# Reproducible DLLs, passed on to every plugin that links this library: /Brepro swaps the PE and object timestamps for
+	# content hashes, /d1trimfile cuts the project and toolkit checkout paths off __FILE__.
+	# shortcut: a PluginSDK or source folder outside both roots keeps its full path; add its root here if one appears.
+	target_compile_options(plugin_common PUBLIC $<$<COMPILE_LANGUAGE:CXX>:/Brepro>)
+	foreach(_root "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_LIST_DIR}/../..")
+		get_filename_component(_root "${_root}" ABSOLUTE)
+		file(TO_NATIVE_PATH "${_root}" _root)  # no trailing "\": it would escape the option list's ";"
+		target_compile_options(plugin_common PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:/d1trimfile:${_root}>")
+	endforeach()
+	target_link_options(plugin_common INTERFACE /Brepro)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
