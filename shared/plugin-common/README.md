@@ -41,7 +41,8 @@ PluginSDK (`third_party/PluginSDK`) unless your project added one before; pass `
 another copy. Build your plugin with the static CRT (`MultiThreaded`), as the library does.
 
 Builds are reproducible: linking `plugin_common` adds `/Brepro` (no timestamps) and `/d1trimfile` for your project's top
-folder and the toolkit, so one commit gives byte-identical DLLs from any checkout path and `__FILE__` is relative.
+folder and the toolkit, so one commit gives byte-identical Release DLLs from any checkout path (not a drive root) and
+`__FILE__` starts below that folder (`\srcile.cpp`).
 
 At load, in this order (see `plugin-template/src/plugin.cpp`):
 
