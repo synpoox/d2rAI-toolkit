@@ -40,6 +40,10 @@ That brings the include path, the PluginSDK (`D2RLPlugin::D2RLPlugin`) and C++20
 PluginSDK (`third_party/PluginSDK`) unless your project added one before; pass `-DPLUGIN_COMMON_SDK_DIR=<dir>` to use
 another copy. Build your plugin with the static CRT (`MultiThreaded`), as the library does.
 
+Builds are reproducible: linking `plugin_common` adds `/Brepro` (no timestamps) and `/d1trimfile` for your project's top
+folder and the toolkit, so one commit gives byte-identical Release DLLs from any checkout path (not a drive root) and
+`__FILE__` starts below that folder (`\src\file.cpp`).
+
 At load, in this order (see `plugin-template/src/plugin.cpp`):
 
 ```cpp

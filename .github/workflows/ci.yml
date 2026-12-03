@@ -29,3 +29,15 @@ jobs:
           python -m tools.context_benchmark
       - name: Public-release scan (e-mails, IPs, user paths, keys, PNG metadata)
         run: python tools/check_public.py --history
+
+  reproducible-plugins:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PluginSDK
+        run: git submodule update --init third_party/PluginSDK
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Two checkout paths give one DLL (MSVC)
+        run: python -m unittest -v tests.test_reproducible_plugins
