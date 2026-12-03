@@ -47,8 +47,8 @@ class Pure(unittest.TestCase):
             ch.parse_warp("189,5")
         with self.assertRaises(GameCtlError):
             ch.parse_warp("a,b,c")
-        self.assertEqual(ch.goto_line(189, 1, 2), "cheat goto 189,1,2")
-        self.assertEqual(ch.goto_line(189), "cheat goto 189")
+        self.assertEqual(ch.goto_line(189, 1, 2), "goto 189,1,2")
+        self.assertEqual(ch.goto_line(189), "goto 189")
 
     def test_position_diff(self):
         self.assertEqual(ch.position_diff((10, 10), (13, 14)), (True, 3, 4, 5.0))
@@ -113,7 +113,7 @@ class Flows(unittest.TestCase):
             path, same = ch.pair(g, "x", "189,20222,10162", d, sleep=lambda s: None, log=lambda *a: None)
             self.assertFalse(same)
             self.assertTrue(Path(path).is_file())
-            self.assertEqual(g.lines, ["cheat stat item_lightradius,12", "cheat goto 189,20222,10162"])
+            self.assertEqual(g.lines, ["cheat stat item_lightradius,12", "goto 189,20222,10162"])
             self.assertEqual(g.keys, ["g", "g"])
             logs = []
             _, same = ch.pair(FakeGame([hd, hd, hd]), "y", "189", d, 0, sleep=lambda s: None, log=logs.append)

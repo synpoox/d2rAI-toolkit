@@ -1,7 +1,8 @@
 # Cheat commands: setting up an in-game test fast
 
-D2RLoader's in-game console takes every cheat below as `cheat <command> <arguments>`, after `debug_mode` turns cheats
-on. Use them to set up a test (spawn the item, the monster, the level, the stats) instead of playing to the spot: an
+D2RLoader's in-game console takes every cheat below as `cheat <command> <arguments>`, after `debug_mode` turns debug
+on (`debug mode` runs `debug` with the argument `mode` and toggles it, so it can turn debug off). `goto` is the exception: type it bare (`goto 2`, `goto Blood Moor`); `cheat goto` replies
+`Use: goto <level>[,<x>][,<y>]` and does nothing. `nogethit` and `speedup` are unknown commands. Loader 1.3.1 used `cheat goto`. Use them to set up a test (spawn the item, the monster, the level, the stats) instead of playing to the spot: an
 agent drives the console far more reliably than clicks and movement ([testing.md](../docs/testing.md), "Controlling
 the game").
 
@@ -31,12 +32,12 @@ the game").
   (the SDK's `getCursorItem` needs a plugin; not built). A held item turning cells tinted is not a mod bug.
 - To pick up a ground item, hold Alt so the item labels show, then click the label.
 - Escape twice saves and exits to the character screen.
-- **Warp to an exact spot:** `cheat goto <levelId>,<x>,<y>` takes absolute world subtile coordinates, not
+- **Warp to an exact spot:** `goto <levelId>,<x>,<y>` takes absolute world subtile coordinates, not
   level-relative ones. `x = OffsetX*5 + tileX*5 + 2`, `y = OffsetY*5 + tileY*5 + 2`, where `OffsetX`/`OffsetY` are the
   level's row (by `Id`) in the mod's built `levels.txt` (`out/data/global/excel/`) and `tileX`/`tileY` is the DS1 tile
   (a tile in a coverage PNG). The `+2` lands mid-tile. Example: level 144, a mod-added level whose levels.txt row has fixed OffsetX 3000,
-  OffsetY 2550: tile (109,75) is `cheat goto 144,15547,13127`. The rule holds for any level with fixed offsets in the table; a
-  randomly placed level's origin isn't in the table. `cheat goto <levelId>` alone lands at the level's entry.
+  OffsetY 2550: tile (109,75) is `goto 144,15547,13127`. The rule holds for any level with fixed offsets in the table; a
+  randomly placed level's origin isn't in the table. `goto <levelId>` alone lands at the level's entry.
   From an HD preset position (10 units per tile): `x = OffsetX*5 + hdX/2`, `y = OffsetY*5 + hdZ/2`. A map with several
   DS1 variants rolls one per game, so a spot only lands where intended if that variant loaded.
 
@@ -90,11 +91,11 @@ The ones tests use. All 157, one grep away: [cheat-commands-all.md](cheat-comman
 | `skillpoints` | `<amount>` | Grants unspent skill points when amount is positive. |
 | `resetskills` | `—` | Calls the native player skill reset helper. |
 | `save` | `<anything>` | Saves all players when any non-empty argument is supplied. |
-| `nogethit` | `<0\|1>` | Toggles the raw no-get-hit reaction debug flag. |
+| `nogethit` | `<0\|1>` | Toggles the raw no-get-hit reaction debug flag. Unavailable. |
 | `quests` | `—` | Completes quest progress through Act 5 Quest 6 for the current difficulty. |
 | `level` | `<level>` | Raises the player up to the class-clamped level through level-up side effects. |
 | `god` | `[0\|1]` | Sets player no-damage, stamina cheat, and mana cheat; no argument toggles. |
-| `speedup` | `<amount>` | Sets VelocityPercent, AttackRate, and FasterCastRate to amount. |
+| `speedup` | `<amount>` | Sets VelocityPercent, AttackRate, and FasterCastRate to amount. Unavailable. |
 | `itemgridclear` | `[bodyLocation]` | Removes inventory-mode 0 items, optionally filtered by body location. |
 | `killmonster` | `—` | Finds a nearby monster and kills it. |
 | `shrine` | `<id> [@ <x>,<y>]` | Spawns object id 86, maps/clamps shrine type, and attaches Shrines.txt data. |

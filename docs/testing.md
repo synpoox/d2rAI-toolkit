@@ -12,7 +12,7 @@ runs. Everything that needs Windows is behind a function, so the scripts also im
 | `testing/game_ctl.py` | Starts and stops the game in a slot, takes screenshots, sends keys, clicks and console lines. |
 | `testing/game_checks.py` | Runs named in-game checks and writes the results and screenshots. |
 | `testing/release_install.py` | Puts the **published** release into a slot, the way a player gets it. |
-| `testing/warps.py` | Makes `cheat goto` lines for a level's DS1 reference spots, or a markdown doc for a list of levels. |
+| `testing/warps.py` | Makes `goto` lines for a level's DS1 reference spots, or a markdown doc for a list of levels. |
 | `testing/force_ds1.py` | Test-only: pins a level to one DS1 variant in a slot's installed `lvlprest.txt`. |
 | `testing/unit_probe.py` | Reads the client's units (monsters, missiles) from the game running in a slot, read-only; see [Reading units](#reading-units-unit_probe). |
 | `testing/example_checks.py` | Five example checks. Copy it and make your own. |
@@ -295,7 +295,7 @@ the defaults are:
 | 8 | `idx_cmd_seq` | tools | Command counter. The tools write the command text, then increase this by one. |
 | 9 | `idx_cmd_ack` | plugin | The plugin sets this to the `cmd_seq` value it has handled. |
 | 10 | `idx_cmd_result` | plugin | Result of that command: 1 = handled by the console. |
-| (11, 12, 13) | `idx_player_x`, `idx_player_y`, `idx_player_level` | plugin | **Optional**, suggested indexes 11, 12, 13; the config default is `-1` = not offered. The player's position in world subtiles (the same ones `cheat goto` takes) and the level id, refreshed by the plugin at least every 100 ms while a game runs. A position of (0, 0) means "not written yet". `game_ctl.py moved` reads them and refuses (exit 2) without them; a level change during the action also stops it. |
+| (11, 12, 13) | `idx_player_x`, `idx_player_y`, `idx_player_level` | plugin | **Optional**, suggested indexes 11, 12, 13; the config default is `-1` = not offered. The player's position in world subtiles (the same ones `goto` takes) and the level id, refreshed by the plugin at least every 100 ms while a game runs. A position of (0, 0) means "not written yet". `game_ctl.py moved` reads them and refuses (exit 2) without them; a level change during the action also stops it. |
 
 At byte `harness.command_offset` (default 64) is the command text: UTF-8, ending with a zero byte, at most
 `harness.command_max` (default 500) bytes. The block must be big enough: `command_offset + command_max + 1` must fit in
@@ -373,7 +373,7 @@ Options of `run`: `--slot N` (or `MODKIT_SLOT`), `--run-id ID` (default `MODKIT_
 `--keep` (leave the game running at the end), `--stop-on-fail`. Global options, given *before* `run` or `list`: `--config FILE`, `--module NAME` and
 `--path DIR` (add a check module or a folder to find it in). Checks run in the order they were registered, each once.
 
-**The `leaves-town` tag.** A check that warps the character out of town (for example `cheat goto`) is tagged
+**The `leaves-town` tag.** A check that warps the character out of town (for example `goto`) is tagged
 `leaves-town` (`d2r_only.LEAVES_TOWN`) next to `game`. Run those only on a slot you locked for out-of-town checks, never
 under a starting-town-only rule. `testing/d2r_only.py` (Terror Zone, Herald and Colossal portal checks) has such
 checks; its pixel threshold is calibrated on build 93847 at a 1920x1080 client, default brightness, HDR off.
@@ -630,7 +630,7 @@ What went wrong in real test runs.
   `game_ctl cursor` before each click (it prints held, empty or unknown); a shot never proves an empty cursor. An unidentified item cannot be equipped: `cheat idall`.
 - **`cheat item` and `cheat gold` do not work** as the item or gold source. Use `cheat spawn <code>,inv 0` and
   `cheat uniques <row>`, with codes and rows from the installed mod's built tables
-  ([cheat-commands.md](../knowledge/cheat-commands.md)). Turn cheats on with `debug_mode` first.
+  ([cheat-commands.md](../knowledge/cheat-commands.md)). Turn debug on with `debug_mode` first (`debug mode` toggles it, so it can turn it off); `goto` is typed without the `cheat` prefix.
 - **Wait for conditions, not for time.** Prefer a log event or a screen change to a fixed sleep. Take the screenshot
   before the assertion.
 - **`--no-validate` is debt.** An install or build that skips the validator does not prove the validator is clean.

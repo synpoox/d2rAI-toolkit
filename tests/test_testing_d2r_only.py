@@ -117,7 +117,7 @@ class InGame(unittest.TestCase):
         ctx = FakeCtx(g)
         seen = d.scan_zones(ctx, [5, 6], settle=0, sleep=lambda s: None, client=None)
         self.assertEqual(seen, {5: 0, 6: 0})
-        self.assertEqual(g.lines, ["debug_mode", "cheat goto 5", "cheat goto 6"])
+        self.assertEqual(g.lines, ["debug_mode", "goto 5", "goto 6"])
         self.assertEqual(g.keys, ["tab"])
         d.assert_none_lit(seen)
         control = d.herald_control(ctx, 5, settle=0, sleep=lambda s: None, client=None)
@@ -126,8 +126,8 @@ class InGame(unittest.TestCase):
 
     def test_refused_goto_fails(self):
         calm = solid((20, 20, 20))
-        ctx = FakeCtx(FakeGame([calm, calm], refuse=["cheat goto 6"]))
-        with self.assertRaisesRegex(AssertionError, "cheat goto 6 not handled"):
+        ctx = FakeCtx(FakeGame([calm, calm], refuse=["goto 6"]))
+        with self.assertRaisesRegex(AssertionError, "goto 6 not handled"):
             d.scan_zones(ctx, [5, 6], settle=0, sleep=lambda s: None, client=None)
 
     def test_refused_heraldspawn_fails(self):
