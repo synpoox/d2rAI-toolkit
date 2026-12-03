@@ -412,8 +412,10 @@ def catalog_manifest(cfg: dict, version: str, files: list, archive_path: Path, d
         "empty_dirs": list(dirs),
         "compatibility": {
             "game_builds": game_builds,
-            "loader_versions": list(cat["loader_versions"] or [cfg["d2rloader"]["version"]]),
-            "loader_builds": loader_builds(cfg),
+            # launcher #313: a series accepts any loader patch, so no exact version or loader hash is pinned
+            **({"loader_series": list(cat["loader_series"])} if cat["loader_series"] else {
+                "loader_versions": list(cat["loader_versions"] or [cfg["d2rloader"]["version"]]),
+                "loader_builds": loader_builds(cfg)}),
             "required_settings": [setting(s) for s in cat["required_settings"]],
         },
         "saves": saves,
@@ -1101,8 +1103,18 @@ def catalog_problems(man: dict, feed: dict = None, man_bytes: bytes = None, arch
         bad += whole
 
     c = man.get("compatibility") or {}
-    if set(c) != {"game_builds", "loader_versions", "loader_builds", "required_settings"}:
+    if set(c) not in ({"game_builds", "loader_versions", "loader_builds", "required_settings"},
+                      {"game_builds", "loader_series", "required_settings"}):
         add(f"compatibility keys {sorted(c)}")
+    if "loader_series" in c:
+        series = c["loader_series"]
+        if not isinstance(series, list) or not series:
+            add("compatibility.loader_series is empty")
+        else:
+            bad += [f"loader series {s!r} is not MAJOR.MINOR" for s in series
+                    if not (isinstance(s, str) and release_config.SERIES_RE.fullmatch(s))]
+            if len({str(s) for s in series}) != len(series):
+                add("compatibility.loader_series lists a series twice")
     if not c.get("game_builds"):
         add("compatibility.game_builds is empty")
     for i, g in enumerate(c.get("game_builds") or []):
@@ -1118,7 +1130,7 @@ def catalog_problems(man: dict, feed: dict = None, man_bytes: bytes = None, arch
         v = verification_problem(where, g.get("size"), g.get("sha256"))
         if v:
             add(v)
-    if not c.get("loader_versions"):
+    if "loader_series" not in c and not c.get("loader_versions"):
         add("compatibility.loader_versions is empty")
     bad += [f"loader version {v!r} is not MAJOR.MINOR.PATCH[-prerelease]" for v in c.get("loader_versions") or []
             if not SEMVER_RE.fullmatch(str(v))]
@@ -1217,7 +1229,7 @@ def catalog_inputs(cfg: dict, version: str, game_exe=None, notes_file=None) -> t
     if cat.get("header_image") and header_image_problem(cat["header_image"]):
         problems.append(f"catalog.header_image: {header_image_problem(cat['header_image'])}")
     loaders = cat["loader_files"]
-    if not loaders:
+    if not loaders and not cat["loader_series"]:  # a series pins no loader file (launcher #313)
         problems.append("schema 3 needs the official D2RLoader files to pin: catalog.loader_files")
     problems += [f"catalog.loader_files: no file at {e.get('path')!r}" for e in loaders
                  if not Path(str(e.get("path") or "-")).is_file()]
@@ -1289,7 +1301,7 @@ def release_notes(cfg: dict, version: str, archive_name_: str) -> str:
     mod = cfg["mod"]
     return NOTES.format(
         name=mod["name"], folder=mod["folder"], version=version, build=cfg["game"]["build"], d2rver=cfg["game"]["version"],
-        loader=cfg["d2rloader"]["version"], loader_url=cfg["d2rloader"]["url"], exe=cfg["downloader"]["exe_name"],
+        loader=release_config.loader_label(cfg), loader_url=cfg["d2rloader"]["url"], exe=cfg["downloader"]["exe_name"],
         site=cfg["site"]["url"], unpack=UNPACK_7Z.format(archive=archive_name_, folder=mod["folder"]))
 
 
@@ -1340,7 +1352,8 @@ def nexus_install_text(cfg: dict, version: str, plugin: bool) -> str:
     head = f"{mod['name']} {version} for Diablo II: Resurrected"
     text = NEXUS_INSTALL.format(
         head=head, rule="=" * len(head), d2rver=cfg["game"]["version"], build=cfg["game"]["build"], folder=mod["folder"],
-        loader_line=(LOADER_NEEDED if plugin else LOADER_OPTIONAL).format(loader=loader["version"], loader_url=loader["url"]),
+        loader_line=(LOADER_NEEDED if plugin else LOADER_OPTIONAL).format(loader=release_config.loader_label(cfg),
+                                                                          loader_url=loader["url"]),
         start=(START_LOADER if plugin else START_PLAIN).format(folder=mod["folder"]))
     return text.replace("\n", "\r\n")
 

@@ -248,8 +248,12 @@ preserve = ["d2rloader/config/d2rloader.toml", "d2rloader/config/filter.json"]  
 product_id = "mymod"               # stable machine ID, never changes
 upcoming = []                      # other product IDs the feed lists as upcoming
 required_settings = [{file = "d2rloader/config/d2rloader.toml", key = "d2rcore.save_format.mode", value = "extended"}]
-loader_files = [{path = "<D2R folder>/D2RLoader.exe"}]   # the official loader, pinned by sha256 (version = d2rloader.version)
+loader_series = ["1.4"]            # the D2RLoader series the release supports: every 1.4.x patch and prerelease
 ```
+
+`loader_series` is the [loader-series contract](#loader-series) the launcher reads from the release after 0.2.0
+(launcher #313). Older releases pinned exact versions instead: `loader_versions` and `loader_files` (or
+`stage.loader_from_game`), which `loader_series` replaces.
 
 The launcher's feed URL is then `https://github.com/<repos.github>/releases/latest/download/feed.json`, unless the
 products share one feed ([Shared catalog feed](#shared-catalog-feed)).
@@ -293,7 +297,8 @@ A version that is public never changes. To fix a published release, package a ne
 
 - The manifest: every file of the 7z is `managed`, except `package.preserve`, which are `shipped_default`;
   `install_root` is `mods/<folder>`; `compatibility.game_builds` holds the exe's size and sha256;
-  `compatibility.loader_builds` pins each `catalog.loader_files` entry (the official D2RLoader files, e.g.
+  `compatibility.loader_series` lists `catalog.loader_series`; without it (exact pins), `loader_versions` and
+  `compatibility.loader_builds`, which pins each `catalog.loader_files` entry (the official D2RLoader files, e.g.
   `[{path = "<D2R folder>/D2RLoader.exe"}]`) by version, size and sha256; `required_settings`
   and `saves` come from `[catalog]`. There is no loader installer pin: the launcher links to the D2RLoader download page.
 - `previous_default_sha256` (launcher #134): each `shipped_default` lists the sha256 values earlier releases shipped
@@ -440,6 +445,30 @@ paths = ["MyMod.mpq/data/hd/env/act1/*"]          # anything else is a glob; * a
   A pack run reads the folder it is given in place (with `release/stage.py`, its `.stage-mod/` copy), so peak use
   is one unpacked copy plus the new packs and, with `packs.complete_archive`, the complete 7z; only `--nexus` adds the
   `dist/stage/` copy back. Nothing outside `dist/` is written, so a project's build caches are untouched.
+
+### Loader series
+
+A release declares the D2RLoader **series** it supports (`catalog.loader_series = ["1.4"]`), not exact patches. The
+launcher accepts any `MAJOR.MINOR.PATCH[-prerelease]` loader of a listed series (1.4.0-beta, 1.4.0, 1.4.7) and refuses
+others (1.3.1-beta, 1.5.0) or invalid versions. Players install and update D2RLoader themselves from the official page,
+and a new loader patch needs no new release and no config change. The manifest carries no exact loader version,
+loader hash or download data. The contract and the shared fixtures (`tests/fixtures/launcher-loader-series/`) are the
+launcher's `docs/specs/release-manifest.md`, "Loader series".
+
+Four separate things, not to be mixed:
+
+- **Supported series** (`loader_series`): what the publisher promises, checked by the launcher before Play.
+- **Tested builds**: the loader builds the release was actually run on. Name them in the release notes
+  ("tested on 1.4.0-beta"); they are evidence, not a requirement.
+- **Build-time SDK pins**: the PluginSDK and ABI the plugins are compiled against (the plugin template's pin). They stay
+  exact.
+- **Runtime safety gates**: a plugin's own image and ABI checks at load (the `d2r-engine` skill). They still refuse an
+  incompatible loader or game image on any patch of the series.
+
+Rollout: launchers up to 0.2.0 refuse the unknown field and keep that product's last valid release. Set
+`min_launcher_version` to the first launcher release that reads `loader_series` before publishing one. Published
+releases keep their exact pins. `loader_series` cannot be combined with `loader_versions`, `loader_files` or
+`stage.loader_from_game`: the config check refuses that.
 
 ## Companion plugins
 
