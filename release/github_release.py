@@ -252,11 +252,13 @@ def launcher_validation(manifest: Path, feed: Path, archives=(), reused=()) -> l
 
 
 def assets_body(cfg: dict, man: dict, archive: str) -> str:
-    builds = ", ".join(g["build"] for g in man["compatibility"]["game_builds"])
+    c = man["compatibility"]
+    builds = ", ".join(g["build"] for g in c["game_builds"])
+    loaders = [f"{s}.x" for s in c["loader_series"]] if "loader_series" in c else c["loader_versions"]
     manual = f", or unpack `{archive}` into your D2R `mods` folder" if archive else ""  # a pack-only release: launcher only
     return (f"{man['release_notes'].strip()}\n\n**Install or update:** in the Resurrected launcher{manual}."
             f"\n\nNeeds Diablo II: Resurrected {builds} and D2RLoader "
-            f"{', '.join(man['compatibility']['loader_versions'])} (https://d2rloader.net/download.html).\n")
+            f"{', '.join(loaders)} (https://d2rloader.net/download.html).\n")
 
 
 def gh_runner(args):

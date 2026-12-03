@@ -63,6 +63,8 @@ DEFAULTS = {
     "catalog": {                      # schema 3 for the Resurrected launcher (package_release.py); off while product_id is ""
         "product_id": "",             # stable machine ID, e.g. "mymod"; release_id is <product_id>-<version>
         "min_launcher_version": "0.1.0",
+        "loader_series": [],          # supported D2RLoader MAJOR.MINOR series, e.g. ["1.4"]: any patch or prerelease;
+                                      # replaces loader_versions and loader_files (launcher #313)
         "loader_versions": [],        # allowed D2RLoader versions; [] = [d2rloader.version]
         "loader_files": [],           # [{path, version}]: the official D2RLoader files to pin by sha256 (version = d2rloader.version)
         "required_settings": [],      # [{file, key, value}]; file must be in package.preserve (shipped_default)
@@ -247,6 +249,7 @@ def validate(cfg: dict, where="config"):
                               "launcher's self-update); keep the feed in another repository")
     elif cat["feed_repo"] or cat["feed_tag"]:
         raise ConfigError(f"{where}: catalog.feed_repo and catalog.feed_tag need catalog.feed_url (the launchers' feed URL)")
+    check_loader_series(cfg, where)
     check_packs(cfg, where)
     check_fragments(cfg["repos"]["fragments"], cfg["repos"]["changelog"], where)
     for p in cfg["stage"]["plugins"]:
@@ -257,6 +260,32 @@ def validate(cfg: dict, where="config"):
             re.compile(pat)
         except re.error as e:
             raise ConfigError(f"{where}: package.forbidden has a bad regular expression {pat!r}: {e}")
+
+
+SERIES_RE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")  # canonical MAJOR.MINOR: "1.4", not "1.04" or "1.4.0"
+
+
+def check_loader_series(cfg: dict, where="config"):
+    """catalog.loader_series: unique canonical MAJOR.MINOR, and none of the exact-version pins it replaces."""
+    series = cfg["catalog"]["loader_series"]
+    if series == []:
+        return
+    if not isinstance(series, list) or not all(isinstance(s, str) and SERIES_RE.fullmatch(s) for s in series):
+        raise ConfigError(f"{where}: catalog.loader_series {series!r} must be a list of MAJOR.MINOR like [\"1.4\"]")
+    if len(set(series)) != len(series):
+        raise ConfigError(f"{where}: catalog.loader_series {series!r} lists a series twice")
+    for key, on in (("catalog.loader_versions", cfg["catalog"]["loader_versions"]),
+                    ("catalog.loader_files", cfg["catalog"]["loader_files"]),
+                    ("stage.loader_from_game", cfg["stage"]["loader_from_game"])):
+        if on:
+            raise ConfigError(f"{where}: catalog.loader_series replaces {key}: remove it (any patch of the series is "
+                              "accepted, so no exact version or loader hash is pinned)")
+
+
+def loader_label(cfg: dict) -> str:
+    """The D2RLoader a release needs, for player text: "1.4.x" per series, else [d2rloader] version."""
+    series = cfg["catalog"]["loader_series"]
+    return " or ".join(f"{s}.x" for s in series) if series else str(cfg["d2rloader"]["version"])
 
 
 def get(cfg: dict, dotted: str, default=None):
