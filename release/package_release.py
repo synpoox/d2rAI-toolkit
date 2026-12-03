@@ -1301,7 +1301,7 @@ def release_notes(cfg: dict, version: str, archive_name_: str) -> str:
     mod = cfg["mod"]
     return NOTES.format(
         name=mod["name"], folder=mod["folder"], version=version, build=cfg["game"]["build"], d2rver=cfg["game"]["version"],
-        loader=release_config.loader_label(cfg), loader_url=cfg["d2rloader"]["url"], exe=cfg["downloader"]["exe_name"],
+        loader=cfg["d2rloader"]["version"], loader_url=cfg["d2rloader"]["url"], exe=cfg["downloader"]["exe_name"],
         site=cfg["site"]["url"], unpack=UNPACK_7Z.format(archive=archive_name_, folder=mod["folder"]))
 
 

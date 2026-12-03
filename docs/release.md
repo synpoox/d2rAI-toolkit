@@ -470,6 +470,9 @@ Rollout: launchers up to 0.2.0 refuse the unknown field and keep that product's 
 releases keep their exact pins. `loader_series` cannot be combined with `loader_versions`, `loader_files` or
 `stage.loader_from_game`: the config check refuses that.
 
+The series is the launcher's: the downloader and its release-page and NOTES text still name the exact
+`[d2rloader] version`, which the downloader checks as before. Keep it at the tested build.
+
 ## Companion plugins
 
 A mod can ship community plugins next to its own (a loot filter, a stash search). `release/companions.py` fetches them

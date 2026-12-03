@@ -262,13 +262,13 @@ def validate(cfg: dict, where="config"):
             raise ConfigError(f"{where}: package.forbidden has a bad regular expression {pat!r}: {e}")
 
 
-SERIES_RE = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")  # canonical MAJOR.MINOR: "1.4", not "1.04" or "1.4.0"
+SERIES_RE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")  # canonical MAJOR.MINOR: "1.4", not "1.04" or "1.4.0"
 
 
 def check_loader_series(cfg: dict, where="config"):
     """catalog.loader_series: unique canonical MAJOR.MINOR, and none of the exact-version pins it replaces."""
     series = cfg["catalog"]["loader_series"]
-    if not series:
+    if series == []:
         return
     if not isinstance(series, list) or not all(isinstance(s, str) and SERIES_RE.fullmatch(s) for s in series):
         raise ConfigError(f"{where}: catalog.loader_series {series!r} must be a list of MAJOR.MINOR like [\"1.4\"]")

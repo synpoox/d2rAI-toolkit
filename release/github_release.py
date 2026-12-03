@@ -47,7 +47,7 @@ def changelog_section(text: str, version: str) -> str:
 
 def release_body(cfg: dict, version: str, section: str, downloader_version="", docs_base="") -> str:
     """The changelog section plus the install links. Relative links into docs/ become absolute (release pages have none)."""
-    site, mod, game = cfg["site"]["url"], cfg["mod"], cfg["game"]
+    site, mod, game, loader = cfg["site"]["url"], cfg["mod"], cfg["game"], cfg["d2rloader"]
     if docs_base:
         section = section.replace("](docs/", f"]({docs_base}")
     exe = cfg["downloader"]["exe_name"]
@@ -58,7 +58,7 @@ def release_body(cfg: dict, version: str, section: str, downloader_version="", d
     archive = f"{mod['folder']}-{version}.7z"
     lines = [section, "", line, "",
              f"**Manual install:** [{archive}]({site}releases/{version}/{archive}), unpacked into your D2R `mods` folder.", "",
-             f"Needs Diablo II: Resurrected build {game['build']} and D2RLoader {release_config.loader_label(cfg)}."]
+             f"Needs Diablo II: Resurrected build {game['build']} and D2RLoader {loader['version']}."]
     return "\n".join(lines) + "\n"
 
 
