@@ -42,7 +42,7 @@ another copy. Build your plugin with the static CRT (`MultiThreaded`), as the li
 
 Builds are reproducible: linking `plugin_common` adds `/Brepro` (no timestamps) and `/d1trimfile` for your project's top
 folder and the toolkit, so one commit gives byte-identical Release DLLs from any checkout path (not a drive root) and
-`__FILE__` starts below that folder (`\srcile.cpp`).
+`__FILE__` starts below that folder (`\src\file.cpp`).
 
 At load, in this order (see `plugin-template/src/plugin.cpp`):
 
