@@ -20,7 +20,8 @@ JSON `patches/`, `assets/` and `files/data/` for already-prepared files. Keep th
 Explicitly add the string `namespace` if needed; see [string namespaces](../knowledge/strings.md#d2rloader-namespaces-alternative-not-used-by-the-port) for valid
 characters and installed metadata. Use `extendedSaves` only for explicitly supported saves, e.g. wider
 stat/item IDs or more than 30 class skills. `modkit build` rebuilds `out/data` from pristine data and writes
-`out/validation.md`. `modkit install` writes `<game>/mods/<Name>/` including modinfo and loader metadata.
+`out/validation.md`. A value outside D2R's allowed list that the mod's plugin implements is declared in `mod.json`
+`pluginValues` (`{"skills.ItemTarget": ["5"]}`) and reported as "need a plugin"; undeclared values stay errors. `modkit install` writes `<game>/mods/<Name>/` including modinfo and loader metadata.
 For the agent's install and restore procedure see [slot commands](testing.md#slot-commands-for-a-lane).
 
 ## Running a project
