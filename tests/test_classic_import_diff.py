@@ -146,6 +146,26 @@ class GateTests(unittest.TestCase):
         mod = ids.Table.of(["Name", "x"], [["A", "1"], ["A#2", "2"], ["A", "3"]])
         self.assertEqual(diff.pairs("t", src, mod, None, {})[2:], [("A#3", None, ["A", "3"])])
 
+    def test_a_replaced_group_allows_only_the_sources_rows(self):  # #2754
+        self.write("src", "monequip", table("monster | level", "skeleton | 1", "skeleton | 2"))
+        self.write("d2r", "monequip", table("monster | level", "skeleton | 1", "skeleton | 2", "skeleton | 3"))
+        self.write("mod", "monequip", table("monster | level", "skeleton | 1", "skeleton | 2", "skeleton | 3"))
+        self.assertTrue(self.gate().ok)  # pair: D2R's third row is kept
+        report = self.gate(tables_json={"monequip": {"repeats": "replace group"}})
+        self.assertEqual(report.open(), [("monequip.skeleton#3.*", "", "row added")])
+
+    def test_a_repeat_of_a_d2r_only_key_in_a_merged_table_is_open(self):  # #2754
+        self.write("src", "objtype", table("Name | Token", "A | 1"))
+        self.write("d2r", "objtype", table("Name | Token", "A | 1", "D | 2"))
+        self.write("mod", "objtype", table("Name | Token", "A | 1", "D | 2", "D | 3"))
+        self.assertEqual(self.gate().open(), [("objtype.D#2.*", "", "row added")])
+
+    def test_a_literal_hash_key_in_d2rs_table_does_not_cover_an_added_row(self):  # #2754
+        self.write("src", "objtype", table("Name | Token", "A | 1"))
+        self.write("d2r", "objtype", table("Name | Token", "A | 1", "A#2 | 2"))
+        self.write("mod", "objtype", table("Name | Token", "A | 1", "A | 3"))
+        self.assertEqual(self.gate().open(), [("objtype.A#2.*", "", "row added")])
+
     def test_an_unmerged_table_is_compared_with_d2rs_and_an_unshipped_one_is_a_deviation(self):
         self.write("src", "monstats", table("Id | Level", "fallen | 2"))
         self.write("d2r", "monstats", table("Id | Level", "fallen | 1"))
