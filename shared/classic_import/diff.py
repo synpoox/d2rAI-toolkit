@@ -68,12 +68,23 @@ def keyed(rows: list[list[str]], key: int = 0) -> dict[str, list[str]]:
     return out
 
 
+def counts(t: Table, row_ren: dict[str, str] | None = None) -> dict[str, int]:
+    """Rows of `t` by lower-case key (Excel's quote marks dropped), each name renamed by `row_ren`."""
+    out: dict[str, int] = {}
+    for r in t.rows:
+        name_ = r[t.key].replace('"', "")
+        k = (row_ren or {}).get(name_.lower(), name_).lower()
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
 def pairs(name: str, src: Table, mod: Table, ren: dict[str, dict[str, str]] | None, lists: dict[str, list[ids.Line]],
-          rows: str | list[str] = "name", by_row: tuple[str, ...] = (), list_paired: tuple[str, ...] = ()
-          ) -> list[tuple[str, list[str], list[str] | None]]:
+          rows: str | list[str] = "name", by_row: tuple[str, ...] = (), list_paired: tuple[str, ...] = (),
+          allowed: dict[str, int] | None = None) -> list[tuple[str, list[str] | None, list[str] | None]]:
     """(row label, source row, mod row or None) as the merge placed them: a `by_row` table row by row, a
     `list_paired` table with an id list by its list, a tables.json table by its `rows` (tables.row_keys), the rest by
-    key (renamed by `ren`)."""
+    key (renamed by `ren`). Keyed by key, a mod row past `allowed`'s count for its key (counts(); default the
+    source's) comes last, with no source row (#2754)."""
     if rows != "name":
         mod_rows = {k.lower(): r for k, r in zip(row_keys(mod, rows), mod.rows)}
         return [(k, pr, mod_rows.get(k.lower())) for k, pr in zip(row_keys(src, rows), src.rows)]
@@ -85,11 +96,17 @@ def pairs(name: str, src: Table, mod: Table, ren: dict[str, dict[str, str]] | No
                  else None) for p, k in zip(ids.ident(src.names()), src.records())]  # LEFT_OUT: no mod row
     row_ren = ren.get(name, {}) if ren else {}
     mod_rows = keyed(mod.rows, mod.key)
-    out = []
+    out, seen = [], {}
+    count = counts(src, row_ren) if allowed is None else allowed
     for k, pr in keyed(src.rows, src.key).items():
         name_ = pr[src.key].replace('"', "")
         repeat = k[len(name_):]  # "#n" on a repeated name
         out.append((name_ + repeat, pr, mod_rows.get(row_ren.get(name_.lower(), name_).lower() + repeat)))
+    for k, mr in mod_rows.items():  # a key `count` lacks is the mod's own row, not an extra copy of another row
+        name_ = mr[mod.key].replace('"', "")
+        n = seen[name_.lower()] = seen.get(name_.lower(), 0) + 1
+        if n > count.get(name_.lower(), n):
+            out.append((name_ + k[len(name_):], None, mr))  # keyed()'s label, as a deviation pattern names it
     return out
 
 
@@ -97,14 +114,17 @@ def compare(name: str, src: Table, mod: Table, ren: dict[str, dict[str, str]] | 
             lists: dict[str, list[ids.Line]] | None = None, rows: str | list[str] = "name", *,
             id_map: dict[str, dict[str, str]] | None = None, by_row: tuple[str, ...] = (),
             list_paired: tuple[str, ...] = (), fix_row: ids.FixRow | None = None, fix: Fix | None = None,
-            spell: ids.Spell = ids.spell, num_refs: dict[str, dict[str, str]] | None = None) -> Result:
-    """Deviations of `mod` from `src`: missing columns (table.*.col), missing rows (table.row.*), changed cells.
+            spell: ids.Spell = ids.spell, num_refs: dict[str, dict[str, str]] | None = None,
+            allowed: dict[str, int] | None = None) -> Result:
+    """Deviations of `mod` from `src`: missing columns (table.*.col), missing rows and a keyed table's extra rows of a
+    repeated key (table.row.*), changed cells.
     The source's comment columns and eol are not data; a column D2R keeps only as a comment (*Id) is the row's
     position, and a repeated column is read once, as the merge reads it. The source's rows, columns and cells are read
     in the mod's spelling: columns matched as the merges match them (ids.source_columns), rows renamed by `ren`
     (ids.renames), cells spelled by `spell`, fixed by the
     project's `fix_row` and `fix`, and the num_refs (default NUM_REFS) and ID_COLS columns in the mod's ids
-    (`id_map`, ids.ids_of). `rows` pairs a tables.json table's rows as its merge did. Excel's quote marks are not data."""
+    (`id_map`, ids.ids_of). `rows` pairs a tables.json table's rows as its merge did. Excel's quote marks are not data.
+    `allowed` is the row count each key may have before a row is added (pairs())."""
     res = Result(name)
     refs = (ids.NUM_REFS if num_refs is None else num_refs).get(name, {})
     def data(i: int) -> bool:
@@ -118,9 +138,9 @@ def compare(name: str, src: Table, mod: Table, ren: dict[str, dict[str, str]] | 
         repeat = c and lower.index(c.lower()) < i  # read once, as the merge reads it
         if i not in used and data(i) and not repeat and f"*{c.lower()}" not in mod_cols:
             res.open.append((f"{name}.*.{c}", "", ""))
-    for row, pr, mr in pairs(name, src, mod, ren, lists or {}, rows, by_row, list_paired):
-        if mr is None:
-            res.open.append((f"{name}.{row}.*", "", ""))
+    for row, pr, mr in pairs(name, src, mod, ren, lists or {}, rows, by_row, list_paired, allowed):
+        if mr is None or pr is None:  # a source row the mod lacks, or a mod row the source lacks
+            res.open.append((f"{name}.{row}.*", "", "" if pr is not None else "row added"))
             continue
         want, pr = list(mr), (fix_row(name, src.header, pr) if fix_row else pr)
         for _, i, j in cols:
@@ -213,10 +233,20 @@ def gate(src_excel: Path, mod_excel: Path, d2r_excel: Path, deviation_list: Path
         else:
             key = ids.KEY.get(p.stem)
             rows = (tables_json or {}).get(p.stem, {}).get("rows", "name") if found[0] == own_label else "name"
-            res = compare(p.stem, Table(p, key), Table(found[1], key), ren, lists, rows, **compare_args(p.stem))
+            src = Table(p, key)
+            d2r = Table(d2r_excel / p.name, key) if (d2r_excel / p.name).is_file() else None
+            # a row is added past both tables' count for its key (the source's in the mod's spelling): D2R's own
+            # rows are kept, except in a group the merge replaces with the source's (#2754)
+            allowed = counts(src, ren.get(p.stem, {}))
+            if d2r:
+                group = found[0] == own_label and (tables_json or {}).get(p.stem, {}).get("repeats") == "replace group"
+                for k, n in counts(d2r).items():
+                    if not (group and k in allowed):
+                        allowed[k] = max(allowed.get(k, 0), n)
+            res = compare(p.stem, src, Table(found[1], key), ren, lists, rows, **compare_args(p.stem), allowed=allowed)
             res.source = found[0]
-            if found[1].parent == mod_excel and (d2r_excel / p.name).is_file() and found[0] != own_label:
-                res.open += [d for d in compare(p.stem, Table(d2r_excel / p.name, key), Table(found[1], key)).open
+            if found[1].parent == mod_excel and d2r and found[0] != own_label:
+                res.open += [d for d in compare(p.stem, d2r, Table(found[1], key), allowed=allowed).open
                              if d not in res.open]
             if found[1].parent == mod_excel and (
                     any(whole_table(q, p.stem.lower()) for q in patterns) if strict_whole_table
