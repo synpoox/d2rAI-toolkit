@@ -106,6 +106,27 @@ class GateTests(unittest.TestCase):
                                            "Expansion | | ", "Warlock Keep | 50 | 1", "Expansion | 0 |"))
         self.assertEqual(self.gate().open(), [("lvlmaze.*.Beta", "", ""), ("lvlmaze.Abaddon.*", "", "")])
 
+    def test_a_row_appended_past_the_sources_count_for_a_repeated_key_is_open(self):  # #2754
+        self.write("src", "automap", table("LevelName | Cel1", "4 Town | 1", "4 Town | 2", "3 Dungeon | 5"))
+        self.write("mod", "automap", table("LevelName | Cel1", "4 Town | 1", "4 Town | 2", "4 Town | 9", "3 Dungeon | 5",
+                                           "4 Town | 8", "1 Moor | 7"))  # 1 Moor: a key the source lacks is the mod's
+        self.assertEqual(self.gate().open(), [("automap.4 Town#3.*", "", "row added"),
+                                              ("automap.4 Town#4.*", "", "row added")])
+
+    def test_an_intended_added_row_passes_when_the_deviation_list_names_just_it(self):  # #2754
+        self.write("src", "automap", table("LevelName | Cel1", "4 Town | 1", "4 Town | 2"))
+        self.write("mod", "automap", table("LevelName | Cel1", "4 Town | 1", "4 Town | 2", "4 Town | 9", "4 Town | 8"))
+        self.deviations("| Town floor rows | approximated | `automap.4 town#3.[*]` | P4 |\n")
+        self.assertEqual(self.gate().open(), [("automap.4 Town#4.*", "", "row added")])
+
+    def test_a_source_row_added_to_d2rs_table_is_not_open_but_a_row_past_both_is(self):  # #2754
+        self.write("src", "automap", table("LevelName | Cel1", "1 Crypt | 1", "1 Crypt | 2", "1 Crypt | 3"))
+        self.write("d2r", "automap", table("LevelName | Cel1", "1 Crypt | 1"))
+        self.write("mod", "automap", table("LevelName | Cel1", "1 Crypt | 1", "1 Crypt | 2", "1 Crypt | 3",
+                                           "1 Crypt | 4"))
+        report = self.gate(own=lambda name: False)  # automap is D2R's table, edited
+        self.assertEqual(report.open(), [("automap.1 Crypt#4.*", "", "row added")])
+
     def test_an_unmerged_table_is_compared_with_d2rs_and_an_unshipped_one_is_a_deviation(self):
         self.write("src", "monstats", table("Id | Level", "fallen | 2"))
         self.write("d2r", "monstats", table("Id | Level", "fallen | 1"))
@@ -304,6 +325,11 @@ class PairsTests(unittest.TestCase):
         mod = ids.Table.of(["Name", "x"], [["A", "1"]])
         self.assertEqual(diff.pairs("levels", src, mod, None, {"levels": [("A", 0, "A"), ("B", ids.LEFT_OUT, "cut")]},
                                     list_paired=("levels",)), [("A", ["A", "1"], ["A", "1"]), ("B", ["B", "2"], None)])
+
+    def test_a_mod_row_past_the_sources_count_pairs_with_no_source_row(self):  # #2754, renamed keys counted as renamed
+        src = ids.Table.of(["Name", "x"], [["A", "1"], ["A", "2"]])
+        mod = ids.Table.of(["Name", "x"], [["B", "1"], ["B", "2"], ["B", "3"]])
+        self.assertEqual(diff.pairs("t", src, mod, {"t": {"a": "B"}}, {})[2:], [("B#3", None, ["B", "3"])])
 
 
 if __name__ == "__main__":
