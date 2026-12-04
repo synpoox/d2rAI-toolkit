@@ -79,11 +79,17 @@ class ValidateGuideCorrections(unittest.TestCase):
                                         ("Other", "ItemTarget", "value not in D2R's allowed list: 6")])
 
     def test_declared_plugin_value_needs_a_plugin(self) -> None:
-        r = self.run_validate({"skills.ItemTarget": ["5"]})
+        r = self.run_validate({"skills.ItemTarget": ["5"], "monstats.NameStr": ["5"]})
         # only the declared value moves; 6 stays an error, and the declaration reaches no other column
         self.assertEqual(self.errors(r, "skills"), [("Other", "ItemTarget", "value not in D2R's allowed list: 6")])
         self.assertEqual([(f.row.split(" ")[0], f.column, f.message) for f in r.plugin if f.table == "skills"],
                          [("Nova", "ItemTarget", "value outside D2R's list that the project's plugin provides: 5")])
+        self.assertEqual(len(self.errors(r, "monstats")), 1)  # a declaration never covers a non-list check
+
+    def test_malformed_declaration_is_rejected(self) -> None:
+        for bad in ({"skills.ItemTarget": "5"}, {"skills.ItemTarget": None}, {"ItemTarget": ["5"]}):
+            with self.assertRaises(ValueError):
+                self.run_validate(bad)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ Severities:
 "functions": [...], "conditions": [...]}`` - identifiers, formula functions and cond() names a plugin provides.
 ``plugin_values`` (dict): ``{"<table>.<column>": [values]}`` - values outside the column's allowed list that the
 project's plugins implement (``mod.json`` "pluginValues", e.g. ``{"skills.ItemTarget": ["5"]}``). Any other value
-outside the list stays an error.
+outside the list stays an error. A declaration covers the table in both banks.
 
 API:   validate(data_dir, guide_dir, strings_dir=None, extra_calc_codes=None, base_data_dir=None,
                 allow_extended_saves=False, plugin_values=None) -> Report
@@ -373,6 +373,8 @@ class Validator:
         self.plugin_values: dict[tuple[str, str], set[str]] = {}
         for k, vals in (plugin_values or {}).items():
             tb, _, c = k.partition(".")
+            if not (tb and c and isinstance(vals, list)):  # a bare string would split into characters
+                raise ValueError(f"pluginValues: use \"<table>.<column>\": [values], not {k!r}: {vals!r}")
             self.plugin_values[(tb.lower(), c.lower())] = {str(x) for x in vals}
         self.has_base = bank.d2r is not None
         # findings D2R's own copies of the shipped tables produce: (table, column, problem, value)
@@ -653,7 +655,8 @@ class Validator:
                 continue
             if kind in ("text", "string", "parse") and dlen and len(v) > dlen and not scope:
                 self.add("error", table, row, col, f"longer than {dlen} bytes", v)
-            if kind == "string" and self.strings is not None and v not in self.strings                     and (table, col.lower()) not in ROW_KEYS:
+            if (kind == "string" and self.strings is not None and v not in self.strings
+                    and (table, col.lower()) not in ROW_KEYS):
                 self.add("error", table, row, col, "string key not in the string tables", v)
             if is_func and INT.fullmatch(v):
                 n = int(v)
