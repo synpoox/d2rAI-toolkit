@@ -190,11 +190,11 @@ def _validate(base: Base, project: Path) -> int:
             print(f"  fetching {prefix} (first validation only)")
             base.fetch([prefix])
     out = project / "out" / "data"
+    mod = json.loads((project / "mod.json").read_text("utf-8"))
     report = validate.validate(out, base.root / "data/global/dataguide/data/files",
                                [out / "local/lng/strings", base.root / "data/local/lng/strings"],
-                               base_data_dir=base.root / "data",
-                               allow_extended_saves=json.loads((project / "mod.json").read_text("utf-8")).get(
-                                   "extendedSaves", False))
+                               base_data_dir=base.root / "data", allow_extended_saves=mod.get("extendedSaves", False),
+                               plugin_values=mod.get("pluginValues"))
     (project / "out" / "validation.md").write_text(report.to_markdown(), encoding="utf-8")
     print(f"validation: {len(report.errors)} errors, {len(report.plugin)} need a plugin, "
           f"{len(report.warnings)} warnings -> {project / 'out' / 'validation.md'}")
