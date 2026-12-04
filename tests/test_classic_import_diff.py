@@ -127,6 +127,25 @@ class GateTests(unittest.TestCase):
         report = self.gate(own=lambda name: False)  # automap is D2R's table, edited
         self.assertEqual(report.open(), [("automap.1 Crypt#4.*", "", "row added")])
 
+    def test_d2rs_own_rows_of_a_repeated_key_are_not_open_merged_or_not(self):  # #2754
+        self.write("src", "objtype", table("Name | Token", "statue | 60"))
+        self.write("d2r", "objtype", table("Name | Token", "statue | 60", "statue | 61"))
+        self.assertTrue(self.gate().ok)  # not merged: D2R's table
+        self.write("mod", "objtype", table("Name | Token", "statue | 60", "statue | 61", "statue | 62"))
+        self.assertEqual(self.gate().open(), [("objtype.statue#3.*", "", "row added")])  # merged: past both
+
+    def test_a_row_added_to_an_edited_d2r_table_under_a_renamed_sources_old_name_is_open(self):  # #2754
+        self.write("src", "objtype", table("Name | Token", "A | 1", "A | 2"))
+        self.write("d2r", "objtype", table("Name | Token", "A | 1"))
+        self.write("mod", "objtype", table("Name | Token", "B | 1", "B | 2", "A | 1", "A | 3"))
+        report = self.gate(renames={"objtype": {"a": "B"}}, own=lambda name: False)  # D2R's table, edited
+        self.assertEqual(report.open(), [("objtype.A#2.*", "", "row added")])
+
+    def test_an_added_row_is_labelled_past_a_literal_hash_key(self):  # #2754
+        src = ids.Table.of(["Name", "x"], [["A", "1"], ["A#2", "2"]])
+        mod = ids.Table.of(["Name", "x"], [["A", "1"], ["A#2", "2"], ["A", "3"]])
+        self.assertEqual(diff.pairs("t", src, mod, None, {})[2:], [("A#3", None, ["A", "3"])])
+
     def test_an_unmerged_table_is_compared_with_d2rs_and_an_unshipped_one_is_a_deviation(self):
         self.write("src", "monstats", table("Id | Level", "fallen | 2"))
         self.write("d2r", "monstats", table("Id | Level", "fallen | 1"))

@@ -68,6 +68,15 @@ def keyed(rows: list[list[str]], key: int = 0) -> dict[str, list[str]]:
     return out
 
 
+def renamed_keys(t: Table, row_ren: dict[str, str]) -> set[str]:
+    """keyed()'s keys of `t` (lower case, #n on a repeat) with each name renamed by `row_ren`, as pairs() looks them up."""
+    out = set()
+    for k, r in keyed(t.rows, t.key).items():
+        name_ = r[t.key].replace('"', "")
+        out.add(row_ren.get(name_.lower(), name_).lower() + k[len(name_):])
+    return out
+
+
 def pairs(name: str, src: Table, mod: Table, ren: dict[str, dict[str, str]] | None, lists: dict[str, list[ids.Line]],
           rows: str | list[str] = "name", by_row: tuple[str, ...] = (), list_paired: tuple[str, ...] = ()
           ) -> list[tuple[str, list[str] | None, list[str] | None]]:
@@ -93,11 +102,11 @@ def pairs(name: str, src: Table, mod: Table, ren: dict[str, dict[str, str]] | No
         to = row_ren.get(name_.lower(), name_).lower()
         count[to] = count.get(to, 0) + 1
         out.append((name_ + repeat, pr, mod_rows.get(to + repeat)))
-    for mr in mod.rows:  # a key the source lacks is the mod's own row, not an extra copy of a source row
+    for k, mr in mod_rows.items():  # a key the source lacks is the mod's own row, not an extra copy of a source row
         name_ = mr[mod.key].replace('"', "")
         n = seen[name_.lower()] = seen.get(name_.lower(), 0) + 1
         if n > count.get(name_.lower(), n):
-            out.append((f"{name_}#{n}", None, mr))
+            out.append((name_ + k[len(name_):], None, mr))  # keyed()'s label, as a deviation pattern names it
     return out
 
 
@@ -225,12 +234,15 @@ def gate(src_excel: Path, mod_excel: Path, d2r_excel: Path, deviation_list: Path
             src = Table(p, key)
             res = compare(p.stem, src, Table(found[1], key), ren, lists, rows, **compare_args(p.stem))
             res.source = found[0]
-            if found[1].parent == mod_excel and (d2r_excel / p.name).is_file() and found[0] != own_label:
-                # a row added to D2R's table that the source has there too is the source's row, not a deviation
-                # (#2754); a key renamed from the source's spelling stays open, failing safe
-                has = {f"{p.stem.lower()}.{k}.*" for k in keyed(src.rows, src.key)}
-                res.open += [d for d in compare(p.stem, Table(d2r_excel / p.name, key), Table(found[1], key)).open
-                             if d not in res.open and not (d[2] == "row added" and d[0].lower() in has)]
+            if (d2r_excel / p.name).is_file():
+                d2r = Table(d2r_excel / p.name, key)
+                if found[1].parent == mod_excel and found[0] != own_label:
+                    res.open += [d for d in compare(p.stem, d2r, Table(found[1], key)).open if d not in res.open]
+                # a row is added only past both tables' count for its key (in the mod's spelling): D2R's own rows
+                # are kept, as D2R-only keys are (#2754)
+                both = renamed_keys(src, ren.get(p.stem, {})) | set(keyed(d2r.rows, d2r.key))
+                has = {f"{p.stem.lower()}.{k}.*" for k in both}
+                res.open = [d for d in res.open if not (d[2] == "row added" and d[0].lower() in has)]
             if found[1].parent == mod_excel and (
                     any(whole_table(q, p.stem.lower()) for q in patterns) if strict_whole_table
                     else f"{p.stem.lower()}.*" in patterns):
