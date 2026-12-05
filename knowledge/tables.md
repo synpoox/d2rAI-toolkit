@@ -217,6 +217,16 @@ coverage). The schedule and scaling are in `data/hd/global/excel/desecratedzones
 Classic renames to remember: `Hralti*` -> `Hratli*`, `Drehya*` -> `Anya*`, `NoShldBlock` -> `ShieldBlockOverride`,
 skills `delay` -> `localdelay`, uniqueitems `enabled` -> `spawnable`, missiles `LevRange` merged into `Range`.
 
+## Table behavior from upstream (build 93847)
+
+Upstream's static reading found that `uniqueitems.carry1` restricts items sharing the same nonzero
+value. Distinct values give independent restrictions. The waypoint object uses `OperateFn` 23, and
+town status comes from five hard-coded level IDs rather than a `levels.txt` column.
+
+The per-skill `data/hd/global/excel/controllerskillsettings.json` controls controller and keyboard
+Quick Cast behavior. `toggleSlotState` switches the slot without casting. Vanilla sets it for
+Paladin auras. Skills without an entry keep zero defaults. See the [upstream audit](upstream-engine-research.md).
+
 ## Per-table cheat sheet for overhaul work
 
 | Table | Key / ID | What to watch |

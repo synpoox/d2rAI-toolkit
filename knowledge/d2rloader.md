@@ -5,6 +5,21 @@ overhaul released to players. Plugin API details: [engine-re.md](engine-re.md) a
 `third_party/PluginSDK`. What the loader and SDK can do, system by system, with the versions they ship:
 [d2rloader-capabilities.md](d2rloader-capabilities.md).
 
+## Threads and UI work
+
+On 1.3.1 with build 93847, upstream observed that waiting on the UI thread for queued game work can deadlock
+a local game. Queue the operation and consume the reply on a later frame. Marshal panel and widget work to
+the UI thread using the SDK [thread service](sdk-gaps.md#lifecycle-transactions-and-interfaces). Upstream
+also observed an action bound to a stock key running alongside the stock action. Check existing binds before
+choosing plugin defaults. See the [upstream audit](upstream-engine-research.md) for test scope.
+
+## Stash tabs on loader 1.3.1
+
+Upstream observed that `[d2rcore.stash] add_shared_tabs = 7` added seven tabs to the three stock
+shared tabs on 1.3.1. Items landed on indices 0 through 9. An item sent to index 10 was refused.
+This tests shared tabs. Plugin-owned personal pages have separate save and UI requirements.
+See the [upstream audit](upstream-engine-research.md) for the conflicting page-load observations.
+
 ## Starting a mod
 
 After install, restart the game fully. For plugins or extended saves start `D2RLoader.exe` and select the mod;

@@ -104,3 +104,12 @@ hang) with D2RCore trampolines meant per-unit state corruption; bisect with the 
 - Keep a `testing.md` table (what changed, how to test, expected result) and let testers run batches; move rows to
   "confirmed" or into the issue.
 - Back up saves before any change that touches items, grids or stats.
+
+
+## Host and client symptoms
+
+| Symptom | Check |
+|---|---|
+| Freeze immediately after a plugin hotkey | Check whether UI code waits for queued game work. See [Threads and UI work](d2rloader.md#threads-and-ui-work). |
+| Crash as an item appears after a property change | Check save parameter widths and retail item record size. See [Retail item serialization](multiplayer-behavior.md#retail-item-serialization). |
+| Red Portal recipe leaves the inputs untouched | Check the town, act, destination tile and per-game limit. See [Red Portal](cube.md#red-portal). |

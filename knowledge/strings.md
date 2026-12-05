@@ -84,3 +84,12 @@ From the PluginSDK's `LOCALIZATION.md`:
 
 Namespaces avoid ID management and the complete-file rule; native loading keeps plain keys in tables (simplest
 when converting existing data).
+
+
+### Namespaced string IDs
+
+On D2RLoader 1.3.1 and build 93847, upstream observed that keys referenced by table cells took temporary
+16-bit IDs in load order. Key usage changes can move the IDs. Use full keys via the SDK's localization
+service for plugin lookups and persistence. Upstream observed a missing table key stopping startup,
+and a missing translation showing a placeholder. Fixed-width table keys need room for the namespace
+prefix. Long-key handling remains unverified. See the [upstream audit](upstream-engine-research.md).

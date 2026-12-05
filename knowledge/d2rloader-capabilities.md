@@ -3,6 +3,9 @@
 Find a system in the matrix, read the verdict, follow the source. Target: D2R 3.3 build 93847 (PE `TimeDateStamp`
 `0x6ab3782c`), D2RLoader 1.3.1.
 
+For the current fork template's ABI 5 header coverage use [SDK coverage for historical gaps](sdk-gaps.md).
+The runtime observations below are scoped to loader 1.3.1.
+
 Sources (tags used in the tables):
 
 | Tag | Source | Trust |
@@ -69,7 +72,7 @@ Verdict: **Yes** = a supported service or documented path. **Plugin** = possible
 | Skills | New calc codes | Plugin | The switch returns 0 for unknown rows; hook `0x33b3b0` / `0x3b9dc0`; keep ids < 256 | [engine-limits.md](engine-limits.md) |
 | Skills | Formula limits | Limit | 255 chars; functions fixed (`min max rand skill miss stat sklvl sksrc cond`); no "has state" test | [engine-limits.md](engine-limits.md) |
 | Skills | HD skill icons | Limit | <= 62 per class strip; class-less skills share one sheet | [engine-limits.md](engine-limits.md) |
-| Skills | Skill tree layout | Limit | 6x3 per tab; more than 3 tabs works in HD, titles need art | [engine-limits.md](engine-limits.md) |
+| Skills | Skill tree layout | Limit | 6x3 per tab. Extra HD tabs and extra native pages have different limits ([Skill tree tabs](ui-layouts.md#skill-tree-tabs)) | [engine-limits.md](engine-limits.md) |
 | Missiles | New hit / do functions | Plugin | Free slots: srvhit 61-70, srvdo 46-54, clthit 66-80 | [engine-limits.md](engine-limits.md) |
 | States | State count | Yes | The assert above 511 is harmless; D2RCore syncs wide states up to 1,024; never patch state arrays | [engine-limits.md](engine-limits.md) |
 | Events | Lifecycle events | Yes | Table loads, game state, quests, monster deaths (`lifecycle_events.h`) | SDK |

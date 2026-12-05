@@ -290,7 +290,7 @@ Others seen:
 | **Ranged pets**: the mod's summon code read a flag in one of the summon skill's `Param` columns and switched the pet's AI to its ranged branch | D2R's summon function has no such step: the pet melees | Plugin: after the pet is made, set its AI control field (observed in 93847: monster data `+0x30` -> `+0x44 = 1`, `+0x48 = 0` picks the NecroPet ranged branch) |
 | Raven-AI pets: attack count = `Param1 + (lvl-1)*Param2` (a negative Param1 made a pet permanent) | D2R takes the count from the skill's **`calc3`** | Write the count formula into `calc3` (e.g. `ln12`), or the pet dies on its first think |
 | The mod's skill picker ignored `leftskill` / `rightskill` | D2R honours them | Section 7 |
-| Cube output "open a portal" for any level | D2R's `Cow Portal` output is fixed to the Cow Level; `Red Portal,lvl=<id>` (handler `0x5da800`) opens any level of the same act | Write `Red Portal,lvl=<id>`; a per-use destination or another act needs a plugin |
+| Cube output "open a portal" for any level | D2R's `Cow Portal` output is fixed to the Cow Level; `Red Portal,lvl=<id>` (handler `0x5da800`) opens a level of the same act from its town | Write [`Red Portal,lvl=<id>`](cube.md#red-portal); a per-use destination or another act needs a plugin |
 | A classic timed potion added its stat as is | D2R's timed potion (`pSpell` 3, `0x57ecb0`) treats a stat's calc as the **total over the duration**, except hitpoints, mana, manarecovery and hpregen; every other stat is stored as calc / len | Multiply the calc by the `len` formula for those stats |
 | Quest kill handlers | D2R runs a quest's kill handler only while the quest is still open in that difficulty | Test with a character whose quest is open |
 

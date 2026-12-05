@@ -199,7 +199,7 @@ world rectangles were not run on this build.
 
 | Approach | New work | Risks |
 |---|---|---|
-| Data-only `Red Portal,lvl=` to stock or cloned levels | cube rows, items | no per-map rolls, no completion or one-per-game state beyond recipe filters |
+| Data-only `Red Portal,lvl=` to stock or cloned levels | cube rows, items | no per-map rolls or completion tracking. The [Red Portal counter](cube.md#red-portal) can limit uses in a game |
 | Red portal to original Act V levels + plugin modifiers | gates, level set, map items | modifiers touch campaign content; repeat only by new game or rotating levels |
 | Cloned Act V rows + plugin modifiers | `levels` rows, monster lists, treasure, map items | world-space overlap, entry landing, shared automap memory, per-clone validation |
 | "Terrorize" a level the player reaches by waypoint | plugin "active map level" per game | needs campaign waypoints; collides with D2R's own Terror Zone; untried |
