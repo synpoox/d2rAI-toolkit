@@ -196,6 +196,15 @@ affixes, 4095 uniques and sets).
 The extended layout belongs to the loader's authors: a loader update can migrate saves forward without asking. Keep a
 corpus of test characters and load them in every candidate loader before a release.
 
+## When the host writes a save
+
+Upstream static reading of D2R 3.3 build 93847, with high confidence for the timer and forced saves. The
+host records the last write on a millisecond clock. After strictly more than 30 seconds the save walk writes
+every player with a unit, including unchanged players. NPC buying, selling and identifying, scroll decipher,
+and hardcore death can force a save and restart the timer. A player's departure also saves the other players.
+See the [registry](d2r-93847-addresses.md#host-save-and-client-ui-research-build-93847) and
+[upstream audit](upstream-engine-research.md). Retail and extended serialization rules still apply.
+
 ## Savepath
 
 `"savepath": "<X>/"` in modinfo.json sets the folder (`...\Saved Games\Diablo II Resurrected\mods\<X>\`), apart from

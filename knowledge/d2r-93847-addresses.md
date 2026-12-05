@@ -4,7 +4,7 @@
 (image base + RVA) or byte offsets. Before using any of them on another build, verify in Ghidra
 ([engine-re.md](engine-re.md)). Signatures are Windows x64; "dataFlag" is the game's data-table selector byte
 (`game + 0x106`, or `0x34a0e0(unit)`). Sources: a working D2RLoader plugin (hooked or called in game) and its
-Ghidra notes. "Hooked" = installed with the entry bytes shown and ran in game.
+Ghidra notes. "Hooked" = installed with the entry bytes shown and ran in game. Rows labeled upstream carry their own evidence.
 
 ## Image
 
@@ -1025,3 +1025,19 @@ Extra groups (region groups added by a plugin; [d2r-tools#540](https://github.co
 - The pack picker weighs groups by the group's +2 byte (see `0x419e80`), so an extra group needs weight to be seen.
 - `spawn` (monstats +0x54) gets swapped in about 79% of the time (the comment's figure), so the proposed check warns when `spawn` is set.
 - The plugin write (`PlanRecord`, a plugin function, not an engine RVA) sets the group count at +0x10 and +0x12 to n and member byte +3 to 0.
+
+
+## Host save and client UI research (build 93847)
+
+Historical upstream evidence for the 0x6ab3782c image. The labels describe each function's role.
+See the [upstream audit](upstream-engine-research.md). Validate the current image and use the
+[hook safeguards](engine-re.md#5-before-hooking-is-d2rloader-already-there) before acting on a row.
+
+| RVA | Role | Evidence |
+|---|---|---|
+| 0x41e0d0 | Host save walk over all clients with players | Upstream static 93847 |
+| 0x406e10 | Forced save caller and timer reset | Upstream static 93847 |
+| 0x14c4520 | Skill tree button builder, stock SkillPage 3 to 1 | Upstream static 93847 |
+| 0x14c3b10 | Skill tree tab setter including the controller's item-skills tab | Upstream static 93847 |
+| 0x1ea9b0 | Waypoint tab fill, nine stock button entries | Upstream static and hooked in one port |
+| 0x2d6520 | Item property line formatter, descfunc switch | Upstream hooked in one port |

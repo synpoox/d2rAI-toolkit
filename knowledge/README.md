@@ -5,6 +5,10 @@ build 93847** with **D2RLoader 1.3.1** (PluginSDK 0.4.0, ABI 4). Everything here
 reading a classic mod's own archives is `shared/classic_import`'s job (its README). Bringing a classic mod over (its tables, its engine DLL's
 rules) is covered in [porting-classic-mods.md](porting-classic-mods.md).
 
+Use [on-demand search and section retrieval](../docs/context-tooling.md#retrieve-knowledge) for individual topics.
+Most historical findings below concern build 93847 and loader 1.3.1. For the current plugin target see
+[SDK coverage](sdk-gaps.md).
+
 | File | What it covers |
 |---|---|
 | [engine-limits.md](engine-limits.md) | Every hard-coded limit a mod hits: rule, symptom when broken, fix (data or plugin) |
@@ -34,6 +38,14 @@ rules) is covered in [porting-classic-mods.md](porting-classic-mods.md).
 | [modkit-ops.md](modkit-ops.md) | The modkit's patch operations (JSON ops applied by `modkit build`) and the validation errors with their causes |
 | [d2r-conveniences.md](d2r-conveniences.md) | D2R 3.3 comforts a classic port can keep or turn off (stash, gold pickup, Quick Cast, Chronicle, Terror Zones): where each lives, what to verify |
 | [cheat-commands.md](cheat-commands.md) | Setting up an in-game test from D2RLoader's console: what the cheats did in game, item spawn lines, warps; the full command list is cheat-commands-all.md (grep it) |
+| [cube.md](cube.md) | Recipe matching, consumption and Red Portal output |
+| [endgame-events.md](endgame-events.md) | Pandemonium, Uber Tristram and Colossal Summit |
+| [engine-server.md](engine-server.md) | Room population, waypoints, objects, quest state and hirelings |
+| [monster-ai.md](monster-ai.md) | Population order, AIP parameters, think intervals and bosses |
+| [combat-formulas.md](combat-formulas.md) | Fixed point, calc evaluation, stat refresh and skill timing |
+| [multiplayer-behavior.md](multiplayer-behavior.md) | TCP/IP trade, party and retail item serialization |
+| [sdk-gaps.md](sdk-gaps.md) | Historical native workarounds assessed against the pinned ABI 5 headers |
+| [upstream-engine-research.md](upstream-engine-research.md) | Source revision, selections, conflicts and deferred findings |
 
 ## Rules that apply to every file
 

@@ -114,6 +114,19 @@ art. Move the stock per-tab `Background` frames off screen because they assume t
 `TextTab0-2` widgets off screen in case the code looks them up. More than eight tabs or using `SkillPage`
 above 3 remains unverified. Check each tab in game.
 
+On build 93847 the stock button builder processes SkillPage 3, 2 and 1 in reverse order into Tab0, Tab1
+and Tab2. Its tab setter clamps at 3, which selects the controller's item-skills tab. Extra TabWidgets
+can render, but populating additional native skill pages needs changes to the page loop and tab selection.
+Upstream traced this statically and observed extended pages in one port. See the [audit](upstream-engine-research.md).
+
+## Waypoint panel
+
+The upstream 93847 trace shows one waypoint tab per actinfo row and a native button table of nine entries
+per tab. This panel limit is independent of the waypoint record. Adding layout room alone cannot make the
+stock filler produce a tenth button. In one upstream port a native extension produced extra buttons.
+See [registry evidence](d2r-93847-addresses.md#host-save-and-client-ui-research-build-93847) and
+[SDK coverage](sdk-gaps.md#lifecycle-transactions-and-interfaces) before considering a hook.
+
 ## Gold widgets
 
 Inventory: `gold_button` (drop gold, `PANEL\\GoldButton`), `gold_amount` (`$StyleGoldAmount`) with a

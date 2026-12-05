@@ -35,6 +35,9 @@ Each entry: the rule, what happens when a mod breaks it, and the fix. "Plugin" m
 | Skill tree: 6 rows x 3 columns per tab (`skillRow`/`skillColumn` in skillstreepanelhd.json); D2R's panel fills tab titles for 3 tabs (`textTab0-2`) | Extra tabs have no title text | More than 3 tabs works in HD (8 TabWidgets with `ActivateTab:0..7` confirmed); titles must be drawn in art or a label of your own ([ui-layouts.md](ui-layouts.md)) |
 | Skill icons: one HD strip per class, max 16,384 px wide; at D2R's 130 px icon (132 stride) that is **62 icons** (normal + pressed frames) | Bigger strip fails to load or icons shrink | Keep <= 62 icons per class strip or use smaller icons ([hd-graphics.md](hd-graphics.md)) |
 
+Extra skill tab widgets and extra native skill pages have different limits. See [Skill tree tabs](ui-layouts.md#skill-tree-tabs)
+for the 93847 page builder and the controller tab.
+
 ## Calc codes and formulas
 
 | Rule | Symptom when broken | Fix |
@@ -109,6 +112,8 @@ condition need engine support when data cannot express them.
 | **Cube recipe conditions** (cubemain `op`/`param`/`value`): the recipe search `0x529090` checks **player** condition ops **1-14** only (1/2 date, 3-14 player stat compares); any other op passes. The input matcher `0x529d50` checks **item** ops **15+** on each input. D2R's own data uses only op 28 | A new op is silently ignored (recipe always allowed) | Plugin: hook `0x529090`/`0x529d50`; records are 0x16c bytes at data tables +0x1570 (count +0x1578), getter `0x3e3f60` |
 | Cube output "portal" (cube executor `0x5269c0`): `Cow Portal` is fixed to the Cow Level, but **`Red Portal,lvl=<id>`** opens a red portal to any level of the same act (output handler `0x5da800`; not run in game here; evidence: the handler takes the level as an argument, and a D2R-based mod's recipes use the data form; opens from town only; build 93847) | A recipe written as `Cow Portal` always opens the Cow Level; a level of another act is refused by the portal routines | Write `Red Portal,lvl=<level id>` for a fixed destination. A destination chosen per use (a pool of levels) needs a plugin hook on `0x5da800` or its own portal maker call |
 
+For the Red Portal arrival tile, `qty` counter and refusal behavior, see [Red Portal](cube.md#red-portal).
+
 ## Missiles, stats, properties (function numbers)
 
 | Function column | D2R data range (93847) | Table / bound | Free slots |
@@ -117,7 +122,7 @@ condition need engine support when data cannot express them.
 | missiles `pCltHitFunc` | 0-65 (6, 7 and others unused) | `0x2358710`, bound 81 (`0x2358a64`) | 66-80, plus unused low slots (6 and 7 confirmed empty) |
 | missiles `pSrvDoFunc` | 1-45 | `0x2390e80`, **no bound check** (dispatcher `0x466ce0`) | **46-53** empty (next table `0x2391030` starts after slot 53) |
 | missiles `pCltDoFunc` | 1-77 | `0x2358430` (port notes say 77 slots, but D2R's `heraldspawner` uses 77: verify the size); called from `0x1ba040` | 14 unused by any D2R missile |
-| itemstatcost `descfunc` | 5-29 in use | not located | Values outside D2R's set print nothing useful: plugin |
+| itemstatcost `descfunc` | upstream traced 1–31, including Chronicle at 31 | 93847 formatter `0x2d6520` | Values 32 and up produce no line in the upstream trace. See the [registry evidence](d2r-93847-addresses.md#host-save-and-client-ui-research-build-93847) |
 | properties `func1` | 1-25, 36 | funcs at `0x2386ab0` | plugin |
 | misc `pSpell` | -1..15 | `0x236fe30`, 20 entries | 16-19 |
 | cubemain `op` | 28 | switch in `0x529090` / `0x529d50` | anything not 1-28 needs a plugin |
