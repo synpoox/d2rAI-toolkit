@@ -181,7 +181,9 @@ class ContextDocsTests(unittest.TestCase):
 
     def test_skill_links_resolve(self):
         skills = sorted((knowledge.ROOT / ".claude/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(skills), 15)
+        self.assertEqual(len(skills), 16)
+        codex_hd = knowledge.ROOT / '.agents/skills/d2r-hd/SKILL.md'
+        self.assertIn('../../../.claude/skills/d2r-hd/SKILL.md', codex_hd.read_text(encoding='utf-8'))
         self.assertFalse(list((knowledge.ROOT / ".claude/skills").glob("*/reference.md")))
         index = knowledge.Index()
         for path in skills:

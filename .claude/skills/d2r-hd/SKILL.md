@@ -1,0 +1,20 @@
+---
+name: d2r-hd
+description: Use for D2R HD effects, models, classic-to-HD maps and automap, sprite-to-3D monsters, or offline HDKit rendering, editing and review.
+---
+
+# D2R HD assets
+
+1. Resolve the pinned toolkit with the [toolkit finder](../../../docs/toolkit-finder.md#the-rules). Run HDKit from that checkout. Use the [setup guide](../../../docs/hdkit.md) for optional dependencies, work folders and [MCP registration](../../../mcp/README.md).
+2. Read only the reference for your task. Get a section with `python -m modkit knowledge get <document> --section "<heading>" --format text`.
+
+| Task | Reference |
+|---|---|
+| Edit a particle effect or author its scripts | [HD effects](../../../knowledge/hd-effects.md) and the [FX command guide](../../../docs/hdfx.md) |
+| Convert a map or check automap cells | [HD maps](../../../knowledge/hd-maps.md). Keep the experimental automap void pass out of releases. |
+| Use classic monster art in HD | [HD monsters](../../../knowledge/hd-monsters.md) and the [sprite-to-3D workflow](../../../docs/monster-sprite-to-3d.md) |
+| Import a model or write textures and model index entries | [HD graphics](../../../knowledge/hd-graphics.md#new-models-and-textures-at-new-paths) |
+| Render, compare or diagnose an art mismatch | [HD viewer](../../../knowledge/hd-viewer.md). Read the calibration limits for the property you are judging. |
+
+3. Build the change in the mod, then inspect matching offline renders with the same camera, pose and scene. Use classic art as the reference for conversions. Report observed differences and unverified properties. Configure the viewer to recognize the project's slot locks and respect every GPU-gate refusal.
+4. Keep assets, extracts, outputs and captures local. For live evidence, load [d2r-in-game-testing](../d2r-in-game-testing/SKILL.md) and use the project's owned test slot and capture workflow.

@@ -16,6 +16,9 @@ dumps/
 dump/
 out/
 .venv/
+.venv-hd/
+/hdkit.toml
+/.mcp.json
 .vs/
 *.log
 

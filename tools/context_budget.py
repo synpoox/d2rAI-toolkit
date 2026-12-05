@@ -28,7 +28,8 @@ def tokenizer():
 
 
 def surfaces(root):
-    for path in sorted((root / ".claude/skills").glob("*/SKILL.md")):
+    skill_paths = (root.glob(f"{directory}/skills/*/SKILL.md") for directory in (".claude", ".agents"))
+    for path in sorted(path for paths in skill_paths for path in paths):
         name = path.relative_to(root).as_posix()
         empty, metadata, body = path.read_text(encoding="utf-8").split("---", 2)
         if empty or not (match := re.search(r"^description: (.+)$", metadata, re.M)):
