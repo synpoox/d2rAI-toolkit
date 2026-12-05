@@ -281,6 +281,7 @@ with 0 errors, installs with the game closed, and adds a row to the project's `T
 
 | Path | What's inside |
 |---|---|
+| [`hdkit/`](docs/hdkit.md) | Optional offline HD asset viewer, maps, models, sprite-to-3D, particle tools and MCP server |
 | [`modkit/`](modkit/) | The Python toolkit (`py -3 -m modkit -h`): CASC reading, tables, strings, UI layouts, sprites/PNG/DC6, HD maps, patch ops, the `skill` op, validator, installer, save editor |
 | [`knowledge/`](knowledge/README.md) | How D2R works for modders: limits, new game systems, tables, HD art, layouts, strings, saves, reverse engineering, addresses, debugging, porting |
 | [`.claude/skills/`](.claude/skills/) | Step-by-step guides the agent follows ([list below](#skills)) |
@@ -306,6 +307,7 @@ name it ("use d2r-port").
 | [`d2r-skill`](.claude/skills/d2r-skill/SKILL.md) | New or reworked skills: functions, damage, tooltip, tree slot, icon, missiles, states, HD animation |
 | [`d2r-items`](.claude/skills/d2r-items/SKILL.md) | Base items, uniques, sets, runewords, affixes, drops, vendors, item art |
 | [`d2r-monsters`](.claude/skills/d2r-monsters/SKILL.md) | Monsters, bosses, monster skills, spawns, area levels, difficulty |
+| [`d2r-hd`](.claude/skills/d2r-hd/SKILL.md) | HD effects, maps, automap, model conversion and offline art review |
 | [`d2r-ui`](.claude/skills/d2r-ui/SKILL.md) | Inventory, stash and cube grids, panels, widget layouts, skill tree |
 | [`d2r-cube`](.claude/skills/d2r-cube/SKILL.md) | Horadric Cube recipes and their condition limits |
 | [`d2r-engine`](.claude/skills/d2r-engine/SKILL.md) | D2RLoader plugins, new engine functions, Ghidra reverse engineering |

@@ -10,6 +10,10 @@ rules) is covered in [porting-classic-mods.md](porting-classic-mods.md).
 | [engine-limits.md](engine-limits.md) | Every hard-coded limit a mod hits: rule, symptom when broken, fix (data or plugin) |
 | [new-game-systems.md](new-game-systems.md) | Planning a new game system (for example a mapping system): data vs plugin, finding the hooks, where state lives, multiplayer, UI, lanes |
 | [tables.md](tables.md) | How D2R reads its `.txt` tables: banks, indexed vs keyed, IDs, adding rows safely, per-table cheat sheet |
+| [hd-effects.md](hd-effects.md) | HD particles, scripting and preview accuracy |
+| [hd-maps.md](hd-maps.md) | Classic tiles, HD map overlays and automap |
+| [hd-monsters.md](hd-monsters.md) | Classic sprite cards and sprite-to-3D models |
+| [hd-viewer.md](hd-viewer.md) | Offline viewer, camera, rendering and calibration |
 | [hd-graphics.md](hd-graphics.md) | HD assets: `.sprite` format, item/skill/panel art, HD json maps, overlays, player state machines, monsters, presets for new DS1 levels (generated, override ops) |
 | [ui-layouts.md](ui-layouts.md) | `data/global/ui/layouts/*hd.json`: widget tree, grids, panels, tabs, stash/inventory/cube/skill tree |
 | [strings.md](strings.md) | String JSON files, complete-file replacement, safe new IDs and the id budget, reversed multi-line skill text, printf placeholder hazard |
