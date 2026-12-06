@@ -18,7 +18,7 @@ import subprocess
 import sys
 from datetime import datetime
 
-EVENT = re.compile(r"[a-z]+(_[a-z]+)*")  # GitHub timeline event types: lower_snake_case
+EVENT = re.compile(r"[a-z]+([_-][a-z]+)*")  # GitHub timeline event types: lower-case words joined by _ or - (cross-referenced)
 
 
 def gh_api(path, items=False):
