@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime
+
+EVENT = re.compile(r"[a-z]+(_[a-z]+)*")  # GitHub timeline event types: lower_snake_case
 
 
 def gh_api(path, items=False):
@@ -44,17 +47,26 @@ def check(repo, owner, label, pr, sha, api=gh_api):
         if label not in [lab["name"] for lab in pull["labels"]]:
             return False, f"no '{label}' label"
         events = api(f"repos/{repo}/issues/{pr}/timeline?per_page=100", items=True)
-        # every record must say what it is: a record without its type could hide a newer label or force push
-        if not all(isinstance(e, dict) and isinstance(e.get("event"), str) and e["event"] for e in events):
-            return False, "timeline record without its event type, failing closed"
-        labeled = [e for e in events if e["event"] == "labeled" and e["label"]["name"] == label]
-        if not labeled:
+        # an unreadable record could hide a newer label change or force push: refuse rather than skip it
+        if not all(isinstance(e, dict) and isinstance(e.get("event"), str) and EVENT.fullmatch(e["event"])
+                   for e in events):
+            return False, "timeline record without a readable event type, failing closed"
+        changes = [e for e in events if e["event"] in ("labeled", "unlabeled")]
+        if not all(isinstance(e.get("label"), dict) and isinstance(e["label"].get("name"), str)
+                   and e["label"]["name"].strip() for e in changes):
+            return False, "label change without a readable label name, failing closed"
+        changes = [e for e in changes if e["label"]["name"] == label]
+        if not changes:
             return False, "no labeled event"
-        last = labeled[-1]
+        times = [when(e["created_at"]) for e in changes]
+        last, approved = changes[-1], times[-1]
+        if max(times) != approved or times.count(approved) > 1:
+            return False, "label changes out of order or at the same time, failing closed"
+        if last["event"] != "labeled":
+            return False, f"'{label}' was removed at {last['created_at']}"
         actor = (last.get("actor") or {}).get("login")
         if actor != owner:
             return False, f"label last added by {actor!r}, not {owner}"
-        approved = [when(e["created_at"]) for e in labeled][-1]
         pushes = [when(e["created_at"]) for e in events if e["event"] == "head_ref_force_pushed"]
         suites = []
         for page in api(f"repos/{repo}/commits/{head}/check-suites?per_page=100"):

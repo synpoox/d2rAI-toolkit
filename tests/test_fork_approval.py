@@ -90,15 +90,50 @@ class OwnerApproval(unittest.TestCase):
     def test_record_without_its_type_fails_closed(self):
         # an untyped record could be a newer label or force push: refuse rather than skip it
         for record in ({"created_at": "2026-12-01T12:00:00Z", "actor": {"login": "x"}}, {"event": None}):
-            ok, why = check(7, HEAD, fake(APPROVED + [record]))
+            ok, _ = check(7, HEAD, fake(APPROVED + [record]))
             self.assertFalse(ok, record)
         self.assertFalse(check(7, HEAD, fake([{"event": "labeled", "created_at": "2026-12-01T11:00:00Z",
                                                "actor": {"login": OWNER}}]))[0])  # labeled without its label
+
+    def test_unreadable_event_type_fails_closed(self):
+        for kind in ("", " ", "\t", " labeled", "labeled ", "Labeled", "unlabeled\n", 7, ["labeled"]):
+            record = {"event": kind, "created_at": "2026-12-01T12:00:00Z", "label": {"name": LABEL}}
+            ok, why = check(7, HEAD, fake(APPROVED + [record]))
+            self.assertFalse(ok, repr(kind))
+            self.assertIn("failing closed", why)
+
+    def test_unreadable_label_name_fails_closed(self):
+        # a later label change we cannot read could be the approval's removal
+        for kind in ("labeled", "unlabeled"):
+            for lab in (None, {}, {"name": None}, {"name": ""}, {"name": "  "}, {"name": 7}, "owner-approved"):
+                record = {"event": kind, "created_at": "2026-12-01T12:00:00Z", "actor": {"login": OWNER}, "label": lab}
+                ok, why = check(7, HEAD, fake(APPROVED + [record]))
+                self.assertFalse(ok, (kind, lab))
+                self.assertIn("failing closed", why)
+            ok, _ = check(7, HEAD, fake(APPROVED + [{"event": kind, "created_at": "2026-12-01T12:00:00Z"}]))
+            self.assertFalse(ok, kind)
+
+    def test_revocation_in_the_timeline(self):
+        # the PR read still shows the label, the later timeline read already shows its removal
+        for actor in (OWNER, "contributor"):
+            ok, why = check(7, HEAD, fake(APPROVED + [labeled(actor, "2026-12-01T12:00:00Z", "unlabeled")]))
+            self.assertFalse(ok, actor)
+            self.assertIn("was removed", why)
+        # other labels' changes do not matter
+        other = {"event": "unlabeled", "created_at": "2026-12-01T12:00:00Z", "label": {"name": "bug"}}
+        self.assertTrue(check(7, HEAD, fake(APPROVED + [other]))[0])
+
+    def test_label_changes_out_of_order_fail_closed(self):
+        removed_later = labeled(OWNER, "2026-12-01T12:00:00Z", "unlabeled")
+        self.assertFalse(check(7, HEAD, fake([removed_later] + APPROVED))[0])  # listed first, happened last
+        same_time = labeled(OWNER, "2026-12-01T11:00:00Z", "unlabeled")
+        self.assertFalse(check(7, HEAD, fake([same_time] + APPROVED))[0])
 
     def test_bad_timestamps_fail_closed(self):
         for stamp in ("", "yesterday", "2026-12-01", "2026-12-01T11:00:00+05:00", None, 1764586800):
             self.assertFalse(check(7, HEAD, fake(APPROVED, suites=(stamp,)))[0], f"suite {stamp!r}")
             self.assertFalse(check(7, HEAD, fake([labeled(OWNER, stamp)]))[0], f"label {stamp!r}")
+            self.assertFalse(check(7, HEAD, fake(APPROVED + [labeled(OWNER, stamp, "unlabeled")]))[0], f"unlabel {stamp!r}")
             push = {"event": "head_ref_force_pushed", "created_at": stamp}
             self.assertFalse(check(7, HEAD, fake(APPROVED + [push]))[0], f"force push {stamp!r}")
         self.assertFalse(check(7, HEAD, fake(APPROVED + [{"event": "head_ref_force_pushed"}]))[0])
