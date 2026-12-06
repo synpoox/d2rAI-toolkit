@@ -4,9 +4,11 @@ A classic port keeps a markdown list of the ways the mod differs from its source
 shared/classic_import/diff.py's gate reads). Each section heading states its count, and a count that drifts from its
 table is an edit that lost a row. Run it before a commit:
 
-    py -3 tools/check_deviations.py [docs/deviations.md]
+    py -3 tools/check_deviations.py [docs/deviations.md | docs/deviations]
 
-Exit 0 when every counted heading matches, 1 with one line per mismatch, 2 when the file is missing or has no counted
+The list is a file or a folder of section files: a folder's `*.md` files read as one file, joined in sorted file-name
+order, except `README.md`, the folder's index (the same rule as diff.py's list_text(); `list_text(path)` here).
+Exit 0 when every counted heading matches, 1 with one line per mismatch, 2 when the path is missing or has no counted
 heading. `heading_counts(text)` is the parser (rows exclude the header and the separator).
 """
 from __future__ import annotations
@@ -14,6 +16,14 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+
+
+def list_text(path: Path) -> str:
+    """The file's text, or a folder's sections joined (module docstring)."""
+    if not path.is_dir():
+        return path.read_text(encoding="utf-8")
+    return "\n".join(f.read_text(encoding="utf-8") for f in sorted(path.glob("*.md"), key=lambda f: f.name)
+                     if f.name != "README.md")
 
 
 def heading_counts(text: str) -> list[tuple[str, int, int]]:
@@ -38,10 +48,10 @@ def mismatches(text: str) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     path = Path(args[0] if args else "docs/deviations.md")
-    if not path.is_file():
-        print(f"check_deviations: no such file: {path}", file=sys.stderr)
+    if not path.exists():
+        print(f"check_deviations: no such file or folder: {path}", file=sys.stderr)
         return 2
-    text = path.read_text(encoding="utf-8")
+    text = list_text(path)
     if not heading_counts(text):
         print(f"check_deviations: {path} has no counted heading ('### Name (n)')", file=sys.stderr)
         return 2
