@@ -1,11 +1,13 @@
 # CI: puts the toolkit commit a mod's pin file (toolkit.version) names in its own worktree on the runner and points the
 # rest of the job at it (D2R_TOOLKIT, PYTHONPATH, D2R_TOOLKIT_STRICT, MODKIT_CASCLIB in GITHUB_ENV). The runner's shared
 # toolkit checkout (-Main) is only fetched, never moved, so a pull or a checked-out branch there cannot change a job.
-#   powershell -ExecutionPolicy Bypass -File <toolkit>\tools\ci_toolkit_pin.ps1 -Main <runner checkout> [-PinFile toolkit.version] [-Base <dir>]
+#   powershell -ExecutionPolicy Bypass -File <toolkit>\tools\ci_toolkit_pin.ps1 -Main <runner checkout> [-PinFile toolkit.version] [-Base <dir>] [-MutexName <lock>]
 # -PinFile: first non-comment line is a 7-40 hex commit SHA. -Base (the worktrees' parent) defaults to the runner's tool
-# cache. -Submodule '' skips the submodule update. Prints "toolkit <sha> at <dir>"; exits non-zero on any failure.
+# cache. -MutexName is the machine-wide lock: a mod replacing its own copy of this logic passes that copy's -Base and lock
+# name, so paths stay the same and old and new jobs on one runner still take turns. -Submodule '' skips the submodule
+# update. Prints "toolkit <sha> at <dir>"; exits non-zero on any failure.
 param([Parameter(Mandatory)] [string]$Main, [string]$PinFile = 'toolkit.version', [string]$Base,
-      [string]$Submodule = 'third_party/PluginSDK')
+      [string]$Submodule = 'third_party/PluginSDK', [string]$MutexName = 'Global\d2r-ci-toolkit')
 $ErrorActionPreference = 'Continue'  # native stderr is progress here; every git call's exit code is checked
 if (-not $Base) {
     if (-not $env:RUNNER_TOOL_CACHE) { throw "pass -Base or set RUNNER_TOOL_CACHE" }
@@ -15,7 +17,7 @@ if (-not (Test-Path -LiteralPath $PinFile -PathType Leaf)) { throw "pin file $Pi
 $pin = @(Get-Content -LiteralPath $PinFile | ForEach-Object { "$_".Trim().TrimStart([char]0xFEFF) } | Where-Object { $_ -and -not $_.StartsWith('#') })[0]
 if ($pin -notmatch '^[0-9a-fA-F]{7,40}$') { throw "${PinFile}: the first non-comment line must be a commit SHA" }
 # A runner's jobs run at once on one machine: one at a time may fetch in the shared checkout and make the worktree.
-$mutex = [System.Threading.Mutex]::new($false, 'Global\d2r-ci-toolkit')
+$mutex = [System.Threading.Mutex]::new($false, $MutexName)
 try {
     # a job killed while holding the mutex abandons it: the next waiter gets it with this exception
     try { [void]$mutex.WaitOne() } catch [System.Threading.AbandonedMutexException] {}

@@ -66,6 +66,27 @@ try {
     Check 'new pin fetched into own worktree' ($r.Code -eq 0 -and (& git -C (Join-Path $base $second) rev-parse HEAD).Trim() -eq $second)
     Check 'fetch did not move shared checkout' ((& git -C $main rev-parse HEAD).Trim() -eq $first)
 
+    # D2R_TOOLKIT and PYTHONPATH are exactly <Base>\<full sha>: a mod keeps its paths by passing its cache as -Base
+    $env:GITHUB_ENV = $envFile; Remove-Item $envFile
+    $r = Run
+    $lines = Get-Content $envFile; Remove-Item Env:GITHUB_ENV
+    $want = Join-Path $base $second
+    Check 'exports are exactly Base\sha' ($r.Code -eq 0 -and $lines -contains "D2R_TOOLKIT=$want" -and $lines -contains "PYTHONPATH=$want")
+
+    # -MutexName: a job waits while another holder (an older copy of this logic) has the same lock, then runs
+    $lock = 'Global\ctp-test-' + [guid]::NewGuid().ToString('N')
+    $held = [System.Threading.Mutex]::new($true, $lock)
+    $out = Join-Path $scratch 'locked.txt'
+    $p = Start-Process powershell -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+        "& '$script' -Main '$main' -PinFile '$pin' -Base '$base' -Submodule '' -MutexName '$lock'")
+    $null = $p.Handle  # cache the handle, or ExitCode reads null after exit
+    $waited = -not $p.WaitForExit(8000)
+    $held.ReleaseMutex(); $held.Dispose()
+    $done = $p.WaitForExit(60000)
+    Check '-MutexName waits for the holder, then runs' ($waited -and $done -and $p.ExitCode -eq 0 -and (Get-Content -Raw $out) -match "toolkit $second at")
+    if (-not $done -or $p.ExitCode -ne 0) { Write-Host "waited=$waited done=$done code=$($p.ExitCode)"; Get-Content $out }
+
     # Missing CascLib in the shared checkout fails after resolving
     Remove-Item (Join-Path $main 'build\CascLib\Release\CascLib.dll')
     $r = Run; Check 'missing CascLib fails' ($r.Code -ne 0 -and $r.Out -match 'CascLib is missing')
