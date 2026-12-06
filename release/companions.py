@@ -49,6 +49,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import posixpath
 import hashlib
 import io
 import json
@@ -347,33 +348,53 @@ def apply_settings(toml: Path, settings: dict) -> None:
     toml.write_text(text, encoding="utf-8")
 
 
+def _key(rel: str) -> str:
+    """One spelling per mod-folder path (separators, ./, x/../, case: Windows paths ignore case), for every comparison."""
+    return posixpath.normpath(_norm(rel)).casefold()
+
+
+def _link(p: Path) -> bool:
+    return p.is_symlink() or p.is_junction()
+
+
 def _linked(base: Path, rel: str) -> bool:
-    """Some existing part of base/rel below base is a symlink or junction (so acting on it would leave the folder)."""
+    """base itself, or some existing part of base/rel, is a symlink or junction (acting on it would leave the folder)."""
     p = Path(base)
-    for part in PurePosixPath(_norm(rel)).parts:
+    if _link(p):
+        return True
+    for part in PurePosixPath(posixpath.normpath(_norm(rel))).parts:
         p = p / part
-        if p.is_symlink() or p.is_junction():
+        if _link(p):
             return True
     return False
 
 
+def _no_link_dir(d: Path, what: str) -> None:
+    if _link(Path(d)):
+        raise CompanionError(f"{what} {d} is a symlink or junction: not pruning through it")
+
+
 def prune_dropped(mod_dir: Path, now: set[str], protect: set[str] = frozenset()) -> list[str]:
     """Delete the files an earlier `install` recorded that `now` no longer has (a companion the manifest dropped), then
-    record `now`. Only recorded files go, never another plugin; a mod folder without a record loses nothing."""
+    record `now`. Only recorded files go, never another plugin or a `protect` path (_key form); a mod folder without a
+    record loses nothing."""
     mod_dir = Path(mod_dir)
+    if _link(mod_dir):
+        return []  # a linked mod folder: deleting would act in its target, so prune nothing
     record = mod_dir / RECORD
     try:
         before = set(json.loads(record.read_text("utf-8")))
     except (OSError, ValueError, TypeError):
         before = set()
+    keep = {_key(r) for r in now} | set(protect)
     gone = []
-    for rel in sorted(before - now):
-        if _norm(rel).lower() in protect or _linked(mod_dir, rel):
-            continue  # the mod's own plugin took the path, or it leads through a link
+    for rel in sorted(before):
         try:
             _safe_rel(rel, rel)
+            if _key(rel) in keep or _linked(mod_dir, rel):
+                continue  # still given, the mod's own plugin took the path, or it leads through a link
             target = _inside(mod_dir, rel, rel)
-        except CompanionError:
+        except (CompanionError, TypeError):
             continue  # a hand-edited record cannot point outside the mod folder
         if target.is_file():
             target.unlink()
@@ -389,20 +410,25 @@ def default_backup(game: Path) -> Path:
 
 
 def move_retired(mod_dir: Path, retired: list[str], keep: set[str], backup: Path) -> list[str]:
-    """Move each `retired` file present in mod_dir that `keep` (lower-case paths the manifest or the mod uses now) does
-    not name to backup/<same path>: a former companion's file the install record never saw (#333). Returns
-    "<rel> -> <dest>" per file moved."""
+    """Move each `retired` file present in mod_dir that `keep` (_key form: what the manifest or the mod uses now) does
+    not name to backup/<same path>: a former companion's file the install record never saw (#333). Every source and
+    destination is checked before the first move, so a refusal moves nothing. Returns "<rel> -> <dest>" per file."""
     mod_dir, backup = Path(mod_dir), Path(backup)
-    moved = []
-    for rel in sorted(dict.fromkeys(_norm(r) for r in retired)):
+    _no_link_dir(mod_dir, "mod folder")
+    _no_link_dir(backup, "backup folder")
+    plan = []
+    for rel in sorted({posixpath.normpath(_norm(r)) for r in retired}):
         src = mod_dir / rel
-        if rel.lower() in keep or _linked(mod_dir, rel) or not src.is_file():
+        if _key(rel) in keep or _linked(mod_dir, rel) or not src.is_file():
             continue
+        if _linked(backup, rel):
+            raise CompanionError(f"backup path {backup / rel} passes through a link: nothing moved")
         dest = backup / rel
         if dest.exists():
             dest = dest.with_name(f"{dest.stem}-{datetime.datetime.now():%H%M%S%f}{dest.suffix}")
-        if _linked(backup, PurePosixPath(rel).parent.as_posix()):
-            raise CompanionError(f"backup path {dest.parent} passes through a link: not moving {rel}")
+        plan.append((rel, src, dest))
+    moved = []
+    for rel, src, dest in plan:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(src, dest)
         moved.append(f"{rel} -> {dest}")
@@ -433,14 +459,17 @@ def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool
         now |= {dst.replace("{mod}", Path(mod_dir).name) for dst in data.get("project_files", {}).values()}
         mod_json = root / "mod.json"  # the mod's own plugins, which `modkit install` put in d2rloader/plugins
         ours = json.loads(mod_json.read_text("utf-8")).get("plugins", []) if mod_json.is_file() else []
-        protect = {f"d2rloader/plugins/{_norm(p).rsplit('/', 1)[-1]}".lower() for p in ours}
-        gone = prune_dropped(Path(mod_dir), now, protect)
-        if data.get("retired"):
+        protect = {_key(f"d2rloader/plugins/{_norm(p).rsplit('/', 1)[-1]}") for p in ours}
+        retired = data.get("retired")
+        if retired:  # check the backup before the recorded prune deletes anything
             game = Path(mod_dir).resolve().parent.parent
-            backup = Path(backup or default_backup(game)).resolve()
-            if backup.is_relative_to(game):  # a backup in the slot would load with the game
+            backup = Path(backup or default_backup(game)).absolute()
+            _no_link_dir(backup, "backup folder")
+            if backup.resolve().is_relative_to(game):  # a backup in the slot would load with the game
                 raise CompanionError(f"backup folder {backup} is inside the game folder {game}: pick one outside it")
-            gone += move_retired(Path(mod_dir), data["retired"], {_norm(r).lower() for r in now} | protect, backup)
+        gone = prune_dropped(Path(mod_dir), now, protect)
+        if retired:
+            gone += move_retired(Path(mod_dir), retired, {_key(r) for r in now} | protect, backup)
     merged: dict[str, dict] = {}
     for c in data["companions"]:
         for section, keys in c.get("loader_settings", {}).items():
