@@ -39,6 +39,14 @@ class RunnerGuard(unittest.TestCase):
         for case in ((REPO, "pull_request", "someone/mod"),
                      (REPO, "pull_request", None),  # no payload: fail closed
                      (REPO, "pull_request", ""),
+                     # malformed head names: an array of matches must not pass the comparison
+                     (REPO, "pull_request", [REPO]),
+                     (REPO, "pull_request", [REPO, REPO]),
+                     (REPO, "pull_request", {"full_name": REPO}),
+                     (REPO, "pull_request", 7),
+                     (REPO, "pull_request", True),
+                     (REPO, "pull_request", REPO + "/x"),
+                     (REPO, "pull_request", " " + REPO),
                      (REPO, "pull_request_target", REPO),
                      (REPO, "workflow_run"),
                      (REPO, "issue_comment"),

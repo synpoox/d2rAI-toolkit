@@ -15,6 +15,7 @@ import argparse
 import json
 import subprocess
 import sys
+from datetime import datetime
 
 
 def gh_api(path, items=False):
@@ -22,6 +23,13 @@ def gh_api(path, items=False):
     out = subprocess.run(["gh", "api", "--paginate", "--jq", ".[]" if items else ".", path],
                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def when(stamp):
+    """A GitHub UTC timestamp; anything else raises, so the check fails closed."""
+    if not isinstance(stamp, str):
+        raise TypeError(f"timestamp {stamp!r} is not a string")
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
 
 
 def check(repo, owner, label, pr, sha, api=gh_api):
@@ -36,21 +44,25 @@ def check(repo, owner, label, pr, sha, api=gh_api):
         if label not in [lab["name"] for lab in pull["labels"]]:
             return False, f"no '{label}' label"
         events = api(f"repos/{repo}/issues/{pr}/timeline?per_page=100", items=True)
-        labeled = [e for e in events if e.get("event") == "labeled" and e["label"]["name"] == label]
+        # every record must say what it is: a record without its type could hide a newer label or force push
+        if not all(isinstance(e, dict) and isinstance(e.get("event"), str) and e["event"] for e in events):
+            return False, "timeline record without its event type, failing closed"
+        labeled = [e for e in events if e["event"] == "labeled" and e["label"]["name"] == label]
         if not labeled:
             return False, "no labeled event"
         last = labeled[-1]
         actor = (last.get("actor") or {}).get("login")
         if actor != owner:
             return False, f"label last added by {actor!r}, not {owner}"
-        pushes = [e["created_at"] for e in events if e.get("event") == "head_ref_force_pushed"]
+        approved = [when(e["created_at"]) for e in labeled][-1]
+        pushes = [when(e["created_at"]) for e in events if e["event"] == "head_ref_force_pushed"]
         suites = []
         for page in api(f"repos/{repo}/commits/{head}/check-suites?per_page=100"):
-            suites += [s["created_at"] for s in page["check_suites"]]
+            suites += [when(s["created_at"]) for s in page["check_suites"]]
         if not suites:
             return False, f"no check suite records when {head} was pushed"
-        pushed = max([min(suites)] + pushes)  # ISO-8601 UTC strings compare in time order
-        if not last["created_at"] > pushed:
+        pushed = max([min(suites)] + pushes)
+        if not approved > pushed:
             return False, f"approval at {last['created_at']} is not after the head push at {pushed}"
         return True, f"approved by {owner} at {last['created_at']} for head {head}"
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:

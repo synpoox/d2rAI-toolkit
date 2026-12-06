@@ -33,5 +33,6 @@ if ($eventName -in 'push', 'workflow_dispatch') { exit 0 }
 if ($eventName -ne 'pull_request') { Deny-Run "event '$eventName' is not allowed" }
 try { $payload = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:GITHUB_EVENT_PATH | ConvertFrom-Json } catch { Deny-Run 'no readable event payload' }
 $head = $payload.pull_request.head.repo.full_name
-if (-not $head -or $head -ne $repo) { Deny-Run "pull request from '$head' (a fork)" }
+# a plain owner/name string only: -ne against an array filters it instead of comparing, which could let a run through
+if ($head -isnot [string] -or $head -notmatch '^[^/\s]+/[^/\s]+$' -or $head -ne $repo) { Deny-Run "pull request from '$head' (a fork)" }
 exit 0

@@ -87,7 +87,8 @@ git diff --no-renames --name-only <base> <head> | py -3 -I docs_only.py --docs "
 **Keeping fork PRs off a self-hosted runner.** A fork PR's workflow comes from the PR, so it can rewrite `runs-on`.
 `tools/ci_runner_guard.ps1` is a runner job-started hook that fails the job before its first step unless the repository
 is allowed and the event is `push`, `workflow_dispatch`, or a `pull_request` from a branch of the same repository;
-every other event, an unreadable payload and a missing allowed list fail closed. The runner starts the hook with no
+every other event and a missing allowed list fail closed. For `pull_request` it reads the event payload: an unreadable
+payload, or a head repository that is not a plain `owner/name` string, fails closed. The runner starts the hook with no
 arguments, so the allowed list is a `ci_runner_guard.repos` file beside the installed copy (one `owner/name` per line;
 `-Repos` overrides it). Install: copy both files to a folder outside every runner work dir that the runner service
 account can read but not write, add `ACTIONS_RUNNER_HOOK_JOB_STARTED=<that folder>\ci_runner_guard.ps1` to each

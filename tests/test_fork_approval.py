@@ -87,6 +87,23 @@ class OwnerApproval(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("failing closed", why)
 
+    def test_record_without_its_type_fails_closed(self):
+        # an untyped record could be a newer label or force push: refuse rather than skip it
+        for record in ({"created_at": "2026-12-01T12:00:00Z", "actor": {"login": "x"}}, {"event": None}):
+            ok, why = check(7, HEAD, fake(APPROVED + [record]))
+            self.assertFalse(ok, record)
+        self.assertFalse(check(7, HEAD, fake([{"event": "labeled", "created_at": "2026-12-01T11:00:00Z",
+                                               "actor": {"login": OWNER}}]))[0])  # labeled without its label
+
+    def test_bad_timestamps_fail_closed(self):
+        for stamp in ("", "yesterday", "2026-12-01", "2026-12-01T11:00:00+05:00", None, 1764586800):
+            self.assertFalse(check(7, HEAD, fake(APPROVED, suites=(stamp,)))[0], f"suite {stamp!r}")
+            self.assertFalse(check(7, HEAD, fake([labeled(OWNER, stamp)]))[0], f"label {stamp!r}")
+            push = {"event": "head_ref_force_pushed", "created_at": stamp}
+            self.assertFalse(check(7, HEAD, fake(APPROVED + [push]))[0], f"force push {stamp!r}")
+        self.assertFalse(check(7, HEAD, fake(APPROVED + [{"event": "head_ref_force_pushed"}]))[0])
+        self.assertFalse(check(7, HEAD, fake(APPROVED, suites=(PUSHED, "")))[0])  # one bad suite among good ones
+
     def test_policy_is_required(self):
         for repo, owner, label in (("", OWNER, LABEL), (REPO, "", LABEL), (REPO, OWNER, "")):
             self.assertFalse(fork_approval.check(repo, owner, label, 7, HEAD, fake(APPROVED))[0])
