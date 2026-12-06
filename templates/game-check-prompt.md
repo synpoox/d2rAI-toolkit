@@ -2,7 +2,7 @@
 
 Read `AGENTS.md`, `d2r-in-game-testing` and the project's game-check doc; they own slot policy, character and procedure. Do not restate or change them, and do not implement or merge.
 
-Test: PR #<N>, issue #<N>, SHA `<sha>`, slot `<slot>`, save `<save>`. Setup/console lines: `<lines>`, from [cheat-commands.md](../knowledge/cheat-commands.md) for the loader in use; confirm each line's acknowledgement before leaving town. Action: `<action>`. Proof: `<the one observation that passes>`.
+Test: PR #<N>, issue #<N>, SHA `<sha>`, slot `<slot>`, save `<save>`. Setup/console lines: `<lines>`, from [cheat-commands.md](../knowledge/cheat-commands.md) for the loader in use; confirm each line's successful acknowledgement while still in town, then leave with bare `goto <level>`. If a line is refused or unacknowledged, stay in town and report FAIL. Action: `<action>`. Proof: `<the one observation that passes>`.
 
 HEAD: test exactly `<sha>`. If the PR head moves, finish on `<sha>`; never reinstall or re-run. The orchestrator decides re-checks.
 
