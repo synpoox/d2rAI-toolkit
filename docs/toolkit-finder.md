@@ -75,6 +75,15 @@ one runner take turns through a machine-wide mutex (`-MutexName`, default `Globa
 its own copy of this logic passes that copy's worktree folder as `-Base` and its lock name as `-MutexName`: the exported
 paths stay the same, and old and new jobs still take turns while both revisions run.
 
+**Skipping a gate on docs-only PRs.** `tools/docs_only.py` reads changed paths on stdin and prints `true` when every
+path is docs (`*.md`, `docs/*`, plus each `--docs` pattern) and none is a `--gate-input` (a docs file the gate reads,
+such as a deviation list). Empty input prints `false`. It is one standard-library file, so a workflow can copy the
+base commit's copy and run it with `-I`, and a PR cannot make its own check pass:
+
+```
+git diff --no-renames --name-only <base> <head> | py -3 -I docs_only.py --docs "changelog.d/*" --gate-input "docs/deviations/*"
+```
+
 ## Python
 
 ```python
