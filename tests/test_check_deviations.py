@@ -70,3 +70,31 @@ class BaselineTemplateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeviationFolderTests(unittest.TestCase):
+    """W5 (#414): the folder of section files checks as the single file; README.md (the index) is not read."""
+    FIX = ROOT / "tests" / "fixtures" / "deviation-list"
+
+    def main(self, path: Path) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = cd.main([str(path)])
+        return code, out.getvalue().replace(str(path), "<list>")
+
+    def test_folder_and_file_give_the_same_result(self):
+        self.assertEqual(self.main(self.FIX / "folder"), self.main(self.FIX / "single.md"))
+        self.assertEqual(self.main(self.FIX / "single.md"), (0, "check_deviations: OK, 3 heading(s) in <list>\n"))
+        self.assertEqual(cd.list_text(self.FIX / "folder"), cd.list_text(self.FIX / "single.md"))
+
+    def test_a_drifted_section_fails_and_a_missing_folder_is_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for f in (self.FIX / "folder").iterdir():
+                (folder / f.name).write_text(f.read_text("utf-8").replace("Not yet (1)", "Not yet (2)"), "utf-8")
+            self.assertEqual(self.main(folder), (1, "<list>: Not yet (2) has 1 rows\n"))
+            self.assertEqual(self.main(folder / "nowhere")[0], 2)
+
+    def test_matches_diff_list_text(self):
+        from shared.classic_import import diff
+        self.assertEqual(cd.list_text(self.FIX / "folder"), diff.list_text(self.FIX / "folder"))
