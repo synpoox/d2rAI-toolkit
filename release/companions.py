@@ -19,6 +19,11 @@ A companion is a community plugin (or its data) that a mod ships next to its own
 
 install also deletes the files of a companion the manifest dropped since the last install (it records what it
 copied in d2rloader/companions-installed.json); no other file is touched, and a folder without a record loses nothing.
+With the manifest's "own_plugins" (the mod's own plugin DLLs: names or wildcards such as "core-*.dll"; mod.json
+"plugins" count too) install also MOVES, never deletes, every other DLL in d2rloader/plugins that the manifest does not
+list, with its <stem>.* files there and its d2rloader/config/<stem>.toml (also without a leading "d2rl-"): a companion
+installed before the record existed. The backup is --backup-dir, else $MODKIT_BACKUPS, else ~/.d2r-modkit/stray-plugins,
+then <date>/<game folder>, as tools/install_plugins.ps1 does. Junctions and symlinks are never entered or moved.
 
 Manifest "game" (top level, and per entry to override): the D2R major.minor the companions were built for, such as
 "3.3". `install` compares it with major.minor of the Version in <game>/.build.info (never a build number) and refuses
@@ -40,6 +45,9 @@ Python 3.12+, standard library only (install also needs modkit, from this toolki
 from __future__ import annotations
 
 import argparse
+import datetime
+import fnmatch
+import os
 import hashlib
 import io
 import json
@@ -188,6 +196,9 @@ def load_manifest(root: Path, manifest: Path | None = None) -> dict:
     for src, dst in files.items():
         _safe_rel(src, f"project_files source {src!r}")
         _safe_rel(dst.replace("{mod}", "Mod"), f"project_files target {dst!r}", "must be a relative path inside the mod folder")
+    own = data.get("own_plugins", [])
+    if not isinstance(own, list) or not all(isinstance(x, str) and x and not re.search(r"[\/]", x) for x in own):
+        raise CompanionError(f"{path}: \"own_plugins\" must be a list of plugin file names or wildcards")
     for c in data["companions"]:
         if not isinstance(c, dict):
             raise CompanionError(f"{path}: every companion must be an object")
@@ -357,10 +368,62 @@ def prune_dropped(mod_dir: Path, now: set[str]) -> list[str]:
     return gone
 
 
-def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool = False) -> list[str]:
+def _plain(p: Path, kind: str) -> bool:
+    """p is a real file or folder (`kind`), not a symlink or junction, so a move never leaves through a link."""
+    if p.is_symlink() or p.is_junction():
+        return False
+    return p.is_dir() if kind == "dir" else p.is_file()
+
+
+def default_backup(game: Path) -> Path:
+    base = Path(os.environ.get("MODKIT_BACKUPS") or Path.home() / ".d2r-modkit" / "stray-plugins")
+    return base / datetime.date.today().isoformat() / Path(game).name
+
+
+def move_unlisted(mod_dir: Path, keep: set[str], own: list[str], backup: Path) -> list[str]:
+    """Move to backup/ (keeping the mod-folder path) each DLL in d2rloader/plugins that neither `keep` (the companion
+    files the manifest gives now) nor `own` (names or wildcards of the mod's own plugins) covers, with its <stem>.*
+    files there and its d2rloader/config/<stem>.toml: a companion installed before the record existed, which
+    prune_dropped cannot know (#333). Returns "<rel> -> <dest>" per file moved."""
+    mod_dir = Path(mod_dir)
+    loader, plugins, config = mod_dir / "d2rloader", mod_dir / "d2rloader" / "plugins", mod_dir / "d2rloader" / "config"
+    if not (_plain(loader, "dir") and _plain(plugins, "dir")):
+        return []
+    kept = {_norm(r).lower() for r in keep}
+    pats = [p.lower() for p in own]
+
+    def covered(f: Path) -> bool:
+        name = f.name.lower()
+        return (f.relative_to(mod_dir).as_posix().lower() in kept or name == "d2rloader.toml" or
+                any(fnmatch.fnmatchcase(name, p) for p in pats))
+
+    moved = []
+    for dll in sorted(plugins.iterdir()):
+        if dll.suffix.lower() != ".dll" or not _plain(dll, "file") or covered(dll):
+            continue
+        stem = dll.stem.lower()
+        files = [f for f in sorted(plugins.iterdir()) if f.name.lower().startswith(stem + ".")]
+        if _plain(config, "dir"):
+            files += [config / f"{s}.toml" for s in dict.fromkeys((dll.stem, dll.stem.removeprefix("d2rl-")))]
+        for f in files:
+            if not _plain(f, "file") or covered(f):
+                continue
+            rel = f.relative_to(mod_dir).as_posix()
+            dest = Path(backup) / rel
+            if dest.exists():
+                dest = dest.with_name(f"{dest.stem}-{datetime.datetime.now():%H%M%S%f}{dest.suffix}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(f, dest)
+            moved.append(f"{rel} -> {dest}")
+    return moved
+
+
+def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool = False,
+            backup: Path | None = None) -> list[str]:
     """Copy generated/companions/ over an installed mod folder, then the manifest's project_files, and apply the
     entries' loader settings. With `prune` (what `install` passes; the stager starts from an empty folder) the files
-    of a companion the manifest dropped since the last install are deleted; returns them."""
+    of a companion the manifest dropped since the last install are deleted, and with "own_plugins" in the manifest
+    unlisted companions are moved to `backup` (default: default_backup); returns them."""
     root = Path(root)
     src = root / "generated" / "companions"
     if not src.is_dir():
@@ -378,6 +441,16 @@ def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool
         now = {f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()}
         now |= {dst.replace("{mod}", Path(mod_dir).name) for dst in data.get("project_files", {}).values()}
         gone = prune_dropped(Path(mod_dir), now)
+        if "own_plugins" in data:
+            game = Path(mod_dir).resolve().parent.parent
+            backup = Path(backup or default_backup(game)).resolve()
+            if backup.is_relative_to(game):  # a backup in the slot would load with the game, or be moved again
+                raise CompanionError(f"backup folder {backup} is inside the game folder {game}: pick one outside it")
+            own = list(data["own_plugins"])
+            mod_json = root / "mod.json"
+            if mod_json.is_file():
+                own += [_norm(p).rsplit("/", 1)[-1] for p in json.loads(mod_json.read_text("utf-8")).get("plugins", [])]
+            gone += move_unlisted(Path(mod_dir), now, own, backup)
     merged: dict[str, dict] = {}
     for c in data["companions"]:
         for section, keys in c.get("loader_settings", {}).items():
@@ -403,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--game", type=Path, help="D2R folder for install")
     ap.add_argument("--root", type=Path, default=Path.cwd(), help="the mod project folder (default: the current folder)")
     ap.add_argument("--manifest", type=Path, help=f"the manifest (default: <root>/{DEFAULT_MANIFEST})")
+    ap.add_argument("--backup-dir", type=Path, help="where install moves unlisted companions (with \"own_plugins\")")
     a = ap.parse_args(argv)
     try:
         if a.command == "fetch":
@@ -416,8 +490,8 @@ def main(argv: list[str] | None = None) -> int:
             check_game(a.game, load_manifest(a.root, a.manifest))
             print(install(a.root, a.game))
             name = json.loads((a.root / "mod.json").read_text("utf-8"))["name"]
-            for rel in overlay(a.root, a.game / "mods" / name, a.manifest, prune=True):
-                print(f"removed dropped companion file: {rel}")
+            for rel in overlay(a.root, a.game / "mods" / name, a.manifest, prune=True, backup=a.backup_dir):
+                print(f"{'moved unlisted' if ' -> ' in rel else 'removed dropped'} companion file: {rel}")
             tables = filter_tables(load_manifest(a.root, a.manifest))
             excel = a.game / "mods" / name / f"{name}.mpq" / "data" / "global" / "excel"
             filled = fill_tables(excel, Base(a.game).bytes, tables) if tables else []

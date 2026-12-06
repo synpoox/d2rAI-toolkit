@@ -503,7 +503,11 @@ or per-entry `game` (`"3.3"`, major.minor only, never a build number) is compare
 `<game>/.build.info` before `install` copies anything; a mismatch refuses, and an unreadable `.build.info` (Steam) only
 warns. `install` records the companion files it copies in `d2rloader/companions-installed.json` and deletes, on the next
 run, the recorded files the manifest no longer produces (a dropped companion); other plugins are never touched, and a
-mod folder without a record loses nothing. Players who update through the launcher or the downloader are pruned by
+mod folder without a record loses nothing. With a top-level `own_plugins` (the mod's own plugin DLLs, names or wildcards
+such as `"core-*.dll"`; `mod.json` `plugins` count too) `install` also moves every other DLL in `d2rloader/plugins/` the
+manifest does not list, with its `<stem>.*` files there and `d2rloader/config/<stem>.toml`, to a backup outside the game
+(`--backup-dir`, else `MODKIT_BACKUPS`, else `~/.d2r-modkit/stray-plugins`): a companion installed before the record
+existed. It never deletes and never enters a junction or symlink. Players who update through the launcher or the downloader are pruned by
 them, from the previous release's file list. Bump one companion per change, after a coexistence check in a test slot. `fetch` never commits anything:
 `generated/` stays out of the repository. The [release stager](#changelog-fragments-and-the-stager) installs the same
 companions into the staged folder.
