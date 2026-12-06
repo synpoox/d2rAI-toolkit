@@ -18,7 +18,14 @@ A companion is a community plugin (or its data) that a mod ships next to its own
   `filter_tables` name when the build did not ship them (from the game's own files, through modkit.base.Base).
 
 install also deletes the files of a companion the manifest dropped since the last install (it records what it
-copied in d2rloader/companions-installed.json); no other file is touched, and a folder without a record loses nothing.
+copied in d2rloader/companions-installed.json); besides "retired" below no other file is touched, and a folder without
+a record loses only its "retired" files.
+The record only knows what an install copied, so the manifest's "retired" lists the files former companions put in the
+mod folder (mod-folder paths, such as "d2rloader/plugins/old.dll" or a config named for its plugin id): install MOVES,
+never deletes, each one present that the manifest no longer gives and no mod.json plugin uses, to a backup outside the
+game: --backup-dir, else $MODKIT_BACKUPS, else ~/.d2r-modkit/stray-plugins, then <date>/<game folder>, as
+tools/install_plugins.ps1 does. A path that passes through a symlink or junction, in the mod folder or the backup, is
+never moved or deleted.
 
 Manifest "game" (top level, and per entry to override): the D2R major.minor the companions were built for, such as
 "3.3". `install` compares it with major.minor of the Version in <game>/.build.info (never a build number) and refuses
@@ -40,6 +47,9 @@ Python 3.12+, standard library only (install also needs modkit, from this toolki
 from __future__ import annotations
 
 import argparse
+import datetime
+import os
+import posixpath
 import hashlib
 import io
 import json
@@ -188,6 +198,11 @@ def load_manifest(root: Path, manifest: Path | None = None) -> dict:
     for src, dst in files.items():
         _safe_rel(src, f"project_files source {src!r}")
         _safe_rel(dst.replace("{mod}", "Mod"), f"project_files target {dst!r}", "must be a relative path inside the mod folder")
+    retired = data.get("retired", [])
+    if not isinstance(retired, list):
+        raise CompanionError(f"{path}: \"retired\" must be a list of paths in the mod folder")
+    for rel in retired:
+        _safe_rel(rel, f"retired {rel!r}", "must be a relative path inside the mod folder")
     for c in data["companions"]:
         if not isinstance(c, dict):
             raise CompanionError(f"{path}: every companion must be an object")
@@ -333,21 +348,53 @@ def apply_settings(toml: Path, settings: dict) -> None:
     toml.write_text(text, encoding="utf-8")
 
 
-def prune_dropped(mod_dir: Path, now: set[str]) -> list[str]:
+def _key(rel: str) -> str:
+    """One spelling per mod-folder path (separators, ./, x/../, case: Windows paths ignore case), for every comparison."""
+    return posixpath.normpath(_norm(rel)).casefold()
+
+
+def _link(p: Path) -> bool:
+    return p.is_symlink() or p.is_junction()
+
+
+def _linked(base: Path, rel: str) -> bool:
+    """base itself, or some existing part of base/rel, is a symlink or junction (acting on it would leave the folder)."""
+    p = Path(base)
+    if _link(p):
+        return True
+    for part in PurePosixPath(posixpath.normpath(_norm(rel))).parts:
+        p = p / part
+        if _link(p):
+            return True
+    return False
+
+
+def _no_link_dir(d: Path, what: str) -> None:
+    if _link(Path(d)):
+        raise CompanionError(f"{what} {d} is a symlink or junction: not pruning through it")
+
+
+def prune_dropped(mod_dir: Path, now: set[str], protect: set[str] = frozenset()) -> list[str]:
     """Delete the files an earlier `install` recorded that `now` no longer has (a companion the manifest dropped), then
-    record `now`. Only recorded files go, never another plugin; a mod folder without a record loses nothing."""
+    record `now`. Only recorded files go, never another plugin or a `protect` path (_key form); a mod folder without a
+    record loses nothing."""
     mod_dir = Path(mod_dir)
+    if _link(mod_dir):
+        return []  # a linked mod folder: deleting would act in its target, so prune nothing
     record = mod_dir / RECORD
     try:
         before = set(json.loads(record.read_text("utf-8")))
     except (OSError, ValueError, TypeError):
         before = set()
+    keep = {_key(r) for r in now} | set(protect)
     gone = []
-    for rel in sorted(before - now):
+    for rel in sorted(before):
         try:
             _safe_rel(rel, rel)
+            if _key(rel) in keep or _linked(mod_dir, rel):
+                continue  # still given, the mod's own plugin took the path, or it leads through a link
             target = _inside(mod_dir, rel, rel)
-        except CompanionError:
+        except (CompanionError, TypeError):
             continue  # a hand-edited record cannot point outside the mod folder
         if target.is_file():
             target.unlink()
@@ -357,10 +404,43 @@ def prune_dropped(mod_dir: Path, now: set[str]) -> list[str]:
     return gone
 
 
-def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool = False) -> list[str]:
+def default_backup(game: Path) -> Path:
+    base = Path(os.environ.get("MODKIT_BACKUPS") or Path.home() / ".d2r-modkit" / "stray-plugins")
+    return base / datetime.date.today().isoformat() / Path(game).name
+
+
+def move_retired(mod_dir: Path, retired: list[str], keep: set[str], backup: Path) -> list[str]:
+    """Move each `retired` file present in mod_dir that `keep` (_key form: what the manifest or the mod uses now) does
+    not name to backup/<same path>: a former companion's file the install record never saw (#333). Every source and
+    destination is checked before the first move, so a refusal moves nothing. Returns "<rel> -> <dest>" per file."""
+    mod_dir, backup = Path(mod_dir), Path(backup)
+    _no_link_dir(mod_dir, "mod folder")
+    _no_link_dir(backup, "backup folder")
+    plan = []
+    for rel in sorted({posixpath.normpath(_norm(r)) for r in retired}):
+        src = mod_dir / rel
+        if _key(rel) in keep or _linked(mod_dir, rel) or not src.is_file():
+            continue
+        if _linked(backup, rel):
+            raise CompanionError(f"backup path {backup / rel} passes through a link: nothing moved")
+        dest = backup / rel
+        if dest.exists():
+            dest = dest.with_name(f"{dest.stem}-{datetime.datetime.now():%H%M%S%f}{dest.suffix}")
+        plan.append((rel, src, dest))
+    moved = []
+    for rel, src, dest in plan:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(src, dest)
+        moved.append(f"{rel} -> {dest}")
+    return moved
+
+
+def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool = False,
+            backup: Path | None = None) -> list[str]:
     """Copy generated/companions/ over an installed mod folder, then the manifest's project_files, and apply the
     entries' loader settings. With `prune` (what `install` passes; the stager starts from an empty folder) the files
-    of a companion the manifest dropped since the last install are deleted; returns them."""
+    of a companion the manifest dropped since the last install are deleted, and its "retired" files are moved to
+    `backup` (default: default_backup); returns them."""
     root = Path(root)
     src = root / "generated" / "companions"
     if not src.is_dir():
@@ -377,7 +457,19 @@ def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool
     if prune:
         now = {f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()}
         now |= {dst.replace("{mod}", Path(mod_dir).name) for dst in data.get("project_files", {}).values()}
-        gone = prune_dropped(Path(mod_dir), now)
+        mod_json = root / "mod.json"  # the mod's own plugins, which `modkit install` put in d2rloader/plugins
+        ours = json.loads(mod_json.read_text("utf-8")).get("plugins", []) if mod_json.is_file() else []
+        protect = {_key(f"d2rloader/plugins/{_norm(p).rsplit('/', 1)[-1]}") for p in ours}
+        retired = data.get("retired")
+        if retired:  # check the backup before the recorded prune deletes anything
+            game = Path(mod_dir).resolve().parent.parent
+            backup = Path(backup or default_backup(game)).absolute()
+            _no_link_dir(backup, "backup folder")
+            if backup.resolve().is_relative_to(game):  # a backup in the slot would load with the game
+                raise CompanionError(f"backup folder {backup} is inside the game folder {game}: pick one outside it")
+        gone = prune_dropped(Path(mod_dir), now, protect)
+        if retired:
+            gone += move_retired(Path(mod_dir), retired, {_key(r) for r in now} | protect, backup)
     merged: dict[str, dict] = {}
     for c in data["companions"]:
         for section, keys in c.get("loader_settings", {}).items():
@@ -403,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--game", type=Path, help="D2R folder for install")
     ap.add_argument("--root", type=Path, default=Path.cwd(), help="the mod project folder (default: the current folder)")
     ap.add_argument("--manifest", type=Path, help=f"the manifest (default: <root>/{DEFAULT_MANIFEST})")
+    ap.add_argument("--backup-dir", type=Path, help="where install moves the manifest's \"retired\" files")
     a = ap.parse_args(argv)
     try:
         if a.command == "fetch":
@@ -416,8 +509,8 @@ def main(argv: list[str] | None = None) -> int:
             check_game(a.game, load_manifest(a.root, a.manifest))
             print(install(a.root, a.game))
             name = json.loads((a.root / "mod.json").read_text("utf-8"))["name"]
-            for rel in overlay(a.root, a.game / "mods" / name, a.manifest, prune=True):
-                print(f"removed dropped companion file: {rel}")
+            for rel in overlay(a.root, a.game / "mods" / name, a.manifest, prune=True, backup=a.backup_dir):
+                print(f"{'moved retired' if ' -> ' in rel else 'removed dropped'} companion file: {rel}")
             tables = filter_tables(load_manifest(a.root, a.manifest))
             excel = a.game / "mods" / name / f"{name}.mpq" / "data" / "global" / "excel"
             filled = fill_tables(excel, Base(a.game).bytes, tables) if tables else []

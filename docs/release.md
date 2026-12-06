@@ -502,8 +502,12 @@ missing source file is an error. A top-level
 or per-entry `game` (`"3.3"`, major.minor only, never a build number) is compared with the Version in
 `<game>/.build.info` before `install` copies anything; a mismatch refuses, and an unreadable `.build.info` (Steam) only
 warns. `install` records the companion files it copies in `d2rloader/companions-installed.json` and deletes, on the next
-run, the recorded files the manifest no longer produces (a dropped companion); other plugins are never touched, and a
-mod folder without a record loses nothing. Players who update through the launcher or the downloader are pruned by
+run, the recorded files the manifest no longer produces (a dropped companion), except a path a `mod.json` plugin now
+uses. The record knows only what an install copied: other files, and everything in a mod folder without a record, are
+left alone, except the top-level `retired` list. It names the files former companions put in the mod folder
+(`"d2rloader/plugins/old.dll"`, `"d2rloader/config/<plugin id>.toml"`); `install` moves each one present that the
+manifest no longer gives to a backup outside the game (`--backup-dir`, else `MODKIT_BACKUPS`, else
+`~/.d2r-modkit/stray-plugins`). Neither step ever acts on a path through a junction or symlink; with `retired`, a mod folder or backup folder that is itself a link is refused before anything moves. Players who update through the launcher or the downloader are pruned by
 them, from the previous release's file list. Bump one companion per change, after a coexistence check in a test slot. `fetch` never commits anything:
 `generated/` stays out of the repository. The [release stager](#changelog-fragments-and-the-stager) installs the same
 companions into the staged folder.

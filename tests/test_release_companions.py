@@ -2,6 +2,8 @@
 import hashlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,14 @@ import companions  # noqa: E402
 
 ITEM_RANGES = "[d2rcore.items]\nitem_stat_ranges = true\n"
 TABLES = ["armor", "weapons", "misc", "itemtypes", "skills", "itemstatcost"]
+
+
+def link_dir(link: Path, target: Path) -> None:
+    """A junction on Windows (what a pd2-data style link is), a directory symlink elsewhere."""
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+    else:
+        os.symlink(target, link, target_is_directory=True)
 
 
 def make_zip(files: dict) -> bytes:
@@ -302,6 +312,143 @@ class CompanionTests(unittest.TestCase):
             (mod / companions.RECORD).unlink()
             self.assertEqual(companions.overlay(root, mod, prune=True), [])
             self.assertTrue((plugins / "x.dll").is_file())
+
+    def retired_setup(self, tmp: str):
+        zipped = make_zip({"d2rloader/plugins/x.dll": b"dll", "Other.mpq/data/sfx/a.flac": b"a"})
+        root = self.project(Path(tmp), zipped)
+        companions.fetch(root, download=lambda *a: zipped)
+        mod = root / "game" / "mods" / "Mod"
+        plugins, config = mod / "d2rloader" / "plugins", mod / "d2rloader" / "config"
+        plugins.mkdir(parents=True)
+        config.mkdir(parents=True)
+        return root, mod, plugins, config
+
+    def set_retired(self, root: Path, retired: list):
+        manifest = json.loads((root / "companions" / "manifest.json").read_text())
+        self.write_manifest(root, dict(manifest, retired=retired))
+
+    def test_install_moves_only_the_retired_files_a_record_never_saw(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, mod, plugins, config = self.retired_setup(tmp)
+            # a companion laid in before the record existed; its config is named for its plugin id, not the DLL
+            (plugins / "d2rl-old.dll").write_bytes(b"old")
+            (config / "old-plugin-id.toml").write_text("k = 1")
+            (config / "orphan.toml").write_text("k = 1")  # a retired config whose DLL went earlier
+            # foreign files, a sidecar sharing the stem, and the mod's own plugin and config are not retired: they stay
+            for f in ("foreign.dll", "d2rl-old.notes.txt", "mine.dll"):
+                (plugins / f).write_bytes(b"keep")
+            (config / "mine.toml").write_text("k = 1")
+            backup = root / "backup"
+            self.set_retired(root, ["d2rloader/plugins/d2rl-old.dll", "d2rloader/config/old-plugin-id.toml",
+                                    "d2rloader/config/orphan.toml", "d2rloader/plugins/x.dll", "d2rloader/plugins/gone.dll"])
+            moved = companions.overlay(root, mod, prune=True, backup=backup)
+            # x.dll is listed again, so it stays; gone.dll is absent
+            self.assertEqual([m.split(" -> ")[0] for m in moved], ["d2rloader/config/old-plugin-id.toml",
+                             "d2rloader/config/orphan.toml", "d2rloader/plugins/d2rl-old.dll"])
+            self.assertEqual((backup / "d2rloader" / "plugins" / "d2rl-old.dll").read_bytes(), b"old")
+            self.assertTrue((backup / "d2rloader" / "config" / "orphan.toml").is_file())
+            self.assertEqual(sorted(p.name for p in plugins.iterdir()), ["d2rl-old.notes.txt", "foreign.dll", "mine.dll", "x.dll"])
+            self.assertEqual(sorted(p.name for p in config.iterdir()), ["filter.json", "mine.toml"])
+            self.assertEqual(companions.overlay(root, mod, prune=True, backup=backup), [])
+            # a backup inside the game folder, and a bad retired path, are refused
+            with self.assertRaises(companions.CompanionError):
+                companions.overlay(root, mod, prune=True, backup=root / "game" / "bk")
+            self.set_retired(root, ["../escape.dll"])
+            with self.assertRaises(companions.CompanionError):
+                companions.load_manifest(root)
+
+    def test_the_mods_own_plugin_on_a_recorded_or_retired_path_survives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, mod, plugins, config = self.retired_setup(tmp)
+            companions.overlay(root, mod, prune=True)  # records x.dll
+            # the manifest drops x; the mod now ships its own x.dll (modkit install copied it first) and retires it
+            gone_zip = make_zip({"d2rloader/plugins/y.dll": b"y"})
+            manifest = json.loads((root / "companions" / "manifest.json").read_text())
+            manifest["companions"] = [dict(manifest["companions"][0], asset="y.zip", sha256=hashlib.sha256(gone_zip).hexdigest(),
+                                           files={"d2rloader/plugins/y.dll": "d2rloader/plugins/y.dll"})]
+            self.write_manifest(root, dict(manifest, retired=["d2rloader/plugins/x.dll"]))
+            companions.fetch(root, download=lambda *a: gone_zip)
+            (plugins / "x.dll").write_bytes(b"mod")
+            (root / "mod.json").write_text(json.dumps({"name": "Mod", "plugins": ["plugin/build/Release/x.dll"]}))
+            self.assertEqual(companions.overlay(root, mod, prune=True, backup=root / "backup"), ["Mod.mpq/data/sfx/a.flac"])
+            self.assertEqual((plugins / "x.dll").read_bytes(), b"mod")
+
+    def test_prune_never_goes_through_a_junction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, mod, plugins, config = self.retired_setup(tmp)
+            outside = root / "outside"
+            (outside / "plugins").mkdir(parents=True)
+            (outside / "plugins" / "old.dll").write_bytes(b"outside")
+            (outside / "x.dll").write_bytes(b"outside")
+            # a junction inside the mod folder (a linked data folder): recorded and retired paths through it stay
+            link_dir(mod / "linked", outside)
+            (mod / "real").mkdir()
+            (mod / "real" / "x.dll").write_bytes(b"inside")
+            link_dir(mod / "inner", mod / "real")  # a link to another folder inside the mod
+            companions.overlay(root, mod, prune=True)
+            record = mod / companions.RECORD
+            record.write_text(json.dumps(json.loads(record.read_text()) + ["linked/x.dll", "inner/x.dll"]))
+            self.set_retired(root, ["linked/plugins/old.dll"])
+            self.assertEqual(companions.overlay(root, mod, prune=True, backup=root / "backup"), [])
+            self.assertEqual((outside / "x.dll").read_bytes(), b"outside")
+            self.assertEqual((mod / "real" / "x.dll").read_bytes(), b"inside")
+            self.assertEqual((outside / "plugins" / "old.dll").read_bytes(), b"outside")
+            self.assertTrue((mod / "linked").is_junction() or (mod / "linked").is_symlink())
+            # a backup whose d2rloader/plugins is a link (into the game) is refused before anything moves
+            (plugins / "old.dll").write_bytes(b"old")
+            self.set_retired(root, ["d2rloader/plugins/old.dll"])
+            backup = root / "backup2"
+            (backup / "d2rloader").mkdir(parents=True)
+            link_dir(backup / "d2rloader" / "plugins", root / "game")
+            with self.assertRaises(companions.CompanionError):
+                companions.overlay(root, mod, prune=True, backup=backup)
+            self.assertEqual((plugins / "old.dll").read_bytes(), b"old")
+            self.assertFalse((root / "game" / "old.dll").exists())
+
+    def test_other_spellings_of_the_mods_own_plugin_path_never_prune_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, mod, plugins, config = self.retired_setup(tmp)
+            (root / "mod.json").write_text(json.dumps({"name": "Mod", "plugins": ["plugin/build/Release/mine.dll"]}))
+            spellings = ["d2rloader/./plugins/mine.dll", r"D2RLoader\Plugins\MINE.dll", "./d2rloader/plugins/mine.dll",
+                         "d2rloader/plugins/x/../mine.dll"]
+            self.set_retired(root, spellings[:3])
+            companions.overlay(root, mod, prune=True, backup=root / "backup")
+            (plugins / "mine.dll").write_bytes(b"mod")
+            record = mod / companions.RECORD
+            record.write_text(json.dumps(json.loads(record.read_text()) + spellings))
+            # x.dll recorded as another spelling is still given: kept too
+            record.write_text(json.dumps(json.loads(record.read_text()) + ["D2RLOADER/plugins/./X.DLL"]))
+            self.assertEqual(companions.overlay(root, mod, prune=True, backup=root / "backup"), [])
+            self.assertEqual((plugins / "mine.dll").read_bytes(), b"mod")
+            self.assertTrue((plugins / "x.dll").is_file())
+
+    def test_a_linked_mod_folder_or_backup_root_is_refused_and_nothing_moves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, mod, plugins, config = self.retired_setup(tmp)
+            (plugins / "old.dll").write_bytes(b"old")
+            (config / "old.toml").write_text("k = 1")
+            self.set_retired(root, ["d2rloader/config/old.toml", "d2rloader/plugins/old.dll"])
+            # the mod folder itself a junction: its target loses nothing
+            linked = root / "game" / "mods" / "Linked"
+            link_dir(linked, mod)
+            with self.assertRaises(companions.CompanionError):
+                companions.overlay(root, linked, prune=True, backup=root / "backup")
+            self.assertEqual(companions.prune_dropped(linked, set()), [])
+            # a backup root that is itself a junction (to another folder outside the game)
+            elsewhere = root / "elsewhere"
+            elsewhere.mkdir()
+            link_dir(root / "bk-link", elsewhere)
+            with self.assertRaises(companions.CompanionError):
+                companions.overlay(root, mod, prune=True, backup=root / "bk-link")
+            # only the later destination (plugins) is linked: the earlier config must not move either
+            backup = root / "bk"
+            (backup / "d2rloader").mkdir(parents=True)
+            link_dir(backup / "d2rloader" / "plugins", elsewhere)
+            with self.assertRaises(companions.CompanionError):
+                companions.overlay(root, mod, prune=True, backup=backup)
+            self.assertTrue((plugins / "old.dll").is_file() and (config / "old.toml").is_file())
+            self.assertEqual(list(elsewhere.iterdir()), [])
+            self.assertFalse((backup / "d2rloader" / "config").exists())
 
     def test_overlay_copies_project_files_into_the_mod_folder(self):
         zipped = make_zip({"d2rloader/plugins/x.dll": b"dll", "Other.mpq/data/sfx/a.flac": b"a"})
