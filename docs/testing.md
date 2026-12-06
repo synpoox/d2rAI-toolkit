@@ -12,6 +12,7 @@ runs. Everything that needs Windows is behind a function, so the scripts also im
 | `testing/game_ctl.py` | Starts and stops the game in a slot, takes screenshots, sends keys, clicks and console lines. |
 | `testing/game_checks.py` | Runs named in-game checks and writes the results and screenshots. |
 | `testing/release_install.py` | Puts the **published** release into a slot, the way a player gets it. |
+| `testing/install_target.py` | A mod install script's gate: prints `slot=`, `config=`, `backup=` for `--game`, or `refused: <why>` (exit 2) for the source game, an unlocked or running slot, another config's slot, or a backup folder inside the game. |
 | `testing/warps.py` | Makes `goto` lines for a level's DS1 reference spots, or a markdown doc for a list of levels. |
 | `testing/force_ds1.py` | Test-only: pins a level to one DS1 variant in a slot's installed `lvlprest.txt`. |
 | `testing/unit_probe.py` | Reads the client's units (monsters, missiles) from the game running in a slot, read-only; see [Reading units](#reading-units-unit_probe). |
