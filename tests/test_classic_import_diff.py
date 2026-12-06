@@ -373,3 +373,30 @@ class PairsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeviationFolderTests(unittest.TestCase):
+    """W5 (#414): a folder of section files reads as the single file it was split from; README.md (the index) is not
+    read."""
+    FIX = Path(__file__).resolve().parent / "fixtures" / "deviation-list"
+    STATUSES = ("not yet", "approximated", "cut")
+
+    def test_the_folder_parses_as_the_single_file_in_file_name_order(self):
+        single = diff.deviations(self.FIX / "single.md", self.STATUSES)
+        self.assertEqual(diff.deviations(self.FIX / "folder", self.STATUSES), single)
+        self.assertEqual(single, (["lvlmaze.blood moor.monlvl", "lvlmaze.den of evil.*", "lvlmaze.cold plains.*"],
+                                  {"not yet": 1, "approximated": 2, "cut": 1}))
+        self.assertEqual(diff.list_text(self.FIX / "folder"), diff.list_text(self.FIX / "single.md"))
+
+    def test_the_folder_gives_the_same_table_diff_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = ("Name | MonLvl", "Rogue Encampment | 1", "Blood Moor | 2", "Cold Plains | 3")
+            for side, last in (("src", rows), ("mod", (*rows[:2], "Blood Moor | 5", "Cold Plains | 4"))):
+                (root / side).mkdir()
+                (root / side / "lvlmaze.txt").write_bytes(table(*last))
+                (root / "d2r").mkdir(exist_ok=True)
+            reports = [diff.report(diff.gate(root / "src", root / "mod", root / "d2r", self.FIX / name, self.STATUSES),
+                                   "P4", "abc123") for name in ("single.md", "folder")]
+        self.assertEqual(reports[0], reports[1])
+        self.assertIn("2 table cells on the deviation list", reports[0])

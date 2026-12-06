@@ -60,6 +60,21 @@ git -C <toolkit> rev-parse HEAD > toolkit.version                      # Git Bas
 git -C <toolkit> rev-parse HEAD | Set-Content -Encoding ascii toolkit.version   # PowerShell
 ```
 
+**On a self-hosted CI runner.** `tools/ci_toolkit_pin.ps1` checks the pinned commit out in its own worktree, so the
+runner's shared toolkit checkout is only fetched, never moved. Run it from the mod root in a step before the build:
+
+```
+powershell -ExecutionPolicy Bypass -File <toolkit>\tools\ci_toolkit_pin.ps1 -Main <runner's toolkit checkout> [-PinFile toolkit.version] [-Base <worktrees' parent>] [-MutexName <lock>]
+```
+
+It fails on a missing pin file, a first line that is not a SHA, or a commit that is neither in the shared checkout nor on its `origin`. Otherwise
+it makes (or reuses, or repairs) `<Base>\<full sha>` (default Base: `RUNNER_TOOL_CACHE\d2r-toolkit`), updates the
+`third_party/PluginSDK` submodule (`-Submodule ''` skips it), needs `build\CascLib\Release\CascLib.dll` in the shared
+checkout, and sets `D2R_TOOLKIT`, `PYTHONPATH`, `D2R_TOOLKIT_STRICT=1` and `MODKIT_CASCLIB` for later steps. Jobs on
+one runner take turns through a machine-wide mutex (`-MutexName`, default `Global\d2r-ci-toolkit`). A mod replacing
+its own copy of this logic passes that copy's worktree folder as `-Base` and its lock name as `-MutexName`: the exported
+paths stay the same, and old and new jobs still take turns while both revisions run.
+
 ## Python
 
 ```python
