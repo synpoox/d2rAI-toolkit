@@ -1,8 +1,11 @@
 # Cheat commands: setting up an in-game test fast
 
-D2RLoader's in-game console takes every cheat below as `cheat <command> <arguments>`, after `debug_mode` turns debug
-on (`debug mode` runs `debug` with the argument `mode` and toggles it, so it can turn debug off). `goto` is the exception: type it bare (`goto 2`, `goto Blood Moor`); `cheat goto` replies
-`Use: goto <level>[,<x>][,<y>]` and does nothing. `nogethit` and `speedup` are unknown commands. Loader 1.3.1 used `cheat goto`. Use them to set up a test (spawn the item, the monster, the level, the stats) instead of playing to the spot: an
+D2RLoader's in-game console takes the cheats below as `cheat <command> <arguments>`, after `debug_mode` turns debug
+on (`debug mode` runs `debug` with the argument `mode` and toggles it, so it can turn debug off). Loader 1.4.0 test setup
+(owner-verified 2026-12-05), in order, confirming each line's acknowledgement before leaving town: `debug_mode`, `god 1`
+(bare: `cheat god` is wrong), `cheat nogethit 1`, `cheat speedup 300`, `cheat easykill 1`, then bare `goto <level>`
+(`goto 2`, `goto Blood Moor`; `cheat goto` replies `Use: goto <level>[,<x>][,<y>]` and does nothing). Bare `nogethit`
+and `speedup` are unknown commands. Loader 1.3.1 used `cheat goto`. Use them to set up a test (spawn the item, the monster, the level, the stats) instead of playing to the spot: an
 agent drives the console far more reliably than clicks and movement ([testing.md](../docs/testing.md), "Controlling
 the game").
 
@@ -91,11 +94,12 @@ The ones tests use. All 157, one grep away: [cheat-commands-all.md](cheat-comman
 | `skillpoints` | `<amount>` | Grants unspent skill points when amount is positive. |
 | `resetskills` | `—` | Calls the native player skill reset helper. |
 | `save` | `<anything>` | Saves all players when any non-empty argument is supplied. |
-| `nogethit` | `<0\|1>` | Toggles the raw no-get-hit reaction debug flag. Unavailable. |
+| `nogethit` | `<0\|1>` | Toggles the raw no-get-hit reaction debug flag. Loader 1.4.0: `cheat nogethit 1` after `debug_mode`. |
 | `quests` | `—` | Completes quest progress through Act 5 Quest 6 for the current difficulty. |
 | `level` | `<level>` | Raises the player up to the class-clamped level through level-up side effects. |
-| `god` | `[0\|1]` | Sets player no-damage, stamina cheat, and mana cheat; no argument toggles. |
-| `speedup` | `<amount>` | Sets VelocityPercent, AttackRate, and FasterCastRate to amount. Unavailable. |
+| `god` | `[0\|1]` | Sets player no-damage, stamina cheat, and mana cheat; no argument toggles. Loader 1.4.0: bare `god 1`, not `cheat god`. |
+| `easykill` | `<0\|1>` | Toggles the native kill-cheat flag. Loader 1.4.0: `cheat easykill 1`. |
+| `speedup` | `<amount>` | Sets VelocityPercent, AttackRate, and FasterCastRate to amount. Loader 1.4.0: `cheat speedup 300` after `debug_mode`. |
 | `itemgridclear` | `[bodyLocation]` | Removes inventory-mode 0 items, optionally filtered by body location. |
 | `killmonster` | `—` | Finds a nearby monster and kills it. |
 | `shrine` | `<id> [@ <x>,<y>]` | Spawns object id 86, maps/clamps shrine type, and attaches Shrines.txt data. |

@@ -336,7 +336,7 @@ A lane starts with no memory, but the issue, agent contract and pinned skills ar
 
 State whether a game check is needed and name it; the testing skill owns slot policy. For RE name the target image and address references; the engine skill owns byte re-verification, unique signatures and compatibility. The agent contract and project conventions own Git, safety, required tests and reporting. Never repeat them in every brief.
 
-Keep new standing rules at their canonical owner, not in each prompt. See the maintainer-only [migration ledger](context-rule-ledger.md). A reviewer uses [reviewer-prompt.md](../templates/reviewer-prompt.md).
+Keep new standing rules at their canonical owner, not in each prompt. See the maintainer-only [migration ledger](context-rule-ledger.md). A reviewer uses [reviewer-prompt.md](../templates/reviewer-prompt.md); a game checker uses [game-check-prompt.md](../templates/game-check-prompt.md).
 
 ## 10. Common failure modes and their fixes
 
