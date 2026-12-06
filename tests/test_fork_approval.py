@@ -95,8 +95,17 @@ class OwnerApproval(unittest.TestCase):
         self.assertFalse(check(7, HEAD, fake([{"event": "labeled", "created_at": "2026-12-01T11:00:00Z",
                                                "actor": {"login": OWNER}}]))[0])  # labeled without its label
 
+    def test_documented_event_types_pass(self):
+        # GitHub's timeline event types use _ and - (#430): other records beside a valid approval change nothing
+        for kind in ("cross-referenced", "line-commented", "commit-commented", "committed", "head_ref_deleted",
+                     "review_requested", "convert_to_draft", "ready_for_review", "mentioned", "subscribed"):
+            record = {"event": kind, "created_at": "2026-12-01T12:00:00Z"}
+            ok, why = check(7, HEAD, fake(APPROVED + [record]))
+            self.assertTrue(ok, f"{kind}: {why}")
+
     def test_unreadable_event_type_fails_closed(self):
-        for kind in ("", " ", "\t", " labeled", "labeled ", "Labeled", "unlabeled\n", 7, ["labeled"]):
+        for kind in ("", " ", "\t", " labeled", "labeled ", "Labeled", "unlabeled\n", 7, ["labeled"],
+                     "-labeled", "labeled-", "cross--referenced", "cross-_referenced", "cross referenced"):
             record = {"event": kind, "created_at": "2026-12-01T12:00:00Z", "label": {"name": LABEL}}
             ok, why = check(7, HEAD, fake(APPROVED + [record]))
             self.assertFalse(ok, repr(kind))
