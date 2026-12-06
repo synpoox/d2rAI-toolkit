@@ -81,9 +81,9 @@ D2RLoader's own list (157 commands), `cheat <command> <arguments>`. Grep it for 
 | `skillmax` | `<skillId> <maxLevel>` | Writes a new Skills.txt max level when valid and maxLevel > 20. |
 | `questdebug` | `<0\|1>` | Legacy raw quest debug toggle. |
 | `save` | `<anything>` | Saves all players when any non-empty argument is supplied. |
-| `easykill` | `<0\|1>` | Toggles the native kill-cheat flag. |
+| `easykill` | `<0\|1>` | Toggles the native kill-cheat flag. Loader 1.4.0: `cheat easykill 1`. |
 | `nokillbydamage` | `<0\|1>` | Toggles the raw no-kill-by-damage debug flag. |
-| `nogethit` | `<0\|1>` | Toggles the raw no-get-hit reaction debug flag. Unavailable. |
+| `nogethit` | `<0\|1>` | Toggles the raw no-get-hit reaction debug flag. Loader 1.4.0: `cheat nogethit 1` after `debug_mode`. |
 | `questcontrol` | `<command>` | Runs the raw quest debug/control parser; e.g. a5q6, e4, xN. |
 | `quests` | `—` | Completes quest progress through Act 5 Quest 6 for the current difficulty. |
 | `texttest` | `—` | Sends a fixed test server-system-message packet to the client. |
@@ -92,8 +92,8 @@ D2RLoader's own list (157 commands), `cheat <command> <arguments>`. Grep it for 
 | `video` | `<id>` | Sends a video/cinematic id to the client helper. |
 | `level` | `<level>` | Raises the player up to the class-clamped level through level-up side effects. |
 | `stamina` | `—` | Sets the infinite stamina cheat flag. |
-| `god` | `[0\|1]` | Sets player no-damage, stamina cheat, and mana cheat; no argument toggles. |
-| `speedup` | `<amount>` | Sets VelocityPercent, AttackRate, and FasterCastRate to amount. Unavailable. |
+| `god` | `[0\|1]` | Sets player no-damage, stamina cheat, and mana cheat; no argument toggles. Loader 1.4.0: bare `god 1`, not `cheat god`. |
+| `speedup` | `<amount>` | Sets VelocityPercent, AttackRate, and FasterCastRate to amount. Loader 1.4.0: `cheat speedup 300` after `debug_mode`. |
 | `attackinfo` | `<level>` | Sets the Combat Log attack-info debug level. |
 | `statsup` | `—` | Runs the stat-up helper for stats 0–3 using 25% of stat 4. |
 | `itemgridclear` | `[bodyLocation]` | Removes inventory-mode 0 items, optionally filtered by body location. |
