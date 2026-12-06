@@ -7,6 +7,8 @@ it into markdown for a PR. A project keeps its own command line (scopes, paths, 
 The deviation list is a markdown file. A table with a Deviation and a Status column holds entries (Status one of the
 project's `statuses`, which the project always names); a table with a Gate column holds patterns
 (`table.row.column` in backticks, fnmatch, lower case). A Gate row in a table without Status names its entry by Deviation.
+The list may also be a folder of section files: its `*.md` files read as one file, joined in sorted file-name order,
+except `README.md`, the folder's index (list_text()).
 """
 from __future__ import annotations
 
@@ -155,12 +157,21 @@ def compare(name: str, src: Table, mod: Table, ren: dict[str, dict[str, str]] | 
     return res
 
 
+def list_text(path: Path) -> str:
+    """The deviation list's text: the file, or a folder's `*.md` sections but README.md (its index) joined in sorted
+    file-name order, so a list split at its headings parses as the single file did."""
+    if not path.is_dir():
+        return path.read_text("utf-8")
+    return "\n".join(f.read_text("utf-8") for f in sorted(path.glob("*.md"), key=lambda f: f.name)
+                     if f.name != "README.md")
+
+
 def deviations(path: Path, statuses: tuple[str, ...]) -> tuple[list[str], dict[str, int]]:
-    """The deviation list's Gate patterns and its entry count by status (format in the module docstring). Fails on a
-    status not in `statuses` and on a Gate row that names no entry."""
+    """The deviation list's Gate patterns and its entry count by status (format in the module docstring; a file or a
+    folder, list_text()). Fails on a status not in `statuses` and on a Gate row that names no entry."""
     patterns, cols, entries = [], None, dict.fromkeys(statuses, 0)
     listed, named = set(), []
-    for line in path.read_text("utf-8").splitlines():
+    for line in list_text(path).splitlines():
         if not line.startswith("|") or set(line) <= set("|-: "):
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
