@@ -31,15 +31,19 @@ TABLES = {**tsi.TABLES,
           "itemstatcost": tsi.TABLES["itemstatcost"] + _table(
               "Stat | *ID | Signed | Save Bits | Save Add | Save Param Bits | CSvBits",
               "fireresist | 39 |  | 8 | 50 |  | ", "maxfireresist | 40 |  | 5 |  |  | ",
-              "item_allskills | 127 |  | 3 |  |  | ").split("\r\n", 1)[1],
+              "item_allskills | 127 |  | 3 |  |  | ", "item_addskill_tab | 188 |  | 3 |  | 16 | ").split("\r\n", 1)[1],
           "properties": tsi.TABLES["properties"] + _table("code | func1 | stat1 | val1", "res-fire | 1 | fireresist | ",
-                                                          "allskills | 1 | item_allskills | ").split("\r\n", 1)[1],
+                                                          "allskills | 1 | item_allskills | ",
+                                                          "skilltab | 10 | item_addskill_tab | ").split("\r\n", 1)[1],
           "itemtypes": _table("Code | Equiv1 | Equiv2", "helm | armo | ", "armo |  | ", "rune | misc | ",
                               "scha | char | ", "char | misc | "),
           "armor": _table(tsi.ITEM + " | gemapplytype", "tcp | Test Cap | helm |  | 0 | 0 | 12 | 5 | 2 | 2 | 2 | 1"),
           "gems": _table("code | helmMod1Code | helmMod1Param | helmMod1Min | helmMod1Max", "r01 | cast1 |  | 5 | 5"),
           "sets": _table("index | PCode2a | PMin2a | PMax2a"),
-          "skilldesc": _table("skilldesc | SkillPage"),
+          "skills": _table("skill | *Id | charclass | reqlevel | reqskill1 | reqskill2 | reqskill3 | maxlvl | skilldesc",
+                           "Fire Blast | 0 | tst | 1 |  |  |  | 20 | ", "Big Blast | 1 | tst | 3 | Fire Blast |  |  | 20 | ",
+                           "Other Hit | 2 | oth | 1 |  |  |  | 20 | otherhit"),
+          "skilldesc": _table("skilldesc | SkillPage", "otherhit | 2"),
           "elemtypes": _table("Elemental Type | Code", "None | ", "Fire | fire"),
           "difficultylevels": _table("Name | ResistPenalty", "Normal | 0", "Nightmare | -40", "Hell | -100"),
           "plrtype": _table("Name | Token", "Tester | TS", "Other | OT")}
@@ -146,6 +150,19 @@ class Synthetic(unittest.TestCase):
             si.main(["--excel", str(self.dir / "excel"), "--sheet", str(self.save), "--text"])
         self.assertIn("FCR 15%: 12 frames at 9%, next 20% (11f)", out.getvalue())
 
+    def test_skill_tab_reads_the_game_layer(self):
+        tmpl = self.dir / "Other" / "Tmpl.d2s"
+        tmpl.parent.mkdir()
+        tmpl.write_bytes(tsi.synthetic_template(cls=1, skills=1))
+        tmpl.with_suffix(".d2rl").write_bytes(tsi.sidecar(tmpl.read_bytes()))
+        # class 1, tree page 2: the game stores layer 1 << 3 | 1 = 9; the table-param form 1 * 3 + 1 = 4 gives nothing
+        loadout = {"class": "Other", "name": "Tabber", "level": 4, "skills": {"Other Hit": 1},
+                   "items": [{"normal": "Small Charm", "at": [0, 0], "add": {"skilltab": ["9", 2]}},
+                             {"normal": "Small Charm", "at": [1, 0], "add": {"skilltab": ["4", 5]}}]}
+        save = si.write_character(self.t, loadout, tmpl, tmpl.parent, random.Random(3))
+        skills = {s["name"]: (s["tree"], s["hard"], s["bonus"]) for s in cs.load(self.t, save)["skills"]}
+        self.assertEqual(skills, {"Other Hit": (2, 1, 2)})
+
     def test_no_animdata(self):
         (self.dir / "animdata.d2").unlink()
         self.assertIn("error", cs.load(self.t, self.save)["breakpoints"])
@@ -184,7 +201,9 @@ class Evidence(unittest.TestCase):
         tal = next(s for s in sh["sets"] if s["set"].startswith("Tal Rasha"))
         self.assertEqual((tal["items"], tal["stats"]), (2, {"hpregen": 10}))  # in game: Replenish Life +10
         skills = {s["name"]: s["level"] for s in sh["skills"]}
-        self.assertEqual(skills["Combustion"], 40)  # 20 hard + 18 gear + 2 from Ormus
+        # 20 hard + 15 gear + 2 from Ormus: its Burning charms were written with the raw table param 3 (before
+        # #445), which the game does not count; with game-layer charms (8) it is 40
+        self.assertEqual(skills["Combustion"], 37)
         # the Tal amulet and belt FCR lists need three pieces: 155, not 175
         self.assertEqual((sh["rates"]["fcr"], sh["breakpoints"]["fcr"]["frames"]), (155, 8))
 

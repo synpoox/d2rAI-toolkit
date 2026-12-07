@@ -237,7 +237,8 @@ def sheet(t: Tables, data: bytes, name: object = "save", anim: dict | None = Non
                        "uncapped": {d: g(stat) + p for d, p in diffs}}
     rates = {k: g(v) for k, v in RATES.items()}
 
-    # skills: hard points + all, class, tab (class * 3 + skilldesc page - 1), element and single-skill bonuses
+    # skills: hard points + all, class, tab, element and single-skill bonuses. The tab layer in a game-written save is
+    # class << 3 | (skilldesc page - 1) (Burning, table param 3: layer 8); a raw table param gives no bonus in game
     pages = {r["skilldesc"]: int(r.get("SkillPage") or 0) for r in _rows(t, "skilldesc")}
     etypes = [r.get("Code", "") for r in _rows(t, "elemtypes")]
     own = sorted((r for r in t.skills if r.get("charclass") == cs["Code"]), key=lambda r: int(r["*Id"]))
@@ -245,7 +246,7 @@ def sheet(t: Tables, data: bytes, name: object = "save", anim: dict | None = Non
     for r, hard_pts in zip(own, s.skills()):
         sid, page, et = int(r["*Id"]), pages.get(r.get("skilldesc"), 0), r.get("EType", "")
         bonus = (g("item_allskills") + g("item_addclassskills", cls) + g("item_singleskill", sid)
-                 + (g("item_addskill_tab", cls * 3 + page - 1) if page else 0)
+                 + (g("item_addskill_tab", cls << 3 | page - 1) if page else 0)
                  + (g("item_elemskill", etypes.index(et)) if et in etypes else 0))
         # item bonuses only raise skills with a hard point (oskills are listed separately)
         skills.append({"id": sid, "name": r["skill"], "tree": page, "hard": hard_pts, "bonus": bonus,
