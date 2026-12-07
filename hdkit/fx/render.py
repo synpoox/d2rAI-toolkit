@@ -963,9 +963,9 @@ class FxOverlay:
             att = {"view": (ds if aura else dep).create_view(), "depth_load_op": "load", "depth_store_op": "store"}
             if aura:
                 att.update(stencil_load_op="load", stencil_store_op="store")
+            from ..view.gpu import color_attachment
             rp = enc.begin_render_pass(
-                color_attachments=[{"view": col.create_view(), "resolve_target": res.create_view(), "load_op": "load",
-                                    "store_op": "store"}], depth_stencil_attachment=att)
+                color_attachments=[color_attachment(col, res, "load", "store")], depth_stencil_attachment=att)
             if aura:
                 rp.set_stencil_reference(_aura.AURA_REF)
             for d in group:

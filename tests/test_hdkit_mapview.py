@@ -374,5 +374,22 @@ class WorldTest(unittest.TestCase):
             self.assertEqual([e["name"] for e in wc.preset()["entities"]], [d["entities"][1]["name"]])
 
 
+
+class MsaaDefault(unittest.TestCase):
+    """Map renders default to no MSAA (the game draws none); --msaa 4 is opt-in and never reuses a 1x renderer."""
+
+    def test_renderer_and_flag(self):
+        import types
+        from unittest import mock
+        from hdkit.view.mapview import cli, hd
+        fake = types.ModuleType("hdkit.view.gpu")
+        fake.Renderer = lambda msaa=4: types.SimpleNamespace(msaa=msaa)
+        with mock.patch.dict(sys.modules, {"hdkit.view.gpu": fake}), mock.patch.object(hd, "_R", []):
+            self.assertEqual(hd.renderer().msaa, 1)
+            self.assertEqual(hd.renderer(4).msaa, 4)
+            self.assertEqual(len(hd._R), 1)
+        self.assertEqual(cli.build_parser().parse_args(["hd", "m"]).msaa, 1)
+        self.assertEqual(cli.build_parser().parse_args(["hd", "m", "--msaa", "4"]).msaa, 4)
+
 if __name__ == "__main__":
     unittest.main()
