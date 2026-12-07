@@ -53,7 +53,12 @@ TABLES = {
                               ("newskills", 8), ("hitpoints", 21), ("maxhp", 21), ("mana", 21), ("maxmana", 21),
                               ("stamina", 21), ("maxstamina", 21), ("level", 7), ("experience", 32), ("gold", 25),
                               ("goldbank", 25)])],
-                         "armorclass | 31 |  | 11 | 10 |  | ", "item_magicbonus | 80 |  | 9 | 100 |  | ",
+                         "armorclass | 31 |  | 11 | 10 |  | ",
+                         *[f"{n} | {i} |  | {b} | {a} |  | " for n, i, b, a in (
+                             ("mindamage", 21, 11, 300), ("maxdamage", 22, 11, 300), ("secondary_mindamage", 23, 11, 300),
+                             ("secondary_maxdamage", 24, 11, 300), ("item_throw_mindamage", 159, 8, 50),
+                             ("item_throw_maxdamage", 160, 8, 50))],
+                         "item_magicbonus | 80 |  | 9 | 100 |  | ",
                          "item_addclassskills | 83 |  | 3 |  | 3 | ", "item_fastercastrate | 105 |  | 7 |  |  | ",
                          "item_singleskill | 107 |  | 3 |  | 9 | ", "item_addskill_tab | 188 |  | 3 |  | 16 | ",
                          "item_numsockets | 194 |  | 4 |  |  | ",
@@ -63,9 +68,14 @@ TABLES = {
                        "death-skill | 11 | item_skillondeath | ", "tst-skill-rand-ctc | 26 |  | ",
                        "randclassskill | 36 | item_addclassskills | 2", "skilltab | 10 | item_addskill_tab | ",
                        "sock | 14 | item_numsockets | ",
+                       "dmg-min | 5 |  | ", "dmg-max | 6 |  | ",
                        "corrupt | 1 | corrupted | ", "corruptnum | 1 | corruptor | "),
     "armor": _tsv(ITEM, "tcp | Test Cap | helm |  | 0 | 0 | 12 | 5 | 2 | 2 | 2"),
-    "weapons": _tsv(ITEM + " | 2handed", "tsp | Test Spear | spea |  | 0 | 0 | 50 |  | 0 | 2 | 4 | 1"),
+    "weapons": _tsv(ITEM + " | 2handed | mindam | maxdam | 2handmindam | 2handmaxdam | minmisdam | maxmisdam",
+                    "tsp | Test Spear | spea |  | 0 | 0 | 50 |  | 0 | 2 | 4 | 1 |  |  | 9 | 15 |  | ",
+                    "tbl | Test Blade | spea |  | 0 | 0 | 50 |  | 0 | 1 | 3 |  | 39 | 44 |  |  |  | ",
+                    "tbs | Test Bastard | spea |  | 0 | 0 | 50 |  | 0 | 1 | 3 | 1 | 7 | 19 | 20 | 28 |  | ",
+                    "tax | Test Thrower | spea |  | 0 | 0 | 50 |  | 0 | 1 | 3 |  | 4 | 7 |  |  | 7 | 8"),
     "misc": _tsv(ITEM, "r01 | Alpha Rune | rune |  | 0 | 1 |  |  |  | 1 | 1",
                  "cm1 | Small Charm | scha |  | 0 | 1 |  |  |  | 1 | 1"),
     "itemtypes": _tsv("Code | Equiv1 | Equiv2 | BodyLoc1 | BodyLoc2", "helm | armo |  | head | head", "armo |  |  |  | ",
@@ -317,8 +327,9 @@ class Synthetic(unittest.TestCase):
         self.assertEqual({**fresh, "current": b"\x80\0\0"}, si.progress(0))  # "none" is a new character's
         self.assertEqual(si.read_progress(self.write(name="Old", progress="none", open_hell=True).read_bytes())
                          ["progression"], 15)
-        with self.assertRaisesRegex(ValueError, "progress must be one of"):
-            self.write(progress="act 3")
+        for bad in ("act 3", ["all"], 3):
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "progress must be one of"):
+                self.write(progress=bad)
 
     def test_progress_round_trips_and_refuses_unknown_layouts(self):
         data = bytearray(self.write().read_bytes())
@@ -363,6 +374,38 @@ class Synthetic(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 si._publish_new({dest: b"x"})
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["Nolink.d2rl", "Nolink.d2s"])
+
+    def test_flat_damage_goes_to_the_damage_the_base_has(self):
+        # #448: game-written saves keep a weapon's flat damage only in the stats of the damage its base deals (one-hand,
+        # two-hand, thrown); other items hold all three. Grief's +280 does not fit the 8-bit thrown stat.
+        add = {"dmg-min": 280, "dmg-max": 340}
+        items = [{"normal": "Test Blade", "at": [0, 0], "add": add}, {"normal": "Test Spear", "at": [1, 0], "add": add},
+                 {"normal": "Test Bastard", "at": [3, 0], "add": add},
+                 {"normal": "Test Thrower", "at": [4, 0], "add": {"dmg-min": 20, "dmg-max": 30}},
+                 {"normal": "Small Charm", "at": [5, 0], "add": {"dmg-min": 5}}]
+        sec = si.Sections(self.t, self.write(name="Grief", items=items).read_bytes())
+        got = [{self.t.stats[s]["Stat"]: v for s, _, v in it["props"]} for it in sec.items]
+        self.assertEqual(got, [{"mindamage": 280, "maxdamage": 340},
+                               {"secondary_mindamage": 280, "secondary_maxdamage": 340},
+                               {"mindamage": 280, "maxdamage": 340, "secondary_mindamage": 280, "secondary_maxdamage": 340},
+                               {"mindamage": 20, "maxdamage": 30, "item_throw_mindamage": 20, "item_throw_maxdamage": 30},
+                               {"mindamage": 5, "secondary_mindamage": 5, "item_throw_mindamage": 5}])
+        with self.assertRaisesRegex(ValueError, "item_throw_mindamage = 280 does not fit its 8 save bits"):
+            self.write(name="Thrown", items=[{"normal": "Test Thrower", "at": [0, 0], "add": add}])
+
+    def test_a_save_without_a_mercenary_section(self):
+        # #447: a Classic character's save ends its lists without "jf"/"kf"; it reads and writes, but hires no one
+        data = self.tmpl.read_bytes()
+        self.tmpl.write_bytes(data[:data.rindex(b"jf")])
+        self.tmpl.with_suffix(".d2rl").write_bytes(sidecar(self.tmpl.read_bytes()))
+        sec = si.Sections(self.t, self.tmpl.read_bytes())
+        self.assertEqual((sec.jf, sec.merc_items, sec.merc_end), (None, [], len(sec.data)))
+        dest = self.write()
+        self.assertEqual(len(si.Sections(self.t, dest.read_bytes()).items), 2)
+        with contextlib.redirect_stdout(io.StringIO()):
+            si.main(["--excel", str(self.dir / "excel"), "--decode", str(dest)])
+        with self.assertRaisesRegex(ValueError, "no mercenary section"):
+            self.write(self.merc())
 
     def test_wrong_class_template_and_versions_are_refused(self):
         with self.assertRaisesRegex(ValueError, "is a Tester, not a Other"):

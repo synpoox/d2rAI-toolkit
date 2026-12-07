@@ -233,7 +233,11 @@ def sheet(t: Tables, data: bytes, name: object = "save", anim: dict | None = Non
             "total": mana_base + mana_flat + mana_base * g("item_maxmana_percent") // 100}
     diffs = [(r["Name"].lower(), int(r.get("ResistPenalty") or 0)) for r in _rows(t, "difficultylevels")]
     # Anya's scroll (Prison of Ice word, bit 0x80): +10 all resists per difficulty it was read in (seen in game)
-    anya = 10 * sum(bool(q[37] & 0x80) for q in read_progress(data)["quests"])
+    try:
+        anya = 10 * sum(bool(q[37] & 0x80) for q in read_progress(data)["quests"])
+    except ValueError as x:  # quests not at the known offsets: the sheet without the scroll, as before #449
+        anya = 0
+        notes.append(f"not counted: Anya's resist scroll ({x})")
     resists = {}
     for el, stat in ELEMENTS.items():
         cap = 75 + g("max" + stat)  # the engine's 75% cap, raised by max resist
