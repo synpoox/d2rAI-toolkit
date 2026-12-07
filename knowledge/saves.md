@@ -101,11 +101,11 @@ Bit-packed (LSB first), each item padded to a byte. Retail 3.3 layout, as decode
 | Level (header + stat 12), experience, stat points, skill points, base stats | Yes (fix checksum, size, sidecar) |
 | Class skill bytes ("if") | Yes |
 | Gold, waypoints, quests | Likely (not tested) |
-| **Items under the extended format** | **No.** The extended format stores wider item/stat/affix/skill IDs whose exact widths are not documented; two hand-built items made the characters vanish even with correct checksums and hashes |
+| **Items under the extended format** | **Yes, only by the verified procedure** in [save-editing.md](save-editing.md): game-written template, byte-exact round trip first, one loader version and schema. Rare, crafted and personalized items and custom pages are unverified. Hand-built items without that procedure made characters vanish even with correct checksums and hashes |
 | Item widths after changing itemstatcost `Save Bits`/`CSvBits` | Existing saves break: decide widths before release |
 | Quest words, for test characters | Yes, closed save. Reset the quests a test needs: D2R runs a quest's kill handler only while the quest is open in that difficulty, so a test that passed once fails on the same character later |
 
-Get test items with D2RLoader's debug-mode **Item Spawner** instead of writing items.
+For quick test items, D2RLoader's debug-mode **Item Spawner** is still the lowest-risk source. To write items offline, follow [save-editing.md](save-editing.md) and respect its limits.
 
 ## Notes
 
@@ -135,7 +135,7 @@ The first four bytes after the signature tell the formats apart.
 So the u32 at 0x04 is `0x44520000 | extended version`: `RD` (`0x52 0x44`) in bytes 0x06-0x07, the version in the low
 16 bits. Both numbers are right for their loader version: **5** on saves written by loader 1.3.1, which ships SDK 0.3.0
 services ([d2rloader-capabilities.md](d2rloader-capabilities.md), "Loader and SDK differ"); **6** is documented by the
-SDK 0.4.0 README for a loader that carries its custom-page change, and no such save has been seen here. A tool must not compare the whole u32 to one constant. Test
+SDK 0.4.0 README for a loader that carries its custom-page change, and the scan above found none. Version 6 has since been written and round-tripped by hand ([save-editing.md](save-editing.md)). A tool must not compare the whole u32 to one constant. Test
 bytes 0x06-0x07 for `RD` to tell extended from retail, and read the low 16 bits as the extended version
 (`testing/lod_checks.py` does the first).
 
@@ -154,7 +154,7 @@ Rust `.d2s` parser (v96-v105); **observed** = seen in this toolkit's own tests, 
 |---|---|---|---|
 | Loads where | Retail D2R and D2RLoader | D2RLoader with extended mode on, nowhere else ("cannot load in retail D2R or with extended mode disabled") | doc |
 | Character stat id ("gf") | 9 bits, list ends `0x1ff` (ids 0-510) | 16 bits, ends `0xffff` | code |
-| Item stat id | 9 bits, ends `0x1ff` | wider (exact width not documented) | code / unverified |
+| Item stat id | 9 bits, ends `0x1ff` | 16 bits, ends `0xffff` (item version 6, one tested schema; other schemas unverified) | observed ([save-editing.md](save-editing.md)); code |
 | Class skills ("if") | exactly 30 bytes, one per class skill | more than 30 allowed | doc |
 | Skill ids inside items (oskill, charges, chance-to-cast) | bounded by the stat's `Save Param Bits` | full skill id up to 32,767 | doc |
 | Magic prefix / suffix id | 11 bits (rows 0-2047) | wider ("preserve the wider affix IDs") | code; doc |
@@ -164,7 +164,7 @@ Rust `.d2s` parser (v96-v105); **observed** = seen in this toolkit's own tests, 
 | Item x / y | 4 bits per axis, so a grid is at most 16 x 16 | same | doc |
 | Character file size | 65,535 bytes | **1 MiB** | doc |
 | Custom player pages (plugin inventories) | 1, and the save does not record which plugin owns it | **up to 247**, each identified by plugin scope + plugin id + `logicalId` | doc |
-| Hand-built items | retail layout decoded here | rejected: two hand-built items made characters vanish with correct checksums | observed |
+| Hand-built items | retail layout decoded here | Early history: two hand-built items were rejected and the characters vanished with correct checksums and hashes (root cause unconfirmed). Later, items written by the scoped procedure in [save-editing.md](save-editing.md) loaded and survived a Save and Exit | observed |
 | Public parsers | read v96-v105, widths from `itemstatcost` | none found | code; unverified |
 
 Retail D2R character stat ids in 3.3 use ids 0-367 (build 93847 `itemstatcost` has 368 rows), well inside 510.
@@ -185,7 +185,7 @@ affixes, 4095 uniques and sets).
 | Fact | Source |
 |---|---|
 | The extended format first shipped in loader 1.3.0-beta (2026-09-15); 1.3.1-beta followed on 2026-09-24. Every release is labelled beta | doc |
-| The save tools (`modkit/saves.py`, `testing/save_edit.py`) refuse any version word but `0x69` and `0x44520005`, so a loader 1.4.0 save (`0x44520006`) cannot be read or edited yet | code |
+| The save tools (`modkit/saves.py`, `testing/save_edit.py`) refuse any version word but `0x69` and `0x44520005`, so the pinned stat editor cannot open a loader 1.4.0 save (`0x44520006`). Manual byte edits plus `modkit.saves.finalize` do work on one: see [save-editing.md](save-editing.md) | code; observed |
 | It has changed once (not yet in saves written by loader 1.3.1): SDK 0.4.0 moved the character version `0x44520005` to `0x44520006` and the item version 5 to 6. Older saves still load and **are rewritten in the new format on their next save**. Old custom-page items do not name their plugin: load and save them once with only their original page active | doc |
 | Whether an older loader reads a save written by a newer one is not documented: assume one-way | unverified |
 | Multiplayer checks the save format; TCP/IP also checks loader version, mod, shared plugins and the `itemstatcost` schema | doc |
