@@ -165,6 +165,13 @@ class Synthetic(unittest.TestCase):
         skills = {s["name"]: (s["tree"], s["hard"], s["bonus"]) for s in cs.load(self.t, save)["skills"]}
         self.assertEqual(skills, {"Other Hit": (2, 1, 5)})
 
+    def test_unknown_quest_layout_is_a_note(self):
+        data = bytearray(self.save.read_bytes())
+        data[si.QUESTS:si.QUESTS + 4] = bytes(4)  # no quests at the known offset: the sheet still loads (#449 review)
+        sh = cs.sheet(self.t, bytes(data))
+        self.assertEqual(sh["resists"]["fire"]["quests"], 0)
+        self.assertTrue(any(n.startswith("not counted: Anya's resist scroll") for n in sh["notes"]))
+
     def test_no_animdata(self):
         (self.dir / "animdata.d2").unlink()
         self.assertIn("error", cs.load(self.t, self.save)["breakpoints"])

@@ -400,11 +400,13 @@ class Sections:
         pos = self.items_end + 4  # the corpse list: JM, count, then per corpse 12 bytes and its own item list
         for _ in range(self._count(self.items_end, name)):
             pos = self._list(t, pos + 12, name)[1]
-        self.jf = pos  # the mercenary: "jf", then its item list only while one is hired (header merc id not 0)
-        if data[pos:pos + 2] != b"jf":
-            raise ValueError(f"{name}: no mercenary section ('jf') after the corpse list")
-        self.merc_items, self.merc_end = (self._list(t, pos + 2, name) if data[pos + 2:pos + 4] == b"JM"
-                                          else ([], pos + 2))
+        # the mercenary: "jf", then its item list only while one is hired (header merc id not 0); a save without
+        # "jf" (a Classic character) has no mercenary: jf is None
+        self.jf = pos if data[pos:pos + 2] == b"jf" else None
+        self.merc_items, self.merc_end = [], pos
+        if self.jf is not None:
+            self.merc_items, self.merc_end = (self._list(t, pos + 2, name) if data[pos + 2:pos + 4] == b"JM"
+                                              else ([], pos + 2))
 
     def _count(self, pos: int, name: object) -> int:
         if self.data[pos:pos + 2] != b"JM":
@@ -440,6 +442,11 @@ def _num(s, default: int = 0) -> int:
 
 def _sid(t: Tables, name: str) -> int:
     return t.stat_ids[name.lower()]
+
+
+# flat damage properties (func 5 min, 6 max): the stat for each kind of damage and the weapons.txt column it needs
+DAMAGE = {5: (("mindamage", "mindam"), ("secondary_mindamage", "2handmindam"), ("item_throw_mindamage", "minmisdam")),
+          6: (("maxdamage", "maxdam"), ("secondary_maxdamage", "2handmaxdam"), ("item_throw_maxdamage", "maxmisdam"))}
 
 
 def _prop_stats(t: Tables, code: str, par: str, lo: str, hi: str, roll, cls: int, fx: dict) -> list[tuple]:
@@ -492,10 +499,9 @@ def _prop_stats(t: Tables, code: str, par: str, lo: str, hi: str, roll, cls: int
             v = default if roll is None else value(roll)
             if f in (1, 2, 3, 8):
                 out.append((sid, 0, v))
-            elif f == 5:
-                out += [(_sid(t, s), 0, v) for s in ("mindamage", "secondary_mindamage", "item_throw_mindamage")]
-            elif f == 6:
-                out += [(_sid(t, s), 0, v) for s in ("maxdamage", "secondary_maxdamage", "item_throw_maxdamage")]
+            elif f in (5, 6):  # a weapon holds only the stats of the damage its base has; other items all three
+                w = fx.get("weapon")  # (game-written saves: Short Sword mindamage, Yari secondary_*, rings all three)
+                out += [(_sid(t, s), 0, v) for s, col in DAMAGE[f] if w is None or _num(w.get(col))]
             elif f == 7:
                 out += [(_sid(t, "item_maxdamage_percent"), 0, v), (_sid(t, "item_mindamage_percent"), 0, v)]
             elif f == 10:  # skill tab: table param class*3+tab is stored as layer class<<3|tab (game-written saves)
@@ -732,7 +738,7 @@ def build_item(t: Tables, spec: dict | str, cls: int, rng: random.Random, where=
     unknown = set(rolls) - {k for k, _ in keyed}
     if unknown:
         raise ValueError(f"{spec}: rolls {sorted(unknown)} are not properties of this item ({[k for k, _ in keyed]})")
-    fx, stats = {}, {}
+    fx, stats = ({"weapon": base} if kind == "weapons" else {}), {}
     for k, (c, par, lo, hi) in keyed:
         for s, p, v in _prop_stats(t, c, par, lo, hi, rolls.get(k), cls, fx):
             stats[s, p] = stats.get((s, p), 0) + v
@@ -995,7 +1001,8 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
     level = loadout.get("level", data[0x1B])
     if not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 99:
         raise ValueError("level must be 1-99")
-    done = PROGRESS.get(loadout.get("progress", "all"))
+    done = loadout.get("progress", "all")
+    done = PROGRESS.get(done) if isinstance(done, str) else None
     if done is None:
         raise ValueError(f"progress must be one of {', '.join(PROGRESS)}")
     read_progress(data)  # the template must have the known quest and waypoint layout
@@ -1050,6 +1057,9 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
     _check_grid(t, specs)
     items = [build_item(t, s, cls, rng) for s in specs]
     merc = loadout.get("mercenary")
+    if merc is not None and sec.jf is None:
+        raise ValueError(f"{template} has no mercenary section ('jf'; a Classic character?); pick a template that "
+                         "can hire one, or drop the loadout's 'mercenary'")
     if merc is not None:
         merc_head, merc_items = build_mercenary(t, merc, level, cls, rng)
     tail = data[sec.items_end:]
