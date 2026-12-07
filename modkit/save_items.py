@@ -41,6 +41,18 @@ such as jewels); "socket_count": empty sockets up to the base maximum; "corrupte
 life, mana, stamina and unspent points follow from "level", the stats and the skills (charstats), and skill
 prerequisites are checked.
 
+A "mercenary" block adds a hired mercenary (the template's own, if any, is replaced):
+
+    "mercenary": {"hireling": "Desert Mercenary", "type": "Might", "difficulty": "Hell", "level": 98,
+                  "name_id": 4, "items": [{"runeword": "Infinity", "base": "Stygian Pike", "slot": "right_hand"},
+                                          {"unique": "Andariel's Visage", "slot": "head"}]}
+
+"hireling" and "type" pick one hirable (Act 1-5) hireling.txt type: "type" is its subtype without the difficulty
+(Might-Hell -> "Might") or one of its skills; "difficulty" defaults to Hell. "level" defaults to the character's (at most
+98, at least the type's hire level). "name_id" (default 0) indexes the type's name strings. Items take the same
+fields as the character's but only "slot", one per slot, in the slots the mod's hireling panel shows; the arms
+follow the type's monstats arm item types and two-hand rule, the other slots the item's body locations.
+
 Not yet loaded in game (written from game-written evidence, check once per mod): rare and crafted items (name ids
 are not mapped, a game rare's ids are the default), set items, corruptions (the game's own corruptor values differ
 from the recipe's 1001), the Ormus-style random skill proc, and jewels or more sockets than the base allows.
@@ -51,6 +63,7 @@ import argparse
 import json
 import os
 import random
+import re
 import struct
 import sys
 from functools import cached_property
@@ -73,6 +86,12 @@ HUFFMAN = dict(zip("0123456789 abcdefghijklmnopqrstuvwxyz", [
     (27, 8)]))
 UNHUFF = {v: c for c, v in HUFFMAN.items()}
 CHARMS = {"small charm": "cm1", "large charm": "cm2", "grand charm": "cm3"}  # display names; the tables differ
+# hirelinginventorypanelhd.json slot widgets -> loadout slots; a mod without that layout has D2R's own four
+PANEL = {"slot_head": "head", "slot_torso": "torso", "slot_right_arm": "right_hand", "slot_left_arm": "left_hand",
+         "slot_neck": "neck", "slot_right_hand": "right_ring", "slot_left_hand": "left_ring", "slot_belt": "belt",
+         "slot_feet": "feet", "slot_gloves": "gloves"}
+BODYLOCS = {"head": "head", "neck": "neck", "torso": "tors", "right_ring": "rrin", "left_ring": "lrin", "belt": "belt",
+            "feet": "feet", "gloves": "glov"}
 
 
 class Tables:
@@ -131,6 +150,13 @@ class Tables:
     def raw_affixes(self) -> tuple[list[dict], list[dict]]:
         # magic affix ids count every row, the Expansion row too (checked against game-written magic items)
         return tuple([t.as_dict(r, False) for r in t.rows] for t in (self.table("magicprefix"), self.table("magicsuffix")))
+
+    @cached_property
+    def merc_slots(self) -> set[str]:
+        """The mercenary's equipment slots: the ones the mod's hireling panel shows (layout beside the excel folder)."""
+        f = self.dir.parent / "ui" / "layouts" / "hirelinginventorypanelhd.json"
+        names = re.findall(r'"name"\s*:\s*"(slot_\w+)"', f.read_text("utf-8-sig")) if f.exists() else []
+        return {PANEL[n] for n in names if n in PANEL} or {"head", "torso", "right_hand", "left_hand"}
 
     def base(self, name: str) -> str:
         """An item code from a code or a base name ('Archon Plate', 'Ber' for 'Ber Rune')."""
@@ -363,17 +389,34 @@ class Sections:
         if data[self.if_pos:self.if_pos + 2] != b"if":
             raise ValueError(f"{name}: no class skills section ('if') after the stats")
         self.jm = data.find(b"JM", self.if_pos + 2)
-        self.items, pos = [], self.jm + 4
-        for _ in range(struct.unpack_from("<H", data, self.jm + 2)[0]):
-            it, n = decode_item(t, data, pos)
-            pos += n
+        self.items, self.items_end = self._list(t, self.jm, name)
+        pos = self.items_end + 4  # the corpse list: JM, count, then per corpse 12 bytes and its own item list
+        for _ in range(self._count(self.items_end, name)):
+            pos = self._list(t, pos + 12, name)[1]
+        self.jf = pos  # the mercenary: "jf", then its item list only while one is hired (header merc id not 0)
+        if data[pos:pos + 2] != b"jf":
+            raise ValueError(f"{name}: no mercenary section ('jf') after the corpse list")
+        self.merc_items, self.merc_end = (self._list(t, pos + 2, name) if data[pos + 2:pos + 4] == b"JM"
+                                          else ([], pos + 2))
+
+    def _count(self, pos: int, name: object) -> int:
+        if self.data[pos:pos + 2] != b"JM":
+            raise ValueError(f"{name}: no item list ('JM') at {pos:#x}")
+        return struct.unpack_from("<H", self.data, pos + 2)[0]
+
+    def _list(self, t: Tables, pos: int, name: object) -> tuple[list[dict], int]:
+        """The items of the JM list at pos (socket children nested in their parent), and where the list ends."""
+        items, n, pos = [], self._count(pos, name), pos + 4
+        for _ in range(n):
+            it, k = decode_item(t, self.data, pos)
+            pos += k
             it["children"] = []
             for _ in range(it.get("filled") or 0):  # socket children follow their parent and are not counted
-                c, n = decode_item(t, data, pos)
-                pos += n
+                c, k = decode_item(t, self.data, pos)
+                pos += k
                 it["children"].append(c)
-            self.items.append(it)
-        self.items_end = pos
+            items.append(it)
+        return items, pos
 
     def skills(self) -> bytes:
         return self.data[self.if_pos + 2:self.jm]
@@ -773,6 +816,99 @@ def build_code(t: Tables, spec: dict) -> str:
     return t.base(spec.get("base") or spec.get("magic") or spec.get("rare") or spec.get("normal"))
 
 
+MERC_KEYS = {"hireling", "type", "difficulty", "level", "name_id", "items"}
+DIFFICULTIES = ("normal", "nightmare", "hell")
+
+
+def merc_rows(t: Tables, type_id: int) -> list[dict]:
+    """The expansion hireling.txt rows of one mercenary type (the header's type id), by hire level."""
+    return sorted((r for r in t.rows("hireling") if r.get("Version") == "100" and r.get("Id") == str(type_id)),
+                  key=lambda r: _num(r["Level"]))
+
+
+def _skills(rows: list[dict]) -> list[str]:
+    return [rows[0][f"Skill{j}"] for j in range(1, 7) if rows[0].get(f"Skill{j}")]
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def _subtype(rows: list[dict]) -> str:
+    """The hireling.txt subtype without its difficulty ('HolyFreeze-Hell' -> 'holyfreeze'), compared loosely."""
+    return _norm(rows[0].get("*SubType") or "").removesuffix(DIFFICULTIES[_num(rows[0]["Difficulty"], 1) - 1])
+
+
+def merc_label(rows: list[dict]) -> str:
+    return (f"{rows[0]['Hireling']} {rows[0].get('*SubType') or DIFFICULTIES[_num(rows[0]['Difficulty'], 1) - 1]} "
+            f"(id {rows[0]['Id']}: {', '.join(_skills(rows))})")
+
+
+def merc_exp(rows: list[dict], level: int) -> int:
+    """Experience of a mercenary at a level: Exp/Lvl of the row it has reached x level^2 x (level + 1); the
+    game-written level-98 mercenaries carry exactly this."""
+    return _num([r for r in rows if _num(r["Level"]) <= level][-1]["Exp/Lvl"]) * level * level * (level + 1)
+
+
+def merc_level(rows: list[dict], exp: int) -> int:
+    return max((n for n in range(_num(rows[0]["Level"]), 99) if merc_exp(rows, n) <= exp), default=0)
+
+
+def build_mercenary(t: Tables, spec: dict, char_level: int, cls: int, rng: random.Random) -> tuple[tuple, list[dict]]:
+    """(header fields dead, id, name id, type, experience; the item records) for a loadout's "mercenary" block."""
+    if not isinstance(spec, dict) or set(spec) - MERC_KEYS:
+        raise ValueError(f"mercenary: a block with keys from {sorted(MERC_KEYS)}")
+    diff = str(spec.get("difficulty", "Hell")).lower()
+    if diff not in DIFFICULTIES:
+        raise ValueError(f"mercenary difficulty '{diff}': one of {', '.join(DIFFICULTIES)}")
+    want = _norm(str(spec.get("type", "")))
+    types = {}
+    for r in t.rows("hireling"):
+        # Act 0 rows cannot be hired: the game asserts (mc != 0, SUnitProxy.cpp) loading such a mercenary
+        if (r.get("Version") == "100" and r.get("Difficulty") == str(DIFFICULTIES.index(diff) + 1)
+                and 1 <= _num(r.get("Act")) <= 5):
+            types.setdefault(int(r["Id"]), merc_rows(t, int(r["Id"])))
+    mine = {i: rows for i, rows in types.items() if _norm(rows[0]["Hireling"]) == _norm(str(spec.get("hireling", "")))}
+    found = ([i for i, rows in mine.items() if _subtype(rows) == want]  # a subtype first: skills repeat across types
+             or [i for i, rows in mine.items() if want in map(_norm, _skills(rows))]) if want else list(mine)
+    if len(found) != 1:
+        raise ValueError(f"mercenary {spec.get('hireling')!r} {spec.get('type', '')!r}: "
+                         f"{'several types match, give a type' if found else 'no such type'} (a subtype or a skill); "
+                         f"the {diff} types are "
+                         + "; ".join(merc_label(rows) for i, rows in sorted(types.items())))
+    rows = types[found[0]]
+    level, top = spec.get("level", min(char_level, 98)), min(char_level, 98)
+    if not isinstance(level, int) or isinstance(level, bool) or not _num(rows[0]["Level"]) <= level <= top:
+        raise ValueError(f"mercenary level {level}: a {merc_label(rows)} is hired from level {rows[0]['Level']} and "
+                         f"stays at most the character's level and 98")
+    first, last = (re.search(r"\d+$", rows[0].get(k) or "") for k in ("NameFirst", "NameLast"))
+    names = int(last[0]) - int(first[0]) + 1 if first and last else 1
+    name_id = spec.get("name_id", 0)
+    if not isinstance(name_id, int) or isinstance(name_id, bool) or not 0 <= name_id < names:
+        raise ValueError(f"mercenary name_id {name_id}: 0-{names - 1} ({rows[0].get('NameFirst')} on)")
+    mon = t.rows("monstats")[int(rows[0]["Class"])]
+    arms = {"right_hand": mon.get("rightArmItemType", ""), "left_hand": mon.get("leftArmItemType", "")}
+    one_hand = mon.get("canNotUseTwoHandedItems") == "1"
+    locs = {r["Code"]: (r.get("BodyLoc1"), r.get("BodyLoc2")) for r in t.rows("itemtypes") if r.get("Code")}
+    items, taken = [], set()
+    for s in spec.get("items", []):
+        slot = s.get("slot") if isinstance(s, dict) else None
+        if slot not in t.merc_slots or slot in taken:
+            raise ValueError(f"mercenary item {s}: needs a free 'slot' of {', '.join(sorted(t.merc_slots))}")
+        taken.add(slot)
+        it = build_item(t, s, cls, rng)
+        row = t.items[it["code"]][1]
+        kinds = _types(t, row)
+        ok = (arms[slot] in kinds and not (one_hand and row.get("2handed") == "1") if slot in arms
+              else any(BODYLOCS[slot] in locs.get(k, ()) for k in kinds))
+        if not ok:
+            raise ValueError(f"a {merc_label(rows)} cannot wear {row.get('name') or row['code']} in {slot} (arms: "
+                             f"right {arms['right_hand'] or 'none'}, left {arms['left_hand'] or 'none'}"
+                             f"{', one-handed only' if one_hand else ''})")
+        items.append(it)
+    return (0, rng.getrandbits(32) | 1, name_id, found[0], merc_exp(rows, level)), items
+
+
 def find_templates(folder: str | Path, t: Tables) -> dict[int, Path]:
     """class id -> the highest-level, newest game-written version-6 save in the folder (searched recursively)."""
     best = {}
@@ -861,6 +997,13 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
     specs = loadout.get("items", [])
     _check_grid(t, specs)
     items = [build_item(t, s, cls, rng) for s in specs]
+    merc = loadout.get("mercenary")
+    if merc is not None:
+        merc_head, merc_items = build_mercenary(t, merc, level, cls, rng)
+    tail = data[sec.items_end:]
+    if merc is not None:  # the list after "jf", written whether or not the template had a mercenary
+        tail = (data[sec.items_end:sec.jf + 2] + b"JM" + struct.pack("<H", len(merc_items))
+                + b"".join(encode_tree(t, i) for i in merc_items) + data[sec.merc_end:])
     w = _Out()
     for k in sorted(stats):
         n = int(t.stats[k]["CSvBits"])
@@ -871,7 +1014,9 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
     w.write(0xFFFF, 16)
     skills = bytes(points.get(r["skill"].lower(), 0) for r in own)
     data = (data[:sec.gf + 2] + w.bytes() + b"if" + skills + data[sec.jm:sec.jm + 2]
-            + struct.pack("<H", len(items)) + b"".join(encode_tree(t, i) for i in items) + data[sec.items_end:])
+            + struct.pack("<H", len(items)) + b"".join(encode_tree(t, i) for i in items) + tail)
+    if merc is not None:
+        struct.pack_into("<HIHHI", data, 0xA1, *merc_head)
     data[0x12B:0x13B] = name.encode("ascii").ljust(16, b"\0")
     data[0x1B] = level
     data[0x28:0x68] = b"\xff\xff\0\0" * 16  # unbind hotkeys: the template's skills may have no points here
@@ -970,10 +1115,19 @@ def main(argv: list[str] | None = None) -> int:
                                      for k, v in sorted(s.stats.items())))
         own = sorted((r for r in t.skills if r.get("charclass") == cs["Code"]), key=lambda r: int(r["*Id"]))
         print("  skills: " + ", ".join(f"{r['skill']}={n}" for r, n in zip(own, s.skills()) if n))
-        for it in s.items:
-            print("  " + describe(t, it))
-            for c in it["children"]:
-                print("    " + describe(t, c))
+
+        def show(items: list[dict], pad: str) -> None:
+            for it in items:
+                print(pad + describe(t, it))
+                for c in it["children"]:
+                    print(pad + "  " + describe(t, c))
+        show(s.items, "  ")
+        dead, mid, nid, typ, exp = struct.unpack_from("<HIHHI", data, 0xA1)
+        if mid:
+            rows = merc_rows(t, typ)
+            print(f"  mercenary: {merc_label(rows) if rows else f'type {typ}'}, level "
+                  f"{merc_level(rows, exp) if rows else '?'}, name id {nid}{', dead' if dead else ''}")
+            show(s.merc_items, "    ")
         return 0
     if not (a.loadout and a.template):
         ap.error("give a loadout and --template, or --decode, or --list-templates")

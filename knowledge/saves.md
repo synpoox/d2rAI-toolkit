@@ -24,6 +24,11 @@ it as `<file>.modkit-bak` (restore with `modkit.saves.recover`), and it refuses 
 | 0x28 | u32[16] | skill hotkeys F1-F16: skill id, `0xffff` = none, `| 0x8000` = bound to the left button (observed) |
 | 0x12b | char[] | character name |
 | 0x98-0x9a | u8[3] | current location of Normal, Nightmare, Hell: `0x80 | (act - 1)` for the active difficulty, 0 for the others (observed on 3.3: `00 00 80` = Hell, act 1) |
+| 0xa1 | u16 | mercenary dead (1 = dead; the game flips it between saves) |
+| 0xa3 | u32 | mercenary id (random; 0 = none hired, and then no merc item list follows `jf`) |
+| 0xa7 | u16 | mercenary name: index into the hireling.txt row's `NameFirst`..`NameLast` strings |
+| 0xa9 | u16 | mercenary type: hireling.txt `Id` (the expansion, `Version` 100, rows) |
+| 0xab | u32 | mercenary experience: `Exp/Lvl` x L^2 x (L + 1) at level L (every game-written level-98 mercenary seen) |
 
 **Checksum**: set the size field, zero the checksum field, then over every byte: `c = rotl32(c, 1) + byte`
 (32-bit). Write `c` at 0x0c.
@@ -123,6 +128,30 @@ kept it through Save and Exit and a reload (#435). LSB-first, as above; differen
 A mod's item corruption is ordinary stats: a cube recipe adds `corrupted` (param 0, value = the outcome number),
 `corruptor`, and the outcome's mods; a socket outcome sets the socket count. Game-written corrupted items carry
 `corruptor` values above the recipe's 1001 (observed 1312-1901).
+
+### Corpse, mercenary and golem (version 6)
+
+After the character's `JM` list, in order (game-written PD2 Resurrected saves, D2RLoader 1.4.0):
+
+| Part | Layout |
+|---|---|
+| corpses | `JM`, u16 count (0 or 1), then per corpse 12 bytes (u32 unknown, u32 x, u32 y) and the corpse's own `JM` item list |
+| mercenary | `jf`; while one is hired (header merc id not 0), its `JM` item list with the same records as the character's: equipped (location 1) with the character's slot numbers, socket children after their parent and not counted. With none: nothing, `kf` follows |
+| golem | `kf`, a u8 (1 = an item follows), then the trailer (`01 00 6c 66 00 00` seen) |
+
+The merc item records round-trip byte for byte with the character's codec. Which item a mercenary can hold comes from
+data: the type's `Class` is a monstats row (counted without the `Expansion` divider), its `rightArmItemType` and
+`leftArmItemType` are the item types for the two arms (`none`: nothing) and `canNotUseTwoHandedItems` refuses
+two-handers. The other slots are the ones the mod's `hirelinginventorypanelhd.json` shows (D2R's own: head, torso and
+the two arms); PD2 Resurrected's panel adds neck, rings, belt, boots and gloves, and its mercenaries wear all ten.
+`modkit.save_items` writes all of this from a loadout's `mercenary` block.
+
+In game (PD2 Resurrected, D2R 3.4 build 95032, D2RLoader 1.4.0, 2026-12-06): a level 99 Sorceress written with an
+Act 2 Might mercenary (type 35) wearing ten items loaded in Hell, showed "Level 98 Desert Mercenary" with all ten
+items, and kept them through Save and Exit and a reload. A type whose hireling.txt rows have **`Act` 0** (PD2
+Resurrected's Holy Freeze, types 10 and 34) cannot be loaded: the game asserts `mc != 0` in
+`D2Game\src\Unit\SUnitProxy.cpp` line 46 and crashes as the character enters the game. Only Act 1-5 types are
+hirable mercenaries.
 
 ## What is safe to hand-edit
 
