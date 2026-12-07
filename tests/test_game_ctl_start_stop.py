@@ -56,6 +56,23 @@ class Stop(unittest.TestCase):
             self.run_stop([123])
 
 
+class WinHttpGuard(unittest.TestCase):
+    def test_local_dll_blocks_start_before_taking_a_lock(self):
+        with tempfile.TemporaryDirectory() as d:
+            dll = Path(d, "winhttp.dll")
+            dll.touch()
+            g = game([])
+            g.cfg.slot_dir.return_value = d
+            with mock.patch.object(game_ctl, "need_windows"), \
+                    mock.patch.object(game_ctl.game_slots, "ensure_lock") as lock, \
+                    mock.patch.object(game_ctl.subprocess, "Popen") as launch:
+                with self.assertRaises(game_ctl.GameCtlError) as error:
+                    g.start()
+            self.assertIn(str(dll), str(error.exception))
+            lock.assert_not_called()
+            launch.assert_not_called()
+
+
 class Retry(unittest.TestCase):
     def start(self, effects):
         g = game([])

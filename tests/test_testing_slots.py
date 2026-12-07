@@ -558,6 +558,15 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(again["files"]["copied"], 0)  # nothing changed: nothing copied
         self.assertIn('default_mod = "MyMod"', Path(self.cfg.loader_config_path(2)).read_text())  # kept
 
+    def test_setup_excludes_game_local_winhttp(self):
+        source = Path(self.cfg.install_dir, "WinHTTP.DLL")
+        source.write_bytes(b"local proxy fixture")
+
+        gs.setup(self.cfg, 2, out=lambda m: None)
+
+        self.assertFalse(Path(self.cfg.slot_dir(2), source.name).exists())
+        self.assertEqual(source.read_bytes(), b"local proxy fixture")
+
     def test_exclude_takes_paths_below_the_top_level(self):
         inst = Path(self.cfg.install_dir)
         (inst / "d2rloader" / "plugins").mkdir(parents=True)

@@ -78,6 +78,8 @@ tests/game/fixtures/<check name>/
 
 - Slot 1 is your own game (`game.install_dir`). These tools read it to make copies and never write, start or lock it.
   Every command refuses slot 1.
+- Start slots with `game_ctl.py start`. If it reports a game-local `winhttp.dll`, move the named file out of the slot
+  before retrying. Slot sync skips this DLL so Windows WinHTTP can use Blizzard's shared verification state.
 - `game_ctl.py start` without a prior `lock` takes a **manual** lock (pid 0) for the owner (`MODKIT_RUN`), so it never
   looks stale when the command ends. Only `unlock N <owner>` removes it; `stop` leaves it.
 - There is no default slot. Pass `--slot N` or set `MODKIT_SLOT=N`, on every command.

@@ -42,6 +42,7 @@ from publish_release import exe_version  # noqa: E402
 import slot_registry as sr  # noqa: E402
 import testing_config as tc  # noqa: E402
 
+SLOT_WINHTTP_DLL = "winhttp.dll"
 SLOT1_MSG = ("slot 1 is the user's own game: these tools never write to it, start it or lock it "
              "(use a slot from 2 to game.slot_count)")
 
@@ -497,6 +498,8 @@ def copy_install(cfg: tc.Config, n: int, link: bool | None = None, dry_run: bool
     use_link = (g["copy_mode"] == "hardlink") if link is None else link
     # a top-level name ("Logs") or a path below it ("d2rloader/plugins")
     skip = {x.replace("\\", "/").strip("/").lower() for x in g["exclude"]}
+    # A game-local WinHTTP shim can overwrite Blizzard's verification cache for the Windows user.
+    skip.add(SLOT_WINHTTP_DLL)
     link_dirs = {x.lower() for x in g["link_dirs"]}
     if g["mods_policy"] == "skip":
         skip.add("mods")
