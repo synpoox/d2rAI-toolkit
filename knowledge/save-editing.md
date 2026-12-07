@@ -18,7 +18,8 @@ version, table schema or class is unverified: re-check each offset and width aga
 3. **Round-trip first.** Decode known items from the template and write them back. The bytes must match exactly
    before you generate any new gear. The first exact round trip was a 64-byte game-written unique charm.
 4. **Header, name, progression, level.** Keep every byte outside the fields you edit. Write the 16-byte null-padded
-   ASCII name at `0x12b`. Set progression (`0x15`) to open the difficulty you need (`0x0f` opened Hell). Keep display
+   ASCII name at `0x12b`. Set progression (`0x15`) to open the difficulty you need (`0x0f` opened Hell); quests and waypoints
+   have their own sections and side effects ([saves.md](saves.md#quests-and-waypoints-woo-ws)). Keep display
    level (`0x1b`) consistent with the saved level and experience. The stock stat editor in the pinned toolkit
    rejected character version `0x44520006`. That limit is the stat editor's, not the format's: edit the bytes yourself
    and use `finalize` at the end (step 9).

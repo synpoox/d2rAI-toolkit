@@ -5,8 +5,9 @@
 Built on save_items' decoder and the mod's tables (itemstatcost, properties, gems, sets, setitems, charstats,
 skills, skilldesc, elemtypes, difficultylevels, plrtype) and the mod's animdata.d2 next to the excel folder. Counted:
 equipped items (not the weapon swap), their socket fillers, charms in the inventory, corruptions (stored in the
-item's own list), runeword lists, set item bonuses and partial/full set bonuses. Not counted (listed in the output as
-`not_counted`): auras, skill-granted passives and temporary buffs, item requirements, and the mercenary.
+item's own list), runeword lists, set item bonuses and partial/full set bonuses, and Anya's resist scroll (quest
+flags). Not counted (listed in the output as `not_counted`): auras, skill-granted passives and temporary buffs,
+item requirements, and the mercenary.
 
 JSON field names are stable (schema "modkit.char_sheet/1") so a catalogue can index them. Raw gear stats are under
 "stats" as "<itemstatcost Stat>" or "<Stat>[<param>]".
@@ -19,7 +20,8 @@ from collections import Counter
 from math import ceil
 from pathlib import Path
 
-from .save_items import ETHEREAL, RUNEWORD, SLOTS, Sections, Tables, _prop_stats, _types, item_name
+from .save_items import (ETHEREAL, RUNEWORD, SLOTS, Sections, Tables, _prop_stats, _types, item_name,
+                         read_progress)
 
 SCHEMA = "modkit.char_sheet/1"
 NOT_COUNTED = ["auras", "skill-granted passives", "temporary buffs", "item requirements", "weapon swap",
@@ -230,11 +232,14 @@ def sheet(t: Tables, data: bytes, name: object = "save", anim: dict | None = Non
     mana = {"base": mana_base, "gear": mana_flat, "percent": g("item_maxmana_percent"),
             "total": mana_base + mana_flat + mana_base * g("item_maxmana_percent") // 100}
     diffs = [(r["Name"].lower(), int(r.get("ResistPenalty") or 0)) for r in _rows(t, "difficultylevels")]
+    # Anya's scroll (Prison of Ice word, bit 0x80): +10 all resists per difficulty it was read in (seen in game)
+    anya = 10 * sum(bool(q[37] & 0x80) for q in read_progress(data)["quests"])
     resists = {}
     for el, stat in ELEMENTS.items():
         cap = 75 + g("max" + stat)  # the engine's 75% cap, raised by max resist
-        resists[el] = {"gear": g(stat), "max": cap, **{d: min(cap, g(stat) + p) for d, p in diffs},
-                       "uncapped": {d: g(stat) + p for d, p in diffs}}
+        base = g(stat) + anya
+        resists[el] = {"gear": g(stat), "quests": anya, "max": cap, **{d: min(cap, base + p) for d, p in diffs},
+                       "uncapped": {d: base + p for d, p in diffs}}
     rates = {k: g(v) for k, v in RATES.items()}
 
     # skills: hard points + all, class, tab, element and single-skill bonuses. The tab layer in a game-written save is

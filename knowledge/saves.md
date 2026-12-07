@@ -18,7 +18,7 @@ it as `<file>.modkit-bak` (restore with `modkit.saves.recover`), and it refuses 
 | 0x04 | u16 / u32 | retail: u16 version `0x69` (105) in 3.3, bytes 0x06-0x07 zero. D2RLoader extended format: u32 `0x44520000 \| extended version`, so bytes 0x06-0x07 read `RD`. Saves written by loader 1.3.1 here carry `0x44520005`; the PluginSDK 0.4.0 README documents `0x44520006` for a loader that carries its custom-page change ([the marker](#the-extended-save-marker)) |
 | 0x08 | u32 | file size |
 | 0x0c | u32 | checksum |
-| 0x15 | u8 | progression. A test save sets `0x0f` to open every difficulty (observed on 3.3; used by `testing/save_edit.py`) |
+| 0x15 | u8 | progression: 5 per finished difficulty in the expansion (`0x05` opens Nightmare, `0x0a` Hell, `0x0f` = all done; observed on 3.3 and 3.4; used by `testing/save_edit.py` and `modkit.save_items`) |
 | 0x18 | u8 | class |
 | 0x1b | u8 | level (display) |
 | 0x28 | u32[16] | skill hotkeys F1-F16: skill id, `0xffff` = none, `| 0x8000` = bound to the left button (observed) |
@@ -41,6 +41,42 @@ def fix_checksum(d: bytearray) -> bytearray:
         c = (((c << 1) | (c >> 31)) + b) & 0xffffffff
     d[12:16] = c.to_bytes(4, "little"); return d
 ```
+
+## Quests and waypoints ("Woo!", "WS")
+
+Same offsets in retail (`0x69`) and extended (`0x44520005`, `0x44520006`) saves: 931 local saves read and re-encoded
+byte for byte with `modkit.save_items.read_progress`/`write_progress` (3.4, loader 1.3.1 and 1.4.0; two saves of
+another mod's format were refused).
+
+| Offset | Size | Field |
+|---|---|---|
+| 0x193 | 10 | `Woo!`, u32 6, u16 298 (section size) |
+| 0x19d | 3 x 96 | quest words, u16 x 48 per difficulty (Normal, Nightmare, Hell) |
+| 0x2bd | 8 | `WS`, u32 1, u16 80 |
+| 0x2c5 | 3 x 24 | waypoints per difficulty: `02 01`, 5 bytes of bits (39 waypoints, bit 0 = Rogue Encampment), 17 zero bytes |
+| 0x30d | | `01`, then the NPC section (`w4`) |
+
+A new character: every quest word 0, waypoints `01` (the Rogue Encampment) in all three. Quest words by index
+(37 checked in game, the rest inferred from saves): 1-6 act 1 quests (3 Charsi's imbue), 9-14 act 2, 17-22 act 3,
+25-27 act 4, 35-40 act 5 (35 Larzuk's socket, 37 Prison of Ice, 38 Anya's personalize); the words between are act
+starts and ends. Bits: `0x0001` done, `0x0002` reward waiting (`0x8002` on 3, 35 and 38: the NPC service not yet
+used), `0x1000` added by the game in the difficulty being played.
+
+One difficulty of a game-written character that finished it (copied by `save_items` for `"progress"`): words 0-28
+`0x0001`, 29-31 `0`, 32 `0x0001`, 33-34 `0`, 35-40 `0x0001 0x0001 0x0081 0x0001 0x0001 0x0401`, 41 `0x8001`, the
+rest `0`. Loaded in game (PD2 Resurrected, Slot3, 3.4, loader 1.4.0): all three difficulties selectable, every quest in
+the log "completed in a previous game", all 39 waypoints in the menu, the same after Save and Exit and a reload.
+
+Side effects, checked in game on that load:
+- **Anya's resist scroll** is not a saved stat: the game adds +10 to every resistance for each difficulty whose
+  Prison of Ice word has bit `0x80`. All three set: -70% in Hell with no gear; the same character with `0x0001` there
+  shows -100%. `modkit/char_sheet.py` counts it.
+- **Points and life** are not granted on load (unspent points and life were the same after Save and Exit), so a
+  writer that marks quests done adds their rewards to the totals itself, once per difficulty: 5 stat points (Lam
+  Esen's Tome), 4 skill points (Den of Evil, Radament, 2 from Izual) and 20 life (Golden Bird). These are the
+  retail rewards; a mod that changes them needs its own numbers.
+- **NPC services** (Charsi's imbue, Larzuk's socket, Anya's personalize) count as used with `0x0001`; `0x8002`
+  leaves one waiting.
 
 ## D2RLoader sidecar `<name>.d2rl`
 
@@ -165,7 +201,8 @@ hirable mercenaries.
 |---|---|
 | Level (header + stat 12), experience, stat points, skill points, base stats | Yes (fix checksum, size, sidecar) |
 | Class skill bytes ("if") | Yes |
-| Gold, waypoints, quests | Likely (not tested) |
+| Gold | Likely (not tested) |
+| Progression, waypoints, quests | Yes, with `modkit.save_items` `"progress"` ([layout above](#quests-and-waypoints-woo-ws)) |
 | **Items under the extended format** | **Version 6 only:** with `modkit.save_items` ([layout above](#extended-items-version-6-d2rloader-140)), or by the verified procedure in [save-editing.md](save-editing.md) (game-written template, byte-exact round trip first, one loader version and schema). Personalized items and custom pages are unverified; rare, crafted and set items decode and re-encode byte for byte but have not been written and loaded in game. Hand-built items without that procedure made characters vanish even with correct checksums and hashes |
 | Item widths after changing itemstatcost `Save Bits`/`CSvBits` | Existing saves break: decide widths before release |
 | Quest words, for test characters | Yes, closed save. Reset the quests a test needs: D2R runs a quest's kill handler only while the quest is open in that difficulty, so a test that passed once fails on the same character later |

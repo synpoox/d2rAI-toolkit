@@ -105,8 +105,12 @@ TABLES = {
 
 def synthetic_template(cls: int = 0, skills: int = 2) -> bytes:
     """A version-6 save as the codec sees it: header, gf stats, if skills, an empty JM list, the corpse list."""
-    head = bytearray(0x300)
+    head = bytearray(0x341)  # the game's gf offset; the quests and waypoints are a new character's
     struct.pack_into("<II", head, 0, 0xAA55AA55, si.SAVE_VERSIONS[0])
+    head[si.QUESTS:si.QUESTS + 10] = si.QUEST_HEAD
+    for k in range(3):
+        head[si.WAYPOINTS + 8 + 24 * k:si.WAYPOINTS + 11 + 24 * k] = b"\2\1\1"
+    head[si.WAYPOINTS:si.WAYPOINTS + 8] = si.WAYPOINT_HEAD
     head[0x18], head[0x1B] = cls, 1
     head[0x12B:0x12F] = b"Tmpl"
     w = saves.BitWriter()
@@ -156,7 +160,7 @@ class Synthetic(unittest.TestCase):
         sec = si.Sections(self.t, data)
         self.assertEqual((data[0x12B:0x13B].rstrip(b"\0"), data[0x18], data[0x1B]), (b"Synth", 0, 4))
         self.assertEqual({k: sec.stats.get(k) for k in (0, 3, 4, 5, 12, 13)},
-                         {0: 25, 3: 30, 4: 5, 5: None, 12: 4, 13: 3750})  # 15 of 20 stat points, all 3 skill points
+                         {0: 25, 3: 30, 4: 20, 5: 12, 12: 4, 13: 3750})  # level 20 + quests 15 stat points, 3 + 12 skill
         self.assertEqual(sec.skills(), bytes([2, 1]))
         cap, charm = sec.items
         self.assertEqual((cap["sockets"], cap["filled"], [c["location"] for c in cap["children"]]), (3, 3, [6] * 3))
@@ -286,6 +290,50 @@ class Synthetic(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(ValueError, message):
                 self.write(**change)
         self.assertEqual(si.Sections(self.t, self.write(stats={"gold": 5000}).read_bytes()).stats[14], 5000)
+
+    def test_progress_opens_everything_by_default(self):
+        data = self.write().read_bytes()
+        self.assertEqual(si.read_progress(data), si.progress(3))
+        self.assertEqual((data[0x15], data[0x98:0x9B]), (15, b"\0\0\x80"))
+        p = si.read_progress(data)
+        self.assertEqual(p["waypoints"], [(1 << 39) - 1] * 3)
+        self.assertEqual([q[37] for q in p["quests"]], [0x81] * 3)  # Anya's scroll read: her resist applies
+        self.assertEqual([q[k] & 3 for q in p["quests"] for k in (3, 35, 38)], [1] * 9)  # no reward left pending
+        stats = si.Sections(self.t, data).stats
+        none = si.Sections(self.t, self.write(name="Fresh", progress="none").read_bytes()).stats
+        # quest rewards are counted once: 3 x (5 stat points, 4 skill points, 20 life)
+        self.assertEqual((stats[4] - none[4], stats[5], (stats[7] - none[7]) >> 8), (15, 12, 60))
+        self.assertNotIn(5, none)
+
+    def test_progress_levels(self):
+        for word, done in si.PROGRESS.items():
+            with self.subTest(word):
+                data = self.write(name=f"P{word}", progress=word).read_bytes()
+                p = si.read_progress(data)
+                self.assertEqual((p["progression"], p["current"].index(0x80)), (5 * done, min(done, 2)))
+                self.assertEqual([q == list(si.DONE) for q in p["quests"]], [k < done for k in range(3)])
+                self.assertEqual(p["waypoints"], [(1 << 39) - 1 if k < done else 1 for k in range(3)])
+        fresh = si.read_progress(self.tmpl.read_bytes())
+        self.assertEqual({**fresh, "current": b"\x80\0\0"}, si.progress(0))  # "none" is a new character's
+        self.assertEqual(si.read_progress(self.write(name="Old", progress="none", open_hell=True).read_bytes())
+                         ["progression"], 15)
+        with self.assertRaisesRegex(ValueError, "progress must be one of"):
+            self.write(progress="act 3")
+
+    def test_progress_round_trips_and_refuses_unknown_layouts(self):
+        data = bytearray(self.write().read_bytes())
+        before = bytes(data)
+        si.write_progress(data, si.read_progress(data))
+        self.assertEqual(bytes(data), before)
+        bad = bytearray(before)
+        bad[si.WAYPOINTS + 20] = 1  # a byte the layout keeps zero
+        with self.assertRaisesRegex(ValueError, "waypoint record"):
+            si.read_progress(bad)
+        moved = bytearray(self.tmpl.read_bytes())
+        moved[si.QUESTS:si.QUESTS + 4] = bytes(4)  # a template without the quests at the known offset
+        self.tmpl.write_bytes(moved)
+        with self.assertRaisesRegex(ValueError, "quest"):
+            self.write(name="Other")
 
     def test_an_existing_character_is_never_replaced(self):
         dest = self.write()
@@ -427,6 +475,16 @@ class RoundTrip(unittest.TestCase):
                 n += 1
         self.assertGreater(n, 300)
 
+    def test_progress_reencodes_byte_identical(self):
+        n = 0
+        for f in evidence_saves():
+            data = bytearray(f.read_bytes())
+            before = bytes(data)
+            si.write_progress(data, si.read_progress(before))
+            self.assertEqual(bytes(data), before, f.name)
+            n += 1
+        self.assertGreater(n, 0)
+
     def test_fixtures_hold_every_item_shape(self):
         seen = set()
         for f in evidence_saves():
@@ -503,7 +561,7 @@ class Loadouts(Scratch):
         self.assertEqual((data[0x15], data[0x1B], data[0x98:0x9B]), (0x0F, 99, b"\0\0\x80"))
         self.assertEqual({k: sec.stats[k] for k in (0, 1, 2, 3, 12, 13)},
                          {0: 95, 1: 25, 2: 35, 3: 415, 12: 99, 13: 3520485254})
-        self.assertNotIn(4, sec.stats)  # all 490 stat points spent
+        self.assertEqual((sec.stats[4], sec.stats[5]), (15, 12))  # 490 stat points spent; the quests' 15 and 12 left
         self.assertEqual(sum(sec.skills()), 98)
 
     def test_sorceress_from_her_own_template(self):

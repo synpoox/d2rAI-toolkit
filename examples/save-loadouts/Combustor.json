@@ -3,7 +3,7 @@
  "class": "Sorceress",
  "name": "Combustor",
  "level": 99,
- "open_hell": true,
+ "progress": "all",
  "stats": {"strength": 156, "dexterity": 25, "vitality": 354, "energy": 35},
  "skills": {
   "Fire Bolt": 1, "Warmth": 7, "Inferno": 1, "Blaze": 1, "Fire Ball": 20, "Combustion": 20, "Fire Mastery": 20,
