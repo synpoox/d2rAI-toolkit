@@ -126,8 +126,9 @@ class Synthetic(unittest.TestCase):
         self.assertEqual((sh["schema"], sh["name"], sh["class"], sh["level"]), (cs.SCHEMA, "Synth", "Tester", 4))
         self.assertIn("auras", sh["not_counted"])
         self.assertEqual((sh["rates"]["fcr"], sh["rates"]["mf"]), (15, 35))  # three runes in a helm: 3 x 5 FCR
-        self.assertEqual(sh["resists"]["fire"], {"gear": 30, "max": 75, "normal": 30, "nightmare": -10, "hell": -70,
-                                                 "uncapped": {"normal": 30, "nightmare": -10, "hell": -70}})
+        # every quest done by default: Anya's scroll adds 10 per difficulty
+        self.assertEqual(sh["resists"]["fire"], {"gear": 30, "quests": 30, "max": 75, "normal": 60, "nightmare": 20,
+                                                 "hell": -40, "uncapped": {"normal": 60, "nightmare": 20, "hell": -40}})
         skills = {s["name"]: (s["hard"], s["bonus"], s["level"]) for s in sh["skills"]}
         # +2 class skills (cap), +2 Big Blast (cap), +1 all skills (inventory charm); the stash charm is not counted
         self.assertEqual(skills, {"Fire Blast": (2, 3, 5), "Big Blast": (1, 5, 6)})
@@ -155,13 +156,14 @@ class Synthetic(unittest.TestCase):
         tmpl.parent.mkdir()
         tmpl.write_bytes(tsi.synthetic_template(cls=1, skills=1))
         tmpl.with_suffix(".d2rl").write_bytes(tsi.sidecar(tmpl.read_bytes()))
-        # class 1, tree page 2: the game stores layer 1 << 3 | 1 = 9; the table-param form 1 * 3 + 1 = 4 gives nothing
+        # class 1, tree page 2: the writer turns table param 1 * 3 + 1 = 4 into the game's layer 1 << 3 | 1 = 9 (#442);
+        # table param 9 is class 3's first tab (layer 24) and gives nothing
         loadout = {"class": "Other", "name": "Tabber", "level": 4, "skills": {"Other Hit": 1},
                    "items": [{"normal": "Small Charm", "at": [0, 0], "add": {"skilltab": ["9", 2]}},
                              {"normal": "Small Charm", "at": [1, 0], "add": {"skilltab": ["4", 5]}}]}
         save = si.write_character(self.t, loadout, tmpl, tmpl.parent, random.Random(3))
         skills = {s["name"]: (s["tree"], s["hard"], s["bonus"]) for s in cs.load(self.t, save)["skills"]}
-        self.assertEqual(skills, {"Other Hit": (2, 1, 2)})
+        self.assertEqual(skills, {"Other Hit": (2, 1, 5)})
 
     def test_no_animdata(self):
         (self.dir / "animdata.d2").unlink()

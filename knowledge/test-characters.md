@@ -45,6 +45,16 @@ Use the tables of the mod the save belongs to (`<mod>/out/data/global/excel`), n
   resistance-breaking runeword), with gear at the same tier in every slot the mod's merc panel has. Write it with the
   loadout's `"mercenary"` block (the `modkit/save_items.py` docstring); only Act 1-5 hireling types load.
 
+## Progress
+
+A written character has finished every quest and waypoint in every difficulty and stands in Hell act 1 (loadout
+`"progress"`, default `"all"`). Set `"progress"` only when the request asks otherwise: `"none"` (a new character's
+progress), `"nightmare"` or `"hell"` (the difficulties before it finished, that one opened). The quest rewards are in
+the totals once per finished difficulty: a level 99 with `"all"` has 505 stat points, 110 skill points and 60 life
+from the Golden Bird; spend the extra or leave them unspent. Anya's scroll gives +30 to every resistance
+([saves.md](saves.md#quests-and-waypoints-woo-ws)): count it in the resist totals. Charsi's imbue, Larzuk's socket and
+Anya's personalize are used up.
+
 ## Load check
 
 One load in a slot, as in the skill. It matters most for the shapes the writer has not yet had loaded in game (rare

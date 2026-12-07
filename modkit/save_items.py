@@ -15,7 +15,7 @@ new character once and use Save and Exit: the game then rewrites the pair itself
 
 A loadout is JSON, written with names, not ids (examples/save-loadouts/, Combustor.json uses every feature):
 
-    {"class": "Sorceress", "name": "Combustor", "level": 99, "open_hell": true,
+    {"class": "Sorceress", "name": "Combustor", "level": 99, "progress": "all",
      "stats": {"strength": 156, "dexterity": 25, "vitality": 354, "energy": 35},
      "skills": {"Fire Ball": 20, "Combustion": 20},
      "items": [
@@ -53,6 +53,12 @@ A "mercenary" block adds a hired mercenary (the template's own, if any, is repla
 98, at least the type's hire level). "name_id" (default 0) indexes the type's name strings. Items take the same
 fields as the character's but only "slot", one per slot, in the slots the mod's hireling panel shows; the arms
 follow the type's monstats arm item types and two-hand rule, the other slots the item's body locations.
+
+"progress" (default "all") opens the game: "all" finishes every quest and waypoint in every difficulty (the
+character stands in Hell act 1); "hell" or "nightmare" finishes the difficulties before it and opens it; "none" is a
+new character's progress. Each finished difficulty adds its quest rewards once to the totals (5 stat points, 4 skill
+points, 20 life) and leaves none pending; Anya's resist scroll counts as read, and the Charsi, Larzuk and Anya
+services as used. "open_hell": true (older loadouts) only sets the progression byte to 15 and stands in Hell.
 
 Not yet loaded in game (written from game-written evidence, check once per mod): rare and crafted items (name ids
 are not mapped, a game rare's ids are the default), set items, corruptions (the game's own corruptor values differ
@@ -910,6 +916,45 @@ def build_mercenary(t: Tables, spec: dict, char_level: int, cls: int, rng: rando
     return (0, rng.getrandbits(32) | 1, name_id, found[0], merc_exp(rows, level)), items
 
 
+# ---- progress: open difficulties, waypoints and quests (knowledge/saves.md, "Quests and waypoints")
+
+QUESTS, WAYPOINTS = 0x193, 0x2BD
+QUEST_HEAD, WAYPOINT_HEAD = b"Woo!\x06\0\0\0\x2a\x01", b"WS\x01\0\0\0\x50\0"  # marker, version, section size
+PROGRESS = {"none": 0, "nightmare": 1, "hell": 2, "all": 3}  # difficulties finished
+# one difficulty of a game-written character that finished every quest (0x81 on word 37: Anya's scroll read)
+DONE = (1,) * 29 + (0, 0, 0, 1, 0, 0, 1, 1, 0x81, 1, 1, 0x401, 0x8001) + (0,) * 6
+ALL_WAYPOINTS = (1 << 39) - 1
+# retail rewards per finished difficulty: stat points (Lam Esen), skill points (Den of Evil, Radament, Izual 2), life
+REWARDS = (5, 4, 20)  # (Golden Bird); the game grants none on load, so the writer adds them to the totals
+
+
+def read_progress(data: bytes) -> dict:
+    """The progression byte, current-difficulty bytes, quest words (3 x 48) and waypoint bits (3 x 39) of a save."""
+    q, w = data[QUESTS:QUESTS + 298], data[WAYPOINTS:WAYPOINTS + 80]
+    if q[:10] != QUEST_HEAD or w[:8] != WAYPOINT_HEAD:
+        raise ValueError("no quest ('Woo!') or waypoint ('WS') section at the known offsets")
+    wps = [w[8 + 24 * k:32 + 24 * k] for k in range(3)]
+    if any(p[:2] != b"\2\1" or any(p[7:]) for p in wps):
+        raise ValueError("a waypoint record is not 02 01, 5 bytes of bits, then zeros")
+    return {"progression": data[0x15], "current": bytes(data[0x98:0x9B]),
+            "quests": [list(struct.unpack_from("<48H", q, 10 + 96 * k)) for k in range(3)],
+            "waypoints": [int.from_bytes(p[2:7], "little") for p in wps]}
+
+
+def write_progress(data: bytearray, p: dict) -> None:
+    data[0x15], data[0x98:0x9B] = p["progression"], p["current"]
+    data[QUESTS + 10:QUESTS + 298] = b"".join(struct.pack("<48H", *words) for words in p["quests"])
+    data[WAYPOINTS + 8:WAYPOINTS + 80] = b"".join(b"\2\1" + n.to_bytes(5, "little") + bytes(17) for n in p["waypoints"])
+
+
+def progress(done: int) -> dict:
+    """`done` difficulties finished (every quest and waypoint); the character stands in act 1 of the next one, or of
+    Hell when all three are done. 0 is a new character's progress."""
+    return {"progression": 5 * done, "current": bytes(0x80 if k == min(done, 2) else 0 for k in range(3)),
+            "quests": [list(DONE) if k < done else [0] * 48 for k in range(3)],
+            "waypoints": [ALL_WAYPOINTS if k < done else 1 for k in range(3)]}
+
+
 def find_templates(folder: str | Path, t: Tables) -> dict[int, Path]:
     """class id -> the highest-level, newest game-written version-6 save in the folder (searched recursively)."""
     best = {}
@@ -950,18 +995,23 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
     level = loadout.get("level", data[0x1B])
     if not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 99:
         raise ValueError("level must be 1-99")
+    done = PROGRESS.get(loadout.get("progress", "all"))
+    if done is None:
+        raise ValueError(f"progress must be one of {', '.join(PROGRESS)}")
+    read_progress(data)  # the template must have the known quest and waypoint layout
+    stat_q, skill_q, life_q = (done * r for r in REWARDS)  # quest rewards: in the totals once, never pending
     cs = t.classes[cls]
     base = {"strength": _num(cs["str"]), "dexterity": _num(cs["dex"]), "vitality": _num(cs["vit"]),
             "energy": _num(cs["int"])}
     given = {k.lower(): v for k, v in loadout.get("stats", {}).items()}
     attrs = {k: given.pop(k, b) for k, b in base.items()}
     spent = sum(attrs[k] - base[k] for k in base)
-    budget = (level - 1) * _num(cs["StatPerLevel"])
+    budget = (level - 1) * _num(cs["StatPerLevel"]) + stat_q
     if spent > budget or any(attrs[k] < base[k] for k in base):
         raise ValueError(f"stats {attrs} need {spent} points; a level {level} {cs['class']} has {budget} "
-                         f"above the base {base}")
+                         f"above the base {base} ({stat_q} of them from quests)")
     vit, energy = attrs["vitality"] - base["vitality"], attrs["energy"] - base["energy"]
-    life = base["vitality"] + _num(cs["hpadd"]) + ((level - 1) * _num(cs["LifePerLevel"]) + vit * _num(cs["LifePerVitality"])) / 4
+    life = life_q + base["vitality"] + _num(cs["hpadd"]) + ((level - 1) * _num(cs["LifePerLevel"]) + vit * _num(cs["LifePerVitality"])) / 4
     mana = base["energy"] + ((level - 1) * _num(cs["ManaPerLevel"]) + energy * _num(cs["ManaPerMagic"])) / 4
     stamina = _num(cs["stamina"]) + ((level - 1) * _num(cs["StaminaPerLevel"]) + vit * _num(cs["StaminaPerVitality"])) / 4
     exp = _num(next(r for r in t.rows("experience") if r["Level"] == str(level - 1))[cs["class"]])
@@ -990,9 +1040,10 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
             req = r.get(f"reqskill{j}")
             if req and v and not points.get(req.lower()):
                 raise ValueError(f"{r['skill']} needs a point in {req}")
-    skill_budget = (level - 1) * _num(cs["SkillsPerLevel"])
+    skill_budget = (level - 1) * _num(cs["SkillsPerLevel"]) + skill_q
     if sum(points.values()) > skill_budget:
-        raise ValueError(f"{sum(points.values())} skill points; a level {level} character has {skill_budget}")
+        raise ValueError(f"{sum(points.values())} skill points; a level {level} character has {skill_budget} "
+                         f"({skill_q} of them from quests)")
     stats[5] = skill_budget - sum(points.values())
     stats = {k: v for k, v in stats.items() if v or k not in (4, 5)}  # the game omits zero unspent points
     specs = loadout.get("items", [])
@@ -1021,7 +1072,8 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
     data[0x12B:0x13B] = name.encode("ascii").ljust(16, b"\0")
     data[0x1B] = level
     data[0x28:0x68] = b"\xff\xff\0\0" * 16  # unbind hotkeys: the template's skills may have no points here
-    if loadout.get("open_hell"):
+    write_progress(data, progress(done))
+    if loadout.get("open_hell"):  # older loadouts: also opens Hell under a "progress" below "hell"
         data[0x15], data[0x98:0x9B] = 0x0F, b"\0\0\x80"  # every difficulty open, standing in Hell act 1
     side = template.with_suffix(".d2rl")
     d2s, d2rl = saves.seal(data, side.read_bytes() if side.exists() else None)
@@ -1129,6 +1181,10 @@ def main(argv: list[str] | None = None) -> int:
                                      for k, v in sorted(s.stats.items())))
         own = sorted((r for r in t.skills if r.get("charclass") == cs["Code"]), key=lambda r: int(r["*Id"]))
         print("  skills: " + ", ".join(f"{r['skill']}={n}" for r, n in zip(own, s.skills()) if n))
+        p = read_progress(data)
+        quests = "/".join(str(sum(w & 1 for w in q)) for q in p["quests"])
+        print(f"  progress: byte {p['progression']}; quest words done (normal/nightmare/hell) {quests}; waypoints "
+              + "/".join(str(bin(n).count("1")) for n in p["waypoints"]) + " of 39")
 
         def show(items: list[dict], pad: str) -> None:
             for it in items:
