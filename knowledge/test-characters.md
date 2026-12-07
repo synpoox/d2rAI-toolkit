@@ -41,6 +41,8 @@ Use the tables of the mod the save belongs to (`<mod>/out/data/global/excel`), n
   standard from endgame up; add skill grand charms and resist small charms to fill.
 - **Skill-tab grand charms** may give no bonus until [#442](https://github.com/synpoox/d2rAI-toolkit/issues/442) is
   fixed, even though `--decode` shows the stat. In the load check, confirm the skill level really rises before counting it.
+- **Belt:** test characters get a full belt of Full Rejuvenation Potions by default: `"belt": "rvl"` fills every
+  slot of the equipped belt (the `modkit/save_items.py` docstring).
 - **Mercenary:** it is part of the build. Pick type and aura for what the build lacks (for example a mana aura or a
   resistance-breaking runeword), with gear at the same tier in every slot the mod's merc panel has. Write it with the
   loadout's `"mercenary"` block (the `modkit/save_items.py` docstring); only Act 1-5 hireling types load.

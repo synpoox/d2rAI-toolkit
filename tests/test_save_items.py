@@ -70,16 +70,20 @@ TABLES = {
                        "sock | 14 | item_numsockets | ",
                        "dmg-min | 5 |  | ", "dmg-max | 6 |  | ",
                        "corrupt | 1 | corrupted | ", "corruptnum | 1 | corruptor | "),
-    "armor": _tsv(ITEM, "tcp | Test Cap | helm |  | 0 | 0 | 12 | 5 | 2 | 2 | 2"),
+    "armor": _tsv(ITEM + " | belt", "tcp | Test Cap | helm |  | 0 | 0 | 12 | 5 | 2 | 2 | 2 | ",
+                  "tsh | Test Sash | belt |  | 0 | 0 | 12 | 2 | 0 | 2 | 1 | 1"),
     "weapons": _tsv(ITEM + " | 2handed | mindam | maxdam | 2handmindam | 2handmaxdam | minmisdam | maxmisdam",
                     "tsp | Test Spear | spea |  | 0 | 0 | 50 |  | 0 | 2 | 4 | 1 |  |  | 9 | 15 |  | ",
                     "tbl | Test Blade | spea |  | 0 | 0 | 50 |  | 0 | 1 | 3 |  | 39 | 44 |  |  |  | ",
                     "tbs | Test Bastard | spea |  | 0 | 0 | 50 |  | 0 | 1 | 3 | 1 | 7 | 19 | 20 | 28 |  | ",
                     "tax | Test Thrower | spea |  | 0 | 0 | 50 |  | 0 | 1 | 3 |  | 4 | 7 |  |  | 7 | 8"),
     "misc": _tsv(ITEM, "r01 | Alpha Rune | rune |  | 0 | 1 |  |  |  | 1 | 1",
-                 "cm1 | Small Charm | scha |  | 0 | 1 |  |  |  | 1 | 1"),
-    "itemtypes": _tsv("Code | Equiv1 | Equiv2 | BodyLoc1 | BodyLoc2", "helm | armo |  | head | head", "armo |  |  |  | ",
-                      "rune | misc |  |  | ", "scha | misc |  |  | ", "spea | weap |  | rarm | larm", "weap |  |  |  | "),
+                 "cm1 | Small Charm | scha |  | 0 | 1 |  |  |  | 1 | 1",
+                 "rvl | Test Rejuv | rpot |  | 0 | 1 |  |  |  | 1 | 1"),
+    "itemtypes": _tsv("Code | Equiv1 | Equiv2 | BodyLoc1 | BodyLoc2 | Beltable", "helm | armo |  | head | head | ",
+                      "armo |  |  |  |  | ", "rune | misc |  |  |  | ", "scha | misc |  |  |  | ",
+                      "spea | weap |  | rarm | larm | ", "weap |  |  |  |  | ", "belt | armo |  | belt | belt | ",
+                      "rpot | poti |  |  |  | ", "poti | misc |  |  |  | 1"),
     "hireling": _tsv("Hireling | *SubType | Version | Id | Class | Act | Difficulty | Level | NameFirst | NameLast | "
                      "Exp/Lvl | Skill1 | Skill2",
                      "Spearman | Guard-Hell | 0 | 7 | 1 | 2 | 3 | 1 | merc01 | merc05 | 90 | Jab | ",
@@ -183,6 +187,32 @@ class Synthetic(unittest.TestCase):
         self.assertEqual((props[361, None], props[362, None]), (32, 1001))
         self.assertEqual((charm["code"], charm["x"], charm["y"]), ("cm1", 0, 0))
         self.assertEqual(b"".join(si.encode_tree(self.t, it) for it in sec.items), data[sec.jm + 4:sec.items_end])
+
+    def belted(self, belt, name="Belted", items=None):
+        items = [{"normal": "Test Sash", "slot": "belt"}] if items is None else items
+        return self.write(name=name, items=items, belt=belt)
+
+    def test_belt_fills_the_slots_of_the_equipped_belt(self):
+        dest = self.belted("Test Rejuv")
+        sec = si.Sections(self.t, dest.read_bytes())
+        pots = [it for it in sec.items if it["location"] == 2]
+        self.assertEqual([(p["code"], p["x"], p["y"], p["equip"], p["page"]) for p in pots],
+                         [("rvl", i, 0, 0, 0) for i in range(8)])  # sash: belts.txt row 1, 8 boxes (D2R's stock)
+        self.assertTrue(all((p["flags"], p["simple_bit"]) == (0xA80010, 0) for p in pots))  # not stackable
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            si.main(["--excel", str(self.dir / "excel"), "--decode", str(dest)])
+        self.assertIn("belt 7: Test Rejuv", out.getvalue())
+        sec = si.Sections(self.t, self.belted(["rvl", None, "Test Rejuv"], "Slots").read_bytes())
+        self.assertEqual([p["x"] for p in sec.items if p["location"] == 2], [0, 2])
+        (self.dir / "excel" / "belts.txt").write_text("name\tnumboxes\nbelt\t12\nsash\t4\n")  # a mod's own table wins
+        self.assertEqual(len(si.build_belt(self.t, "rvl", [{"normal": "tsh", "slot": "belt"}], random.Random(1))), 4)
+
+    def test_belt_refusals(self):
+        for belt, items, msg in (("rvl", [], "needs a belt item"), (["rvl"] * 9, None, "9 items for the 8 slots"),
+                                 ("Small Charm", None, "does not go in a belt"), ({"rvl": 1}, None, "or a list")):
+            with self.subTest(msg), self.assertRaisesRegex(ValueError, msg):
+                self.belted(belt, items=items)
 
     def test_cli_decodes_what_it_wrote(self):
         dest = self.write()
@@ -627,6 +657,25 @@ class Loadouts(Scratch):
         self.assertEqual((stat(anni, "corrupted"), stat(anni, "item_allskills"), stat(anni, "transform_dye")),
                          ([(0, 27)], [(None, 2)], [(None, 10)]))
         self.assertEqual(by["Tal Rasha's Adjudication"]["quality"], 5)
+        n = T.belt_slots(T.base(si.build_code(T, {"set": "Tal Rasha's Fire-Spun Cloth"})))
+        self.assertEqual([(it["code"], it["x"]) for it in sec.items if it["location"] == 2],
+                         [("rvl", i) for i in range(n)])
+
+    def test_belt_records_match_game_written_ones(self):
+        """Every game-written belt potion in the evidence (plain flags) is rebuilt field by field and byte by byte."""
+        seen = 0
+        for f in evidence_saves():
+            for it, raw in records(f.read_bytes()):
+                if it["location"] != 2 or it["flags"] != 0xA80010:  # other flags: pickup state the writer omits
+                    continue
+                made = si.build_belt(T, [None] * it["x"] + [it["code"]], [{"normal": "ulc", "slot": "belt"}],
+                                     random.Random(1))[0]
+                made["guid"] = it["guid"]
+                self.assertEqual(made, it, f.name)
+                self.assertEqual(si.encode_item(T, made), raw, f.name)
+                seen += 1
+        if not seen:
+            self.skipTest("no game-written belt potions in MODKIT_SAVE_EVIDENCE")
 
     def test_refusals(self):
         base = json.loads((LOADOUTS / "WLTainted.json").read_text("utf-8"))
