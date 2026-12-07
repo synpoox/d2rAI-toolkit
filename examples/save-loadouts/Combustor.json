@@ -37,5 +37,6 @@
   {"magic": "Grand Charm", "prefix": "Burning", "at": [2, 4]},
   {"magic": "Small Charm", "prefix": "Shimmering", "rolls": {"res-all": 5}, "at": [0, 7]},
   {"magic": "Small Charm", "prefix": "Shimmering", "rolls": {"res-all": 5}, "at": [1, 7]}
- ]
+ ],
+ "belt": "Full Rejuv Potion"
 }

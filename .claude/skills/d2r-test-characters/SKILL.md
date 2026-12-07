@@ -9,7 +9,7 @@ Do not ask the owner to approve gear. Read [test-characters](../../../knowledge/
 
 1. Fix class, build, level (default 99), tier (default endgame) and purpose (default mapping).
 2. From the mod's built tables pick hard points, attributes, gear, charms and the mercenary.
-3. Write a loadout JSON outside Git, with names as in [Combustor.json](../../../examples/save-loadouts/Combustor.json). Every difficulty, waypoint and quest is open and done by default; set `"progress"` only if the request says otherwise ([test-characters](../../../knowledge/test-characters.md#progress)). Add the merc as a `"mercenary"` block (hireling, type, items) with an item in every slot of the mod's merc panel (PD2R: weapon, shield or offhand if the type allows one, helm, armor, amulet, 2 rings, belt, boots, gloves).
+3. Write a loadout JSON outside Git, with names as in [Combustor.json](../../../examples/save-loadouts/Combustor.json). Every difficulty, waypoint and quest is open and done by default; set `"progress"` only if the request says otherwise ([test-characters](../../../knowledge/test-characters.md#progress)). Fill the belt: `"belt": "rvl"`. Add the merc as a `"mercenary"` block (hireling, type, items) with an item in every slot of the mod's merc panel (PD2R: weapon, shield or offhand if the type allows one, helm, armor, amulet, 2 rings, belt, boots, gloves).
 4. Lock a slot via [d2r-in-game-testing](../d2r-in-game-testing/SKILL.md). With the game closed, back up its save folder and run from the toolkit:
    `python -m modkit.save_items <loadout.json> --template <slot save folder> --excel <mod>/out/data/global/excel`
    The template is a game-written character of that class; if none exists, create one in the game, Save and Exit. Fix refusals in the loadout.

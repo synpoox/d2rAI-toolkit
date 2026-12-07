@@ -27,7 +27,8 @@ A loadout is JSON, written with names, not ids (examples/save-loadouts/, Combust
        {"magic": "Grand Charm", "prefix": "Burning", "at": [0, 4]},
        {"unique": "Hellfire Torch", "rolls": {"randclassskill1": "Sorceress"}, "at": [9, 4]},
        {"unique": "Annihilus", "corrupted": {"mods": {"allskills": 1}}, "at": [9, 6]},
-       {"rare": "Ring", "slot": "left_ring", "mods": {"cast2": 10, "str": 15}}]}
+       {"rare": "Ring", "slot": "left_ring", "mods": {"cast2": 10, "str": 15}}],
+     "belt": "Full Rejuv Potion"}
 
 Item fields: one of unique/set/runeword (with "base")/magic/rare/normal (the base item by name or code; "Grand
 Charm" works); "slot" (head neck torso right_hand left_hand right_ring left_ring belt feet gloves) or "at":
@@ -41,6 +42,11 @@ such as jewels); "socket_count": empty sockets up to the base maximum; "corrupte
 "name_ids". Unknown keys are refused. Stats are itemstatcost names and must fit their save width; level, experience,
 life, mana, stamina and unspent points follow from "level", the stats and the skills (charstats), and skill
 prerequisites are checked.
+
+"belt": an item name or code (a potion) fills every slot of the equipped belt ("slot": "belt"), or a list fills
+slots in order (null leaves one empty). Slot i is belt row i // 4, column i % 4, saved as location 2 with column i (as
+the game writes it); the slot count is the belt base's armor "belt" column -> belts.txt numboxes (D2R's stock counts
+if the excel folder has no belts.txt). No belt, more items than slots, or an item type that is not Beltable is refused.
 
 A "mercenary" block adds a hired mercenary (the template's own, if any, is replaced):
 
@@ -97,6 +103,8 @@ CHARMS = {"small charm": "cm1", "large charm": "cm2", "grand charm": "cm3"}  # d
 PANEL = {"slot_head": "head", "slot_torso": "torso", "slot_right_arm": "right_hand", "slot_left_arm": "left_hand",
          "slot_neck": "neck", "slot_right_hand": "right_ring", "slot_left_hand": "left_ring", "slot_belt": "belt",
          "slot_feet": "feet", "slot_gloves": "gloves"}
+# D2R's belts.txt numboxes by row (the armor 'belt' column); a mod's built excel folder may not carry the table
+STOCK_BELTS = (12, 8, 4, 16, 8, 12, 16)
 BODYLOCS = {"head": "head", "neck": "neck", "torso": "tors", "right_ring": "rrin", "left_ring": "lrin", "belt": "belt",
             "feet": "feet", "gloves": "glov"}
 
@@ -164,6 +172,12 @@ class Tables:
         f = self.dir.parent / "ui" / "layouts" / "hirelinginventorypanelhd.json"
         names = re.findall(r'"name"\s*:\s*"(slot_\w+)"', f.read_text("utf-8-sig")) if f.exists() else []
         return {PANEL[n] for n in names if n in PANEL} or {"head", "torso", "right_hand", "left_hand"}
+
+    def belt_slots(self, code: str) -> int:
+        """Potion slots of a belt base: its armor 'belt' column indexes belts.txt numboxes (4 per row)."""
+        f = self.dir / "belts.txt"
+        boxes = [_num(r.get("numboxes")) for r in self.rows("belts")] if f.exists() else STOCK_BELTS
+        return boxes[int(self.items[code][1]["belt"])]
 
     def base(self, name: str) -> str:
         """An item code from a code or a base name ('Archon Plate', 'Ber' for 'Ber Rune')."""
@@ -796,14 +810,43 @@ def build_item(t: Tables, spec: dict | str, cls: int, rng: random.Random, where=
     return it
 
 
+def _simple(t: Tables, code: str, loc: int, x: int, rng: random.Random) -> dict:
+    """A simple record (gem, rune, potion) as the game writes one: its bit after the guid is set when it stacks."""
+    stacks = _stacks(t.items[code][1])
+    return {"flags": 0xA80010, "version": ITEM_VERSION, "mode": 10, "location": loc, "equip": 0, "x": x, "y": 0,
+            "page": 0, "code": code, "guid": rng.getrandbits(128), "simple_bit": int(stacks), "children": [],
+            **({"quantity": 0} if stacks else {})}
+
+
 def _child(t: Tables, spec: dict | str, cls: int, rng: random.Random, i: int) -> dict:
     """A socket filler at save location 6; gems and runes are written as simple records, like the game does."""
     if isinstance(spec, dict):
         return build_item(t, spec, cls, rng, (6, 0, i, 0, 0))
-    code = t.base(spec)
-    return {"flags": 0xA80010, "version": ITEM_VERSION, "mode": 10, "location": 6, "equip": 0, "x": i, "y": 0,
-            "page": 0, "code": code, "guid": rng.getrandbits(128), "simple_bit": 1, "children": [],
-            **({"quantity": 0} if _stacks(t.items[code][1]) else {})}
+    return _simple(t, t.base(spec), 6, i, rng)
+
+
+def build_belt(t: Tables, belt: str | list, specs: list, rng: random.Random) -> list[dict]:
+    """Records at save location 2 for a loadout's "belt": one name or code fills every slot of the equipped belt, a
+    list fills slot by slot (null leaves a slot empty). The column is the slot, row * 4 + column, as the game saves."""
+    worn = [s for s in specs if isinstance(s, dict) and s.get("slot") == "belt"]
+    if not worn:
+        raise ValueError("'belt' needs a belt item in the 'belt' slot")
+    n = t.belt_slots(build_code(t, worn[0]))
+    if not isinstance(belt, (str, list)):
+        raise ValueError("'belt' is an item name or code, or a list of them (null for an empty slot)")
+    fill = [belt] * n if isinstance(belt, str) else belt
+    if len(fill) > n:
+        raise ValueError(f"'belt': {len(fill)} items for the {n} slots of the equipped belt")
+    beltable = {r["Code"] for r in t.rows("itemtypes") if r.get("Beltable") == "1"}
+    out = []
+    for i, name in enumerate(fill):
+        if name is None:
+            continue
+        code = t.base(name)
+        if not _types(t, t.items[code][1]) & beltable:
+            raise ValueError(f"'belt': {name} does not go in a belt")
+        out.append(_simple(t, code, 2, i, rng))
+    return out
 
 
 def _check_grid(t: Tables, specs: list[dict]) -> None:
@@ -1056,6 +1099,8 @@ def write_character(t: Tables, loadout: dict, template: str | Path, out_dir: str
     specs = loadout.get("items", [])
     _check_grid(t, specs)
     items = [build_item(t, s, cls, rng) for s in specs]
+    if loadout.get("belt") is not None:
+        items += build_belt(t, loadout["belt"], specs, rng)
     merc = loadout.get("mercenary")
     if merc is not None and sec.jf is None:
         raise ValueError(f"{template} has no mercenary section ('jf'; a Classic character?); pick a template that "
@@ -1146,6 +1191,7 @@ def item_name(t: Tables, it: dict) -> str:
 def describe(t: Tables, it: dict) -> str:
     names = {v: k for k, v in SLOTS.items()}
     where = (names.get(it["equip"], "?") if it["location"] == 1 else f"socket {it['x']}" if it["location"] == 6
+             else f"belt {it['x']}" if it["location"] == 2
              else f"page {it['page']} at {it['x']},{it['y']}" if it["location"] == 0 else f"location {it['location']}")
     props = [p for k in ("props", "rw_props", *[f"set_props{i}" for i in range(5)]) for p in it.get(k) or []]
     tab = t.stat_ids.get("item_addskill_tab")

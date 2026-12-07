@@ -79,6 +79,7 @@ Bits are least-significant-first.
 | Grouped damage stats | Keep the grouped fields as the game writes them |
 | Runeword | A separate `0xffff`-terminated property list |
 | Socket children | Location `6`. One rune per socket. Parents carry their filled count |
+| Belt items | Location `2`; body slot, row and page `0`; column = belt slot, row\*4 + column (0-15). Slot count: the belt base's armor `belt` column indexes `belts.txt` `numboxes` (D2R: sash, light belt 8; belt, heavy belt 12; girdle, uber belt 16; 4 slots with no belt). Potions are compact records: the bit after the GUID is set, and a 0 quantity follows, only when the item stacks (PD2R `rvl` yes, `hp1`/`mp2` no). Matched against 685 game-written belt records |
 | Quantity (Balefire quiver, `aqv`, only) | A quantity flag and a 9-bit quantity precede the following fields. An extra bit here failed validation. Other stackables are untested |
 | End of record | Pad to a byte. If the record already ends on a boundary, add one zero byte |
 
