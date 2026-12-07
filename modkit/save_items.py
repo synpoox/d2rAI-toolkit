@@ -5,6 +5,7 @@ character from a loadout file. The format and the in-game checks behind it are i
         --excel <mod>/out/data/global/excel [--out <folder>]
     py -3 -m modkit.save_items --decode <char.d2s> --excel <excel folder>
     py -3 -m modkit.save_items --list-templates <save folder> --excel <excel folder>
+    py -3 -m modkit.save_items --sheet <char.d2s> --excel <excel folder> [--text]   (modkit/char_sheet.py)
 
 `--excel` is the mod's built tables (the item widths, uniques and runewords of the mod the save belongs to).
 `--template` is a character the game wrote (same loader and mod, the loadout's class); a folder is searched for the
@@ -954,12 +955,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="folder for the new character (default: the template's folder)")
     ap.add_argument("--decode", metavar="D2S", help="print a save's character, skills and items")
     ap.add_argument("--list-templates", metavar="FOLDER", help="print the template found for each class")
+    ap.add_argument("--sheet", metavar="D2S", help="print the character sheet as JSON (modkit/char_sheet.py)")
+    ap.add_argument("--text", action="store_true", help="with --sheet: the readable view instead of JSON")
     a = ap.parse_args(argv)
     t = Tables(a.excel)
     if a.list_templates:
         found = find_templates(a.list_templates, t)
         for i, c in enumerate(t.classes):
             print(f"{c['class']:12} {found.get(i, '-')}")
+        return 0
+    if a.sheet:
+        from . import char_sheet
+        sh = char_sheet.load(t, a.sheet)
+        print(char_sheet.text(sh) if a.text else char_sheet.dumps(sh))
         return 0
     if a.decode:
         data = Path(a.decode).read_bytes()
