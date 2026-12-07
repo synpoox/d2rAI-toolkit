@@ -124,6 +124,12 @@ A mod's item corruption is ordinary stats: a cube recipe adds `corrupted` (param
 `corruptor`, and the outcome's mods; a socket outcome sets the socket count. Game-written corrupted items carry
 `corruptor` values above the recipe's 1001 (observed 1312-1901).
 
+Set lists: set list *i* holds setitems `aprop{i+1}a/b` (a Tal Rasha amulet stores its 3-piece `cast2` in list 2). With
+`add func` 2 list *i* is active with *i*+2 pieces worn, with 1 when the set's *i*-th other item is worn; a decoded
+item's merged stat lines therefore overstate a partial set (the Combustor's FCR is 155, not 175).
+`python -m modkit.save_items --sheet <char.d2s> --excel <excel> [--text]` (`modkit/char_sheet.py`) totals a save's
+gear into the character sheet with breakpoints, as JSON (schema `modkit.char_sheet/1`) or text (#439).
+
 ## What is safe to hand-edit
 
 | Edit | Safe? |
