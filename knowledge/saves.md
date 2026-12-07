@@ -101,11 +101,11 @@ Bit-packed (LSB first), each item padded to a byte. Retail 3.3 layout, as decode
 | Level (header + stat 12), experience, stat points, skill points, base stats | Yes (fix checksum, size, sidecar) |
 | Class skill bytes ("if") | Yes |
 | Gold, waypoints, quests | Likely (not tested) |
-| **Items under the extended format** | **No.** The extended format stores wider item/stat/affix/skill IDs whose exact widths are not documented; two hand-built items made the characters vanish even with correct checksums and hashes |
+| **Items under the extended format** | **Yes, only by the verified procedure** in [save-editing.md](save-editing.md): game-written template, byte-exact round trip first, one loader version and schema. Rare, crafted and personalized items and custom pages are unverified. Hand-built items without that procedure made characters vanish even with correct checksums and hashes |
 | Item widths after changing itemstatcost `Save Bits`/`CSvBits` | Existing saves break: decide widths before release |
 | Quest words, for test characters | Yes, closed save. Reset the quests a test needs: D2R runs a quest's kill handler only while the quest is open in that difficulty, so a test that passed once fails on the same character later |
 
-Get test items with D2RLoader's debug-mode **Item Spawner** instead of writing items.
+For quick test items, D2RLoader's debug-mode **Item Spawner** is still the lowest-risk source. To write items offline, follow [save-editing.md](save-editing.md) and respect its limits.
 
 ## Notes
 
