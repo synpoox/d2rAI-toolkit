@@ -23,6 +23,7 @@ Most historical findings below concern build 93847 and loader 1.3.1. For the cur
 | [strings.md](strings.md) | String JSON files, complete-file replacement, safe new IDs and the id budget, reversed multi-line skill text, printf placeholder hazard |
 | [saves.md](saves.md) | `.d2s` v105 essentials, checksum, D2RLoader `.d2rl` sidecar, safe and unsafe hand edits |
 | [save-editing.md](save-editing.md) | Offline `.d2s`/`.d2rl` editing under the extended format: procedure, version-6 item fields, failure signatures, limits |
+| [test-characters.md](test-characters.md) | Gear tier and purpose words, where each choice comes from, and a worked example for geared test characters |
 | [engine-re.md](engine-re.md) | Finding and hooking D2R code: memory dump, Ghidra headless, query scripts, hook rules, logs |
 | [d2r-93847-addresses.md](d2r-93847-addresses.md) | Address registry for build 93847: functions, tables, record and unit offsets, entry bytes |
 | [debugging.md](debugging.md) | Symptom -> cause -> fix table from real bugs, and where every log lives |
