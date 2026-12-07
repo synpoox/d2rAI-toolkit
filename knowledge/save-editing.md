@@ -74,6 +74,7 @@ Bits are least-significant-first.
 | Durability | 8-bit maximum. 9-bit current when the maximum is above zero |
 | Property lists | 16-bit stat id, table-defined value width, `Save Add`. Each list ends with `0xffff` |
 | Stat with a saved parameter | 32-bit layer. Example: a charm's class-skill bonus decoded as class index 7, bonus +2 |
+| Property param to layer | Not always the table param. `skilltab` (func 10): class\*3+tab becomes `class<<3 \| tab` (Burning, param 3: layer 8; a param-9 shield: layer 24). Skill events and charges (func 11, 19): `skill<<6 \| level`. Funcs 12, 22, 24 and 36 store the param as is. A raw `skilltab` param shows the affix name with no stat line and gives no bonus (#442). Found in game-written saves of a D2R 3.4 mod |
 | Grouped damage stats | Keep the grouped fields as the game writes them |
 | Runeword | A separate `0xffff`-terminated property list |
 | Socket children | Location `6`. One rune per socket. Parents carry their filled count |

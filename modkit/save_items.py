@@ -449,8 +449,8 @@ def _prop_stats(t: Tables, code: str, par: str, lo: str, hi: str, roll, cls: int
                 out += [(_sid(t, s), 0, v) for s in ("maxdamage", "secondary_maxdamage", "item_throw_maxdamage")]
             elif f == 7:
                 out += [(_sid(t, "item_maxdamage_percent"), 0, v), (_sid(t, "item_mindamage_percent"), 0, v)]
-            elif f == 10:
-                out.append((sid, _num(par), v))
+            elif f == 10:  # skill tab: table param class*3+tab is stored as layer class<<3|tab (game-written saves)
+                out.append((sid, _num(par) // 3 << 3 | _num(par) % 3, v))
             elif f == 14:
                 fx["sockets"] = v
             else:
@@ -941,7 +941,13 @@ def describe(t: Tables, it: dict) -> str:
     where = (names.get(it["equip"], "?") if it["location"] == 1 else f"socket {it['x']}" if it["location"] == 6
              else f"page {it['page']} at {it['x']},{it['y']}" if it["location"] == 0 else f"location {it['location']}")
     props = [p for k in ("props", "rw_props", *[f"set_props{i}" for i in range(5)]) for p in it.get(k) or []]
-    text = ", ".join(f"{t.stats[s]['Stat']}{f'[{p}]' if p is not None else ''}={v}" for s, p, v in props)
+    tab = t.stat_ids.get("item_addskill_tab")
+
+    def layer(s, p):  # a skill tab layer is class<<3|tab; older tool-written saves may hold a raw table param
+        if s == tab and p & 7 < 3 and p >> 3 < len(t.classes):
+            return f"[{t.classes[p >> 3]['Code']} tab {p & 7}]"
+        return f"[{p}]" if p is not None else ""
+    text = ", ".join(f"{t.stats[s]['Stat']}{layer(s, p)}={v}" for s, p, v in props)
     extra = (f" sockets {it['sockets']}" if it.get("sockets") else "") + (" ethereal" if it["flags"] & ETHEREAL else "") \
         + (f" x{it['quantity']}" if it.get("quantity") else "")
     return f"{where}: {item_name(t, it)}{extra}" + (f" | {text}" if text else "")

@@ -55,12 +55,14 @@ TABLES = {
                               ("goldbank", 25)])],
                          "armorclass | 31 |  | 11 | 10 |  | ", "item_magicbonus | 80 |  | 9 | 100 |  | ",
                          "item_addclassskills | 83 |  | 3 |  | 3 | ", "item_fastercastrate | 105 |  | 7 |  |  | ",
-                         "item_singleskill | 107 |  | 3 |  | 9 | ", "item_numsockets | 194 |  | 4 |  |  | ",
+                         "item_singleskill | 107 |  | 3 |  | 9 | ", "item_addskill_tab | 188 |  | 3 |  | 16 | ",
+                         "item_numsockets | 194 |  | 4 |  |  | ",
                          "item_skillondeath | 196 |  | 7 |  | 16 | ", "item_skilloncast | 198 |  | 7 |  | 16 | ",
                          "corrupted | 361 |  | 8 |  |  | ", "corruptor | 362 |  | 12 |  |  | "),
     "properties": _tsv("code | func1 | stat1 | val1", "mag% | 1 | item_magicbonus | ", "cast1 | 1 | item_fastercastrate | ",
                        "death-skill | 11 | item_skillondeath | ", "tst-skill-rand-ctc | 26 |  | ",
-                       "randclassskill | 36 | item_addclassskills | 2", "sock | 14 | item_numsockets | ",
+                       "randclassskill | 36 | item_addclassskills | 2", "skilltab | 10 | item_addskill_tab | ",
+                       "sock | 14 | item_numsockets | ",
                        "corrupt | 1 | corrupted | ", "corruptnum | 1 | corruptor | "),
     "armor": _tsv(ITEM, "tcp | Test Cap | helm |  | 0 | 0 | 12 | 5 | 2 | 2 | 2"),
     "weapons": _tsv(ITEM),
@@ -68,9 +70,9 @@ TABLES = {
                  "cm1 | Small Charm | scha |  | 0 | 1 |  |  |  | 1 | 1"),
     "itemtypes": _tsv("Code | Equiv1 | Equiv2", "helm | armo | ", "armo |  | ", "rune | misc | ", "scha | misc | "),
     "uniqueitems": _tsv("index | code | spawnable | prop1 | par1 | min1 | max1 | prop2 | par2 | min2 | max2 | "
-                        "prop3 | par3 | min3 | max3 | prop4 | par4 | min4 | max4",
+                        "prop3 | par3 | min3 | max3 | prop4 | par4 | min4 | max4 | prop5 | par5 | min5 | max5",
                         "Testing Cap | tcp | 1 | mag% |  | 20 | 50 | death-skill | Fire Blast | 100 | 20 | "
-                        "tst-skill-rand-ctc | 2 | 3 | 10 | randclassskill |  | 0 | 0"),
+                        "tst-skill-rand-ctc | 2 | 3 | 10 | randclassskill |  | 0 | 0 | skilltab | 4 | 1 | 1"),
     "setitems": _tsv("index | item"),
     "runes": _tsv("Name | *Rune Name"),
     "magicprefix": _tsv("Name"),
@@ -149,6 +151,7 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(props[196, 0 << 6 | 20], 100)  # Fire Blast level 20 on death, 100% (fixed by the table)
         self.assertEqual((props[107, 1], props[198, 1 << 6 | 10]), (2, 3))  # +2 Big Blast, 3% to cast it at 10
         self.assertEqual(props[83, 0], 2)  # the class skill bonus goes to the wearer's class
+        self.assertEqual(props[188, 1 << 3 | 1], 1)  # skill tab param 4 (class 1, tab 1) is stored as layer class<<3|tab
         self.assertEqual((props[361, None], props[362, None]), (32, 1001))
         self.assertEqual((charm["code"], charm["x"], charm["y"]), ("cm1", 0, 0))
         self.assertEqual(b"".join(si.encode_tree(self.t, it) for it in sec.items), data[sec.jm + 4:sec.items_end])
@@ -301,7 +304,10 @@ def bits_before_end(it: dict) -> int:
 
 
 def summary(it: dict) -> dict:
-    props = lambda k: sorted(tuple(p) for p in it.get(k) or [])  # noqa: E731
+    # saves written before #442 hold a skill tab's raw table param (Warlock 21-23: tab bits 5-7, never a real layer)
+    tab = T.stat_ids["item_addskill_tab"]
+    fix = lambda s, p, v: (s, p // 3 << 3 | p % 3 if s == tab and p & 7 > 2 else p, v)  # noqa: E731
+    props = lambda k: sorted(fix(*p) for p in it.get(k) or [])  # noqa: E731
     return dict(code=it["code"], quality=it.get("quality"), qid=it.get("qid"), rw=(it.get("runeword") or 0) & 0xFFF,
                 where=(it["location"], it["equip"], it["x"], it["y"], it["page"]), sockets=it.get("sockets"),
                 ethereal=bool(it["flags"] & si.ETHEREAL), props=props("props"), rw_props=props("rw_props"),
