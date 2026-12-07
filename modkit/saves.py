@@ -94,6 +94,21 @@ def recover(path: Path) -> list[Path]:
     return pair
 
 
+def seal(data: bytearray, side: bytes | None) -> tuple[bytes, bytes | None]:
+    """The .d2s with size and checksum set (in `data` too), and the D2RL sidecar `side` updated to match it (None if
+    `side` is not one)."""
+    struct.pack_into("<I", data, 8, len(data))
+    struct.pack_into("<I", data, 0xC, checksum(bytes(data)))
+    if not side or side[:4] != b"D2RL":
+        return bytes(data), None
+    s = bytearray(side)
+    struct.pack_into("<I", s, 0x34, struct.unpack_from("<I", data, 0xC)[0])
+    struct.pack_into("<I", s, 0x38, len(data))
+    s[0x3C:0x5C] = hashlib.sha256(bytes(data)).digest()
+    s[0x0C:0x2C] = hashlib.sha256(bytes(s[0x2C:])).digest()
+    return bytes(data), bytes(s)
+
+
 def finalize(path: Path, data: bytearray) -> None:
     """Writes the .d2s with size + checksum and updates the .d2rl sidecar if there is one.
 
@@ -102,18 +117,12 @@ def finalize(path: Path, data: bytearray) -> None:
     the old pair; if even that fails, the error names the backups and recover() puts them back. A broken live pair
     blocks the next write until recover() runs."""
     path = Path(path)
-    struct.pack_into("<I", data, 8, len(data))
-    struct.pack_into("<I", data, 0xC, checksum(bytes(data)))
-    files = {path: bytes(data)}
     side = path.with_suffix(".d2rl")
     old_side = _read(side)
-    if old_side and old_side[:4] == b"D2RL":
-        s = bytearray(old_side)
-        struct.pack_into("<I", s, 0x34, struct.unpack_from("<I", data, 0xC)[0])
-        struct.pack_into("<I", s, 0x38, len(data))
-        s[0x3C:0x5C] = hashlib.sha256(bytes(data)).digest()
-        s[0x0C:0x2C] = hashlib.sha256(bytes(s[0x2C:])).digest()
-        files[side] = bytes(s)
+    d2s, new_side = seal(data, old_side)
+    files = {path: d2s}
+    if new_side:
+        files[side] = new_side
     if (_bak(path).exists() or _bak(side).exists()) and not _pair_ok(path.read_bytes(), old_side):
         raise OSError(f"an earlier save edit of {path} did not finish and the pair does not match. "
                       f"Run modkit.saves.recover({str(path)!r}) first")

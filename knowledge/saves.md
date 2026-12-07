@@ -94,6 +94,36 @@ Bit-packed (LSB first), each item padded to a byte. Retail 3.3 layout, as decode
 | defense / durability | itemstatcost `Save Bits` / `Save Add` | |
 | stats | 16-bit id, `Save Param Bits`, `Save Bits` (value + `Save Add`) | end `0xffff` |
 
+### Extended items, version 6 (D2RLoader 1.4.0)
+
+Save version word `0x44520006`, item version 6. Read and written by `modkit/save_items.py`
+(`python -m modkit.save_items --help`). Evidence: 218 game-written saves from a mod's test slots (all eight classes,
+D2R 3.4 build 95032, D2RLoader 1.4.0-beta) decode and re-encode byte for byte, and eight characters written from loadouts loaded in game with full gear,
+kept it through Save and Exit and a reload (#435). LSB-first, as above; differences from the retail table:
+
+| Field | Bits | Notes |
+|---|---|---|
+| flags, version, mode | 32, 8, 4 | version `6`; mode `10` on every record seen. `0x10000000` adds a trailing field (below) |
+| location, equip slot, column, row, page | 3, 4, 4, 4, 3 | equipped records repeat the slot as the column; socket children use location **6** (location 4 made the engine drop them) |
+| simple records | quest difficulty 2 (quest items with `questdiffcheck`), GUID flag + 128, 1 bit, then a 9-bit quantity when misc `stackable` or `AdvancedStashStackable` is 1 | gems and runes in sockets are simple records |
+| quality fields | | magic: prefix 16 + suffix 16, ids count every magicprefix/magicsuffix row, the `Expansion` row too. Set/unique: 16 (zero-based record). Rare/crafted: name 16 + name 16, then **8** affix slots (flag + 16) |
+| runeword | 16 | the game writes `0x5000 \| (runes.txt record + 27)`; `0x2000 \| ...` also loaded |
+| tome | 5 | before the GUID, for `tbk`/`ibk` |
+| GUID | 1 + 128 | |
+| quantity flag | 1 | |
+| defense, durability | `Save Bits` of armorclass, maxdurability, durability | current durability only when the maximum is not 0 |
+| quantity | 9 | when `stackable` is 1, or `AdvancedStashStackable` is 1 and the quantity flag is set |
+| stash-stack bit | 1 | when `AdvancedStashStackable` is 1 (gems, runes, some keys; not quivers or tomes) |
+| sockets | 4 | when flag `0x800` is set; may exceed the base's `gemsockets` (a mod's socket corruption) |
+| set mask, lists | 5, then one stat list per set bit | quality 5 |
+| stats | 16-bit id, **32-bit** param when `Save Param Bits` is set, `Save Bits` | sorted by id; then a runeword list when flag `0x4000000` |
+| flag `0x10000000` field | 52 | a time-like value; the records seen bound the width to 51-53 bits |
+| end | 1 zero bit (8 when the stash-stack bit is 1), then zero padding to a byte | so a record ending on a byte boundary still gets a zero byte: without it the next item's header was read wrong and the gear corrupted |
+
+A mod's item corruption is ordinary stats: a cube recipe adds `corrupted` (param 0, value = the outcome number),
+`corruptor`, and the outcome's mods; a socket outcome sets the socket count. Game-written corrupted items carry
+`corruptor` values above the recipe's 1001 (observed 1312-1901).
+
 ## What is safe to hand-edit
 
 | Edit | Safe? |
@@ -101,11 +131,13 @@ Bit-packed (LSB first), each item padded to a byte. Retail 3.3 layout, as decode
 | Level (header + stat 12), experience, stat points, skill points, base stats | Yes (fix checksum, size, sidecar) |
 | Class skill bytes ("if") | Yes |
 | Gold, waypoints, quests | Likely (not tested) |
-| **Items under the extended format** | **Yes, only by the verified procedure** in [save-editing.md](save-editing.md): game-written template, byte-exact round trip first, one loader version and schema. Rare, crafted and personalized items and custom pages are unverified. Hand-built items without that procedure made characters vanish even with correct checksums and hashes |
+| **Items under the extended format** | **Version 6 only:** with `modkit.save_items` ([layout above](#extended-items-version-6-d2rloader-140)), or by the verified procedure in [save-editing.md](save-editing.md) (game-written template, byte-exact round trip first, one loader version and schema). Personalized items and custom pages are unverified; rare, crafted and set items decode and re-encode byte for byte but have not been written and loaded in game. Hand-built items without that procedure made characters vanish even with correct checksums and hashes |
 | Item widths after changing itemstatcost `Save Bits`/`CSvBits` | Existing saves break: decide widths before release |
 | Quest words, for test characters | Yes, closed save. Reset the quests a test needs: D2R runs a quest's kill handler only while the quest is open in that difficulty, so a test that passed once fails on the same character later |
 
-For quick test items, D2RLoader's debug-mode **Item Spawner** is still the lowest-risk source. To write items offline, follow [save-editing.md](save-editing.md) and respect its limits.
+For quick test items, D2RLoader's debug-mode **Item Spawner** is still the lowest-risk source. To write items offline,
+use `python -m modkit.save_items` (a whole version-6 character from a loadout, loaded once in game afterwards) or
+follow [save-editing.md](save-editing.md), and respect its limits.
 
 ## Notes
 
@@ -185,7 +217,7 @@ affixes, 4095 uniques and sets).
 | Fact | Source |
 |---|---|
 | The extended format first shipped in loader 1.3.0-beta (2026-09-15); 1.3.1-beta followed on 2026-09-24. Every release is labelled beta | doc |
-| The save tools (`modkit/saves.py`, `testing/save_edit.py`) refuse any version word but `0x69` and `0x44520005`, so the pinned stat editor cannot open a loader 1.4.0 save (`0x44520006`). Manual byte edits plus `modkit.saves.finalize` do work on one: see [save-editing.md](save-editing.md) | code; observed |
+| The save tools (`modkit/saves.py`, `testing/save_edit.py`) refuse any version word but `0x69` and `0x44520005`, so the pinned stat editor cannot open a loader 1.4.0 save (`0x44520006`). Manual byte edits plus `modkit.saves.finalize` do work on one: see [save-editing.md](save-editing.md). `modkit/save_items.py` reads and writes only `0x44520006` (item version 6) | code; observed |
 | It has changed once (not yet in saves written by loader 1.3.1): SDK 0.4.0 moved the character version `0x44520005` to `0x44520006` and the item version 5 to 6. Older saves still load and **are rewritten in the new format on their next save**. Old custom-page items do not name their plugin: load and save them once with only their original page active | doc |
 | Whether an older loader reads a save written by a newer one is not documented: assume one-way | unverified |
 | Multiplayer checks the save format; TCP/IP also checks loader version, mod, shared plugins and the `itemstatcost` schema | doc |
