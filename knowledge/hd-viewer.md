@@ -54,7 +54,7 @@ whole or as a cell range, classic and HD on the same pixels:
 | Command | What |
 |-|-|
 | `classic <map>` | the `.ds1` drawn with its `.dt1` tiles and the act palette. Layers: floor, shadow, wall, lower, roof, special, objects, labels, grid, coords, walk |
-| `hd <map>` | the preset drawn by the renderer at the game camera. Layers: terrain, decals, walls, props, prefabs, lights, fx, units, objects, grid. `--rig vis` lights it with the biome's own vis file and the preset's lights |
+| `hd <map>` | the preset drawn by the renderer at the game camera. Layers: terrain, decals, walls, props, prefabs, lights, fx, units, objects, grid. `--rig vis` lights it with the biome's own vis file and the preset's lights. Anti-aliasing is off by default to match the game; `--msaa 4` turns it on |
 | `sheet <map>` | classic, HD and a 50 % blend side by side |
 | `cell <map> x y` | every floor / wall / shadow dword on the cell, the tile it resolves to (file, variants, sub-tile flags), its objects and preset entities |
 | `edit init/tile/obj-*/ent-*/show` | edits on a working copy under the work folder; never game files or extracts |

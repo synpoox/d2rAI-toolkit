@@ -109,10 +109,11 @@ def find_preset(fs, key: str, source: str, explicit: str | None = None) -> str |
     return None
 
 
-def renderer():
-    if not _R:
+def renderer(msaa: int = 1):
+    """msaa 1 by default: the game draws maps without MSAA, and 4x blends away sub-pixel cracks the game shows."""
+    if not _R or _R[0].msaa != msaa:
         from ..gpu import Renderer
-        _R.append(Renderer(msaa=4))
+        _R[:] = [Renderer(msaa=msaa)]
     return _R[0]
 
 
@@ -261,7 +262,7 @@ def view_box(fr: Frame, cam, top: float = 40.0):
 
 
 def render(src, fr: Frame, layers=None, preset_path=None, roots=None, work_data=None, el=None, az=None, rig="vis", ss=1,
-           gate=True, log=None, light_gain=None, player=None, pass_name="lit"):
+           gate=True, log=None, light_gain=None, player=None, pass_name="lit", msaa=1):
     """-> (PIL RGBA image, info). Default angles: pixel-aligned with the classic frame; other angles (orbit): the frame's
     cells fitted into an image of about the same size."""
     from PIL import Image
@@ -294,7 +295,7 @@ def render(src, fr: Frame, layers=None, preset_path=None, roots=None, work_data=
     terr = [p for p in pl if p.kind == "terrain"]
     pl = [p for p in pl if p.kind != "terrain"]
     sc2 = replace(sc, placements=pl, lights=[])
-    R = renderer()
+    R = renderer(msaa)
     default_view = el is None and az is None
     el = camera.GAME_EL if el is None else float(el)
     az = camera.GAME_AZ if az is None else float(az)

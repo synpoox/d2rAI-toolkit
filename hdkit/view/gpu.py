@@ -289,6 +289,17 @@ def _material_draws(part, mi, m) -> list:
     return [(f, c, tx, prm) for f, c, tx, prm in gs if c > 0]
 
 
+def color_attachment(col, res, load_op, store_op):
+    """A pass's colour attachment: resolved into `res` when multisampled; at msaa 1 `col` is `res` (the readback texture),
+    so it has no resolve target and its colour must be stored."""
+    a = {"view": col.create_view(), "load_op": load_op, "store_op": store_op, "clear_value": (0, 0, 0, 0)}
+    if col is res:
+        a["store_op"] = "store"
+    else:
+        a["resolve_target"] = res.create_view()
+    return a
+
+
 class Renderer:
     def __init__(self, msaa: int = 4, aniso: int = 1, power: str = "high-performance"):
         wgpu = _wgpu()
@@ -564,9 +575,9 @@ class Renderer:
         if key not in self._targets:
             wgpu = self.wgpu
             U = wgpu.TextureUsage
-            col = self.device.create_texture(size=(w, h, 1), format="rgba16float", sample_count=self.msaa,
-                                             usage=U.RENDER_ATTACHMENT)
             res = self.device.create_texture(size=(w, h, 1), format="rgba16float", usage=U.RENDER_ATTACHMENT | U.COPY_SRC)
+            col = res if self.msaa == 1 else self.device.create_texture(   # msaa 1: drawn in place, nothing to resolve
+                size=(w, h, 1), format="rgba16float", sample_count=self.msaa, usage=U.RENDER_ATTACHMENT)
             dep = self.device.create_texture(size=(w, h, 1), format="depth32float", sample_count=self.msaa,
                                              usage=U.RENDER_ATTACHMENT | (U.TEXTURE_BINDING if sampled_depth else 0))
             if len(self._targets) > 4:
@@ -657,8 +668,7 @@ class Renderer:
         self.shadow.encode(enc, prep, light, overlay)    # the casters into the slices (or 'off')
         keep = "store" if overlay is not None else "discard"
         rp = enc.begin_render_pass(
-            color_attachments=[{"view": col.create_view(), "resolve_target": res.create_view(), "load_op": "clear",
-                                "store_op": keep, "clear_value": (0, 0, 0, 0)}],
+            color_attachments=[color_attachment(col, res, "clear", keep)],
             depth_stencil_attachment={"view": dep.create_view(), "depth_load_op": "clear", "depth_store_op": keep,
                                       "depth_clear_value": 1.0})
         terr = [dr for dr in prep.draws if dr.terrain]
