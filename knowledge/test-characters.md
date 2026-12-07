@@ -42,8 +42,8 @@ Use the tables of the mod the save belongs to (`<mod>/out/data/global/excel`), n
 - **Skill-tab grand charms** may give no bonus until [#442](https://github.com/synpoox/d2rAI-toolkit/issues/442) is
   fixed, even though `--decode` shows the stat. In the load check, confirm the skill level really rises before counting it.
 - **Mercenary:** it is part of the build. Pick type and aura for what the build lacks (for example a mana aura or a
-  resistance-breaking runeword), with weapon, helm and armor at the same tier. Writing it is
-  [#440](https://github.com/synpoox/d2rAI-toolkit/issues/440).
+  resistance-breaking runeword), with gear at the same tier in every slot the mod's merc panel has. Write it with the
+  loadout's `"mercenary"` block (the `modkit/save_items.py` docstring); only Act 1-5 hireling types load.
 
 ## Load check
 

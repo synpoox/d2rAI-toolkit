@@ -65,10 +65,20 @@ TABLES = {
                        "sock | 14 | item_numsockets | ",
                        "corrupt | 1 | corrupted | ", "corruptnum | 1 | corruptor | "),
     "armor": _tsv(ITEM, "tcp | Test Cap | helm |  | 0 | 0 | 12 | 5 | 2 | 2 | 2"),
-    "weapons": _tsv(ITEM),
+    "weapons": _tsv(ITEM + " | 2handed", "tsp | Test Spear | spea |  | 0 | 0 | 50 |  | 0 | 2 | 4 | 1"),
     "misc": _tsv(ITEM, "r01 | Alpha Rune | rune |  | 0 | 1 |  |  |  | 1 | 1",
                  "cm1 | Small Charm | scha |  | 0 | 1 |  |  |  | 1 | 1"),
-    "itemtypes": _tsv("Code | Equiv1 | Equiv2", "helm | armo | ", "armo |  | ", "rune | misc | ", "scha | misc | "),
+    "itemtypes": _tsv("Code | Equiv1 | Equiv2 | BodyLoc1 | BodyLoc2", "helm | armo |  | head | head", "armo |  |  |  | ",
+                      "rune | misc |  |  | ", "scha | misc |  |  | ", "spea | weap |  | rarm | larm", "weap |  |  |  | "),
+    "hireling": _tsv("Hireling | *SubType | Version | Id | Class | Act | Difficulty | Level | NameFirst | NameLast | "
+                     "Exp/Lvl | Skill1 | Skill2",
+                     "Spearman | Guard-Hell | 0 | 7 | 1 | 2 | 3 | 1 | merc01 | merc05 | 90 | Jab | ",
+                     "Spearman | Guard-Hell | 100 | 7 | 1 | 2 | 3 | 3 | merc01 | merc05 | 100 | Jab | Big Blast",
+                     "Spearman | Fury-Hell | 100 | 8 | 1 | 2 | 3 | 3 | merc01 | merc05 | 100 | Jab | Fire Blast",
+                     "Spearman | Fury-Normal | 100 | 9 | 1 | 2 | 1 | 1 | merc01 | merc05 | 100 | Jab | Fire Blast",
+                     "Spearman | Off-Hell | 100 | 10 | 1 | 0 | 3 | 3 | merc01 | merc05 | 100 | Jab | "),  # act 0: not hirable
+    "monstats": _tsv("Id | *hcIdx | rightArmItemType | leftArmItemType | canNotUseTwoHandedItems", "dummy | 0 |  |  | ",
+                     "Expansion |  |  |  | ", "spearhire | 1 | spea | none | "),
     "uniqueitems": _tsv("index | code | spawnable | prop1 | par1 | min1 | max1 | prop2 | par2 | min2 | max2 | "
                         "prop3 | par3 | min3 | max3 | prop4 | par4 | min4 | max4 | prop5 | par5 | min5 | max5",
                         "Testing Cap | tcp | 1 | mag% |  | 20 | 50 | death-skill | Fire Blast | 100 | 20 | "
@@ -104,7 +114,8 @@ def synthetic_template(cls: int = 0, skills: int = 2) -> bytes:
         w.write(sid, 16)
         w.write(v, n)
     w.write(0xFFFF, 16)
-    return bytes(head) + b"gf" + w.bytes() + b"if" + bytes(skills) + b"JM\0\0" + b"JM\0\0"
+    # the player's list, the corpse list, then no mercenary ("jf"), the golem and the trailer as the game writes them
+    return bytes(head) + b"gf" + w.bytes() + b"if" + bytes(skills) + b"JM\0\0" + b"JM\0\0" + b"jfkf\0\1\0lf\0\0"
 
 
 LOADOUT = {"class": "Tester", "name": "Synth", "level": 4, "stats": {"strength": 25, "vitality": 30},
@@ -113,6 +124,9 @@ LOADOUT = {"class": "Tester", "name": "Synth", "level": 4, "stats": {"strength":
                       "rolls": {"mag%": 35, "death-skill": "Fire Blast", "tst-skill-rand-ctc": "Big Blast"},
                       "corrupted": {"sockets": 3}, "sockets": ["Alpha Rune", "Alpha Rune", "Alpha Rune"]},
                      {"normal": "Small Charm", "at": [0, 0]}]}
+
+
+CAP = {k: v for k, v in LOADOUT["items"][0].items() if k not in ("corrupted", "sockets")}
 
 
 class Synthetic(unittest.TestCase):
@@ -163,6 +177,65 @@ class Synthetic(unittest.TestCase):
             si.main(["--excel", str(self.dir / "excel"), "--decode", str(dest)])
         self.assertIn("Synth: level 4 Tester", out.getvalue())
         self.assertIn("Testing Cap", out.getvalue())
+
+    def merc(self, **change):
+        return {**LOADOUT, "name": "Merc", "mercenary": {
+            "hireling": "Spearman", "type": "Fury", "name_id": 2,
+            "items": [{"normal": "Test Spear", "slot": "right_hand"}, CAP],
+            **change}}
+
+    def test_writes_the_mercenary(self):
+        dest = self.write(self.merc())
+        data = dest.read_bytes()
+        sec = si.Sections(self.t, data)
+        dead, mid, nid, typ, exp = struct.unpack_from("<HIHHI", data, 0xA1)
+        self.assertEqual((dead, nid, typ, exp), (0, 2, 8, 100 * 4 * 4 * 5))  # level: the character's 4
+        self.assertNotEqual(mid, 0)
+        self.assertEqual([(i["code"], i["location"], i["equip"]) for i in sec.merc_items],
+                         [("tsp", 1, 4), ("tcp", 1, 1)])
+        self.assertEqual(b"".join(si.encode_tree(self.t, i) for i in sec.merc_items), data[sec.jf + 6:sec.merc_end])
+        self.assertEqual(data[sec.merc_end:], b"kf\0\1\0lf\0\0")
+        self.assertEqual(len(sec.items), 2)  # the character's own items are untouched
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            si.main(["--excel", str(self.dir / "excel"), "--decode", str(dest)])
+        self.assertIn("mercenary: Spearman Fury-Hell (id 8: Jab, Fire Blast), level 4, name id 2", out.getvalue())
+        self.assertIn("    right_hand: Test Spear", out.getvalue())
+        # a template that already has one: its list is replaced, not added to
+        self.tmpl = dest
+        again = si.Sections(self.t, self.write(self.merc(type="Guard", level=3, items=[]), name="Again").read_bytes())
+        self.assertEqual(again.merc_items, [])
+        self.assertEqual(again.data[again.jf:], b"jfJM\0\0kf\0\1\0lf\0\0")
+        self.assertEqual(struct.unpack_from("<HI", again.data, 0xA9), (7, 100 * 3 * 3 * 4))
+
+    def test_mercenary_refusals(self):
+        cases = {
+            "no type given": ({"type": ""}, "several types match"),
+            "shared skill": ({"type": "Jab"}, "several types match"),
+            "other difficulty": ({"type": "Guard", "difficulty": "Normal"}, "no such type.*Fury-Normal"),
+            "no such hireling": ({"hireling": "Archer"}, "no such type"),
+            "act 0 type": ({"type": "Off"}, "no such type"),
+            "below the hire level": ({"level": 2}, "hired from level 3"),
+            "above the character": ({"level": 5}, "at most the character's level"),
+            "name id": ({"name_id": 5}, "name_id 5: 0-4"),
+            "unknown key": ({"aura": "x"}, "a block with keys"),
+            "slot the panel lacks": ({"items": [{"normal": "Small Charm", "slot": "neck"}]}, "free 'slot'"),
+            "inventory item": ({"items": [{"normal": "Small Charm", "at": [0, 0]}]}, "free 'slot'"),
+            "slot twice": ({"items": [{"normal": "Test Spear", "slot": "right_hand"}] * 2}, "free 'slot'"),
+            "left arm": ({"items": [{"normal": "Test Spear", "slot": "left_hand"}]}, "cannot wear Test Spear in left_hand"),
+            "helm in hand": ({"items": [{**CAP, "slot": "right_hand"}]}, "cannot wear Test Cap"),
+            "spear on head": ({"items": [{"normal": "Test Spear", "slot": "head"}]}, "cannot wear Test Spear in head"),
+        }
+        for name, (change, message) in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                self.write(self.merc(**change))
+        with self.assertRaisesRegex(KeyError, "no unique item 'Nope'"):  # named before its slot is checked
+            self.write(self.merc(items=[{"unique": "Nope", "slot": "head"}]))
+        layouts = self.dir / "ui" / "layouts"  # the mod's hireling panel, beside the excel folder, adds slots
+        layouts.mkdir(parents=True)
+        (layouts / "hirelinginventorypanelhd.json").write_text('{"children": [{"name": "slot_head"}, '
+                                                               '{"name": "slot_neck"}, {"name": "slot_right_arm"}]}')
+        self.assertEqual(si.Tables(self.dir / "excel").merc_slots, {"head", "neck", "right_hand"})
 
     def test_rolls_outside_the_table_are_refused(self):
         cases = {
@@ -345,6 +418,9 @@ class RoundTrip(unittest.TestCase):
             whole = b"".join(si.encode_tree(T, it) for it in sec.items)
             self.assertEqual(whole, data[sec.jm + 4:sec.items_end], f.name)
             self.assertEqual(data[sec.items_end:sec.items_end + 2], b"JM", f.name)  # the corpse list follows
+            self.assertEqual(b"".join(si.encode_tree(T, it) for it in sec.merc_items),
+                             data[sec.jf + 6:sec.merc_end] if sec.merc_items else b"", f.name)
+            self.assertEqual(data[sec.merc_end:sec.merc_end + 2], b"kf", f.name)
             for it, raw in records(data):
                 self.assertEqual(si.decode_item(T, raw)[0], {k: v for k, v in it.items() if k != "children"})
                 self.assertEqual(si.encode_item(T, it), raw)
