@@ -797,6 +797,9 @@ class Game:
         """Lock the slot (unless this owner holds it: then a manual lock, pid 0, that only `unlock` removes), launch the loader, wait for the startup line and the
         window. Raises GameCtlError when something is missing; never starts slot 1."""
         need_windows("starting the game")
+        local_winhttp = os.path.join(self.cfg.slot_dir(self.slot), game_slots.SLOT_WINHTTP_DLL)
+        if os.path.lexists(local_winhttp):
+            raise GameCtlError(f"Move {local_winhttp} out of the slot before starting. Use Windows WinHTTP.")
         timeout = timeout or self.cfg["checks"]["start_timeout"]
         ok, msg, self.took_lock = game_slots.ensure_lock(
             self.cfg, self.slot, self.owner, registry=slot_registry.load(), project=slot_registry.env_project())
