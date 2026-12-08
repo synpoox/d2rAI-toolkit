@@ -254,14 +254,17 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
     max_rounds, rounds, own = int(w.cfg.get("max_rounds", 3)), 0, None
     names = list(by_name)
     while True:
-        w.round = rounds                    # image3d adds it to its seed, so a retry makes a different mesh
         if rounds and own:                  # the owner and every phase after it, so p sees new inputs
             chain = names[names.index(own):names.index(p.name)]
             for n in chain:
                 st[n] = {}
-            for n in chain:
-                if err := _step(w, by_name[n], st, by_name):
-                    return err
+            prev, w.round = getattr(w, "round", 0), rounds     # image3d adds it to its seed: a retry makes a different mesh
+            try:
+                for n in chain:
+                    if err := _step(w, by_name[n], st, by_name):
+                        return err
+            finally:
+                w.round = prev
         ins = _hashes(p.inputs(w))
         outs = p.run(w)
         bad = p.gate(w)

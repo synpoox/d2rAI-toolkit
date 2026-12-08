@@ -92,6 +92,17 @@ class Runs(unittest.TestCase):
         Path(out).write_bytes(b"glb%d" % len(self.calls))
         return Path(out)
 
+    def test_refine_retry_gives_image3d_a_new_seed(self):     # #514: the runner sets the round, not the test
+        fails = [True]
+
+        def gate(w):
+            bad, fails[0] = fails[0], False
+            return "mesh too big" if bad else None
+        run.PHASES.append(run.Phase("refine", lambda w: [], lambda w: [], gate, "image3d"))
+        with mock.patch.object(gen, "generate_mesh", self.fake_mesh):
+            self.assertEqual(run.run(self.w), 0)
+        self.assertEqual([c[1] for c in self.calls], [5, 6])
+
     def test_skip_on_unchanged_inputs_rerun_on_change(self):
         with mock.patch.object(gen, "generate_mesh", self.fake_mesh), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(run.run(self.w), 0)
