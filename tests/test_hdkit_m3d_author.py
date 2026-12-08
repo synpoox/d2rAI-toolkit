@@ -1,0 +1,110 @@
+"""The authored-monster route (hdkit.monster3d.author): timing, skeleton rewrite, quantising and the classic files."""
+import ast
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+from PIL import Image
+
+from hdkit.formats import d2r_model as dm, dcc
+from hdkit.monster3d import author, common
+from hdkit.view import classic
+
+BL = Path(__file__).resolve().parents[1] / "hdkit" / "monster3d" / "blender" / "author_bl.py"
+
+
+def rot_z(deg):
+    c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+    return np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], float)
+
+
+def trans(x, y, z):
+    M = np.eye(4)
+    M[:3, 3] = (x, y, z)
+    return M
+
+
+def bone(name, parent, world):
+    return {"Name": name, "ParentIndex": parent, "InverseWorldTransform": [float(x) for x in np.linalg.inv(world).T.ravel()],
+            "Transform": dm.Transform(7, (0, 0, 0), (0, 0, 0, 1), (1, 0, 0, 0, 1, 0, 0, 0, 1))}
+
+
+class AuthorTest(unittest.TestCase):
+    def test_mode_length_is_classic_timing(self):
+        self.assertAlmostEqual(author.mode_length({"frames": 14, "speed": 200}), 14 / (25 * 200 / 256))
+        self.assertAlmostEqual(author.mode_length({"frames": 8, "speed": 256}), 0.32)
+
+    def test_view_keys_follow_the_render_turns(self):
+        """author_bl.py turns the monster by DIR_YAW per classic direction; hdkit.view's key k is k x 45 degrees
+        clockwise on screen from the bottom, which is a turn of -45 k."""
+        src = BL.read_text(encoding="utf-8")
+        yaw = ast.literal_eval(re.search(r"DIR_YAW = (\[[^\]]*\])", src).group(1))
+        for d, y in enumerate(yaw):
+            self.assertEqual(author.VIEW_KEY[d], (-y // 45) % 8)
+
+    def test_set_bind_rewrites_moved_bones_and_their_children(self):
+        root, arm, hand = np.eye(4), trans(1, 2, 0), trans(1, 2, 0) @ rot_z(30) @ trans(2, 0, 0)
+        bones = [bone("root", -1, root), bone("arm", 0, arm), bone("hand", 1, hand), bone("other", 0, trans(0, 1, 0))]
+        new_arm = trans(1, 3, 0)
+        new_hand = new_arm @ rot_z(30) @ trans(2.5, 0, 0)
+        done = author.set_bind(bones, {"root": root, "arm": new_arm, "hand": new_hand, "other": trans(0, 1, 0)})
+        self.assertEqual(sorted(done), ["arm", "hand"])
+        for b, W in ((bones[1], new_arm), (bones[2], new_hand)):
+            got = np.linalg.inv(np.array(b["InverseWorldTransform"]).reshape(4, 4).T)
+            self.assertTrue(np.allclose(got, W))
+        from hdkit.view import gr2
+        t = bones[2]["Transform"]
+        L = gr2.compose(t.position, t.orientation, t.scale_shear)
+        self.assertTrue(np.allclose(new_arm @ L, new_hand))
+
+    def test_quantise_cuts_alpha_and_keeps_shared_indices(self):
+        pal = np.zeros((256, 3), np.uint8)
+        pal[1:225] = np.linspace(0, 255, 224)[:, None].astype(np.uint8)
+        pal[225:] = (255, 0, 0)        # act-specific rows are never picked
+        rgba = np.zeros((2, 2, 4), np.uint8)
+        rgba[0, 0] = (255, 0, 0, 255)
+        rgba[0, 1] = (128, 128, 128, 255)
+        rgba[1, 0] = (128, 128, 128, 40)
+        idx = author.quantise(rgba, pal, 0.5)
+        self.assertEqual(idx[1, 0], 0)
+        self.assertEqual(idx[1, 1], 0)
+        self.assertTrue(1 <= idx[0, 0] <= 224)
+        self.assertAlmostEqual(int(pal[idx[0, 1], 0]), 128, delta=3)
+
+    def test_legacy_writes_cof_and_dcc_that_check_out(self):
+        modes = {"NU": {"clip": "neutral", "frames": 3, "speed": 128},
+                 "A1": {"clip": "attack1", "frames": 4, "speed": 200, "events": {"2": 1}}}
+        cfg = common.load_monster(data={"name": "t", "donor": "d", "token": "zz", "modes": modes,
+                                        "legacy": {"dirs": 2, "canvas": [40, 40], "anchor": [20, 35]}})
+        pal = np.zeros((256, 3), np.uint8)
+        pal[1:225] = np.stack([np.arange(224), 255 - np.arange(224), np.full(224, 90)], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            rd, data = Path(tmp) / "render", Path(tmp) / "data"
+            for mode, mm in modes.items():
+                (rd / mode).mkdir(parents=True)
+                for d in range(2):
+                    for f in range(mm["frames"]):
+                        im = np.zeros((80, 80, 4), np.uint8)     # ss 2
+                        im[30 + 4 * f:66, 30 + 4 * d:50, :] = (200, 60, 90, 255)
+                        Image.fromarray(im).save(rd / mode / ("d%d_f%02d.png" % (d, f)))
+            (rd / "render.json").write_text(json.dumps({"ss": 2, "anchor": [20, 35], "modes": {k: {} for k in modes}}))
+            with mock.patch.object(common, "MONSTER", cfg), mock.patch.object(common, "NAME", "t"), \
+                    mock.patch.object(author, "palette", lambda name: pal):
+                author.cmd_legacy([str(rd), str(data)])
+            mdir = data / "global" / "monsters" / "zz"
+            c = classic.read_cof((mdir / "cof" / "zza1hth.cof").read_bytes())
+            self.assertEqual((c.frames, c.dirs, c.speed, c.events[2]), (4, 2, 200, 1))
+            d = dcc.decode((mdir / "tr" / "zztrlita1hth.dcc").read_bytes())
+            self.assertEqual((len(d), len(d[0][4])), (2, 4))
+            x, y, w, h, px = d[0][4][0]
+            self.assertEqual((x, y, w, h), (15 - 20, 15 - 35, 10, 18))
+            self.assertTrue(all(1 <= p <= 224 for p in px))
+            self.assertEqual((mdir / "cof" / "palshift.dat").read_bytes(), bytes(range(256)) * 8)
+
+
+if __name__ == "__main__":
+    unittest.main()

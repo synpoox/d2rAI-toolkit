@@ -5,6 +5,7 @@
   python -m hdkit.monster3d author index  --monster <monster.json> <stage dir> <model_lod_desc.bin>
   python -m hdkit.monster3d author legacy --monster <monster.json> <render dir> <data dir>
   python -m hdkit.monster3d author check  --monster <monster.json> <stage dir> <data dir>
+  python -m hdkit.monster3d author sheet  --monster <monster.json> <stage dir> <data dir> <out.png> [--modes A1,DT] [--no-gate]
 
 Unlike the sprite-fitting route (docs/monster-sprite-to-3d.md) nothing is fitted to an old sprite: the mesh, rig and
 clips are authored in Blender (hdkit/monster3d/blender/author_bl.py: rig, export, render) on a donor skeleton, and both
@@ -28,6 +29,7 @@ index   adds the unit's torso.model to a model_lod_desc.bin with its own records
 legacy  turns author_bl.py render's frames into <data>/global/monsters/<token>/<comp>/<token><comp><style><mode><wclass>.dcc,
         <data>/global/monsters/<token>/cof/<token><mode><wclass>.cof and an identity palshift.dat; the palette's
         indices 1..224 (the same in every act), alpha cut, 4 codes per cell.
+sheet   HD (hdkit.view) above Legacy for every mode at its event frame (else the middle one), classic direction order.
 check   cross-checks the two: clip lengths against COF frames and speed, events, directions, COF boxes against frames.
 """
 import json
@@ -89,6 +91,37 @@ def cmd_rig(a):
 
 # --- hd --------------------------------------------------------------------------------------------------------------
 
+def set_bind(bones, worlds: dict) -> list:
+    """Rewrite a GR2 skeleton (list of bone Objs) to bind world matrices `worlds` {name: 4x4 column-vector}: every bone
+    whose own or parent's matrix changed gets a new rest Transform (rigid: position + orientation) and inverse world
+    transform. Returns the names rewritten."""
+    from hdkit.formats import d2r_model as dm
+    from hdkit.monster3d.s5_death import mat_q
+    W = {}
+    for b in bones:
+        inv = np.array(b["InverseWorldTransform"], float).reshape(4, 4).T
+        W[b["Name"]] = np.linalg.inv(inv)
+    names = [b["Name"] for b in bones]
+    changed = {n for n in names if n in worlds and np.abs(worlds[n] - W[n]).max() > 1e-4}
+    done = []
+    for b in bones:
+        n, p = b["Name"], int(b["ParentIndex"])
+        pn = names[p] if p >= 0 else None
+        if n not in changed and pn not in changed:
+            continue
+        Wn = worlds.get(n, W[n])
+        Wp = worlds.get(pn, W[pn]) if pn else np.eye(4)
+        L = np.linalg.inv(Wp) @ Wn
+        if np.abs(np.linalg.norm(L[:3, :3], axis=0) - 1).max() > 1e-3:
+            raise SystemExit("bone %s: its bind is scaled or sheared; only rigid binds can be rewritten" % n)
+        tr = b["Transform"]
+        b["Transform"] = dm.Transform(tr.flags | 3, tuple(float(x) for x in L[:3, 3]), tuple(float(x) for x in mat_q(L[:3, :3])),
+                                      (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+        b["InverseWorldTransform"] = [float(x) for x in np.linalg.inv(Wn).T.ravel()]
+        done.append(n)
+    return done
+
+
 def body_mesh(tree, material=None) -> str:
     """The donor mesh the master's mesh replaces (its material is kept): the one with material `material`, else the
     largest."""
@@ -119,16 +152,31 @@ def cmd_hd(a):
     bind = np.load(exp / "bind.npz")
     names, parent = [str(n) for n in bind["names"]], [int(p) for p in bind["parent"]]
     donor = {b["name"]: np.array(b["world"]) for b in donor_skeleton(m["donor"])}
-    moved = [n for n, W in zip(names, bind["world"]) if np.abs(W - donor[n]).max() > 1e-3]
-    if moved:
-        # shortcut: bones keep the donor's bind; a moved bone needs skeleton writing (Transform + InverseWorldTransform
-        # in every LOD and the .skeleton), add it when a design needs other proportions than a uniform "scale"
-        raise SystemExit("bones moved in the master (%s ...): keep the donor's bind, change size with d2r_scale" % moved[:5])
-    report = {"unit": common.UNIT, "donor": m["donor"], "lods": [], "clips": {}}
+    worlds = {n: np.array(W) for n, W in zip(names, bind["world"])}
+    moved = sorted(n for n in names if np.abs(worlds[n] - donor[n]).max() > 1e-3)
+    report = {"unit": common.UNIT, "donor": m["donor"], "moved_bones": moved, "lods": [], "clips": {}}
+    if moved:       # the master's proportions: its own skeleton beside the models, every LOD's skeleton the same
+        donor_dir = "hd/character/enemy/%s" % m["donor"]
+        sk_rel = "%s/skeleton/%s.skeleton" % (folder, name)
+        g, tree = d2r_mesh.load_model(common.D2R / donor_dir / "skeleton" / ("%s.skeleton" % m["donor"]))
+        set_bind(tree["Skeletons"][0]["Bones"], worlds)
+        d2r_mesh.write_model(g, tree, out / sk_rel)
+        unit_path = out / common.UNIT_JSON
+        unit = json.loads(unit_path.read_text(encoding="utf-8"))
+        for e in unit["entities"]:
+            for c in e["components"]:
+                if c["type"] == "SkeletonDefinitionComponent":
+                    c["filename"] = "data/" + sk_rel
+        dep = unit["dependencies"]
+        dep["skeletons"] = [{"path": "data/" + sk_rel}]
+        unit_path.write_text(json.dumps(unit, separators=(",", ":")), encoding="utf-8")
+        print("skeleton: %d bones moved -> %s" % (len(moved), sk_rel))
     for k in range(5):
         lod = np.load(exp / ("lod%d.npz" % k))
         path = out / folder / ("torso_lod%d.model" % k)
         g, tree = d2r_mesh.load_model(path)
+        if moved:
+            set_bind(tree["Skeletons"][0]["Bones"], worlds)
         have = {b["Name"] for b in tree["Skeletons"][0]["Bones"]}
         I, Wt = lod["bone_idx"].copy(), lod["weights"]
         used = sorted(set(I[Wt > 0].ravel().tolist()))
@@ -361,9 +409,64 @@ def cmd_check(a):
     print("check: all modes agree")
 
 
+# classic direction (0 SW, 1 NW, 2 NE, 3 SE, 4 S, 5 W, 6 N, 7 E) -> hdkit.view facing key (0 = screen bottom, clockwise)
+VIEW_KEY = {0: 1, 1: 3, 2: 5, 3: 7, 4: 0, 5: 2, 6: 4, 7: 6}
+
+
+def cmd_sheet(a):
+    """HD (hdkit.view) over Legacy (the DCC as built) for each mode at one frame, the 8 directions in classic order."""
+    import subprocess
+    import tempfile
+    from PIL import Image, ImageDraw
+    from hdkit.formats import dcc
+    m = common.need_monster()
+    L = m.get("legacy", {})
+    stage, data, out = Path(a[0]), Path(a[1]), Path(a[2])
+    modes = [x for x in (a[a.index("--modes") + 1].split(",") if "--modes" in a else m["modes"])]
+    pal = palette(L.get("palette", "act1"))
+    token, comp, style, wc = m["token"], L.get("comp", "tr"), L.get("style", "lit"), L.get("wclass", "hth")
+    T = 180
+    rows = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for mode in modes:
+            mm = m["modes"][mode]
+            nf = int(mm["frames"])
+            ev = sorted(int(k) for k in mm.get("events", {}))
+            f = ev[0] if ev else nf // 2
+            fps = 25.0 * int(mm["speed"]) / 256
+            vdir = Path(tmp) / mode
+            cmd = [sys.executable, "-m", "hdkit.view", "render", "data/%s" % common.UNIT_JSON, "--root", str(stage / "overlay"),
+                   "--facings", "8", "--clip", mm["clip"], "--time", "%.4f" % (f / fps), "--out", str(vdir)]
+            if "--no-gate" in a:
+                cmd.append("--no-gate")
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+            d = dcc.decode((data / "global/monsters" / token / comp / ("%s%s%s%s%s.dcc" % (token, comp, style, mode.lower(), wc))).read_bytes())
+            hd_row, lg_row = [], []
+            for k in range(8):
+                hd = Image.open(sorted(vdir.glob("*_k%d.png" % VIEW_KEY[k]))[0]).convert("RGB")
+                hd.thumbnail((T, T))
+                t = Image.new("RGB", (T, T), (40, 40, 40))
+                t.paste(hd, ((T - hd.width) // 2, (T - hd.height) // 2))
+                ImageDraw.Draw(t).text((3, 3), "HD %s f%d d%d" % (mode, f, k), fill=(255, 255, 0))
+                hd_row.append(np.asarray(t))
+                x, y, w, h, px = d[k][4][min(f, len(d[k][4]) - 1)]
+                im = np.full((T, T, 3), 60, np.uint8)
+                a_ = np.frombuffer(px, np.uint8).reshape(h, w)
+                ox, oy = T // 2 + x, int(T * 0.85) + y
+                ys, xs = np.nonzero(a_)
+                ok = (ys + oy >= 0) & (ys + oy < T) & (xs + ox >= 0) & (xs + ox < T)
+                im[ys[ok] + oy, xs[ok] + ox] = pal[a_[ys[ok], xs[ok]]]
+                t = Image.fromarray(im)
+                ImageDraw.Draw(t).text((3, 3), "Legacy %s f%d d%d" % (mode, f, k), fill=(255, 255, 0))
+                lg_row.append(np.asarray(t))
+            rows += [np.hstack(hd_row), np.hstack(lg_row)]
+    Image.fromarray(np.vstack(rows)).save(out)
+    print("sheet:", out)
+
+
 def main():
     a = sys.argv[1:]
-    cmds = {"rig": cmd_rig, "hd": cmd_hd, "index": cmd_index, "legacy": cmd_legacy, "check": cmd_check}
+    cmds = {"rig": cmd_rig, "hd": cmd_hd, "index": cmd_index, "legacy": cmd_legacy, "check": cmd_check, "sheet": cmd_sheet}
     if not a or a[0] not in cmds:
         raise SystemExit(__doc__)
     cmds[a[0]](a[1:])
