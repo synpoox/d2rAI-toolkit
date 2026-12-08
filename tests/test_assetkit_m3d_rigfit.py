@@ -60,6 +60,9 @@ def capsule(a, b, r, m=24):
                      for q in np.linspace(0, 2 * np.pi, m, endpoint=False)])
 
 
+BEAK = capsule((0, -.08, 1.6), (0, -.4, 1.55), .05)   # juts forward from low on the face, below the neck cut
+
+
 def skin(V, c, lm, j):
     """Each vertex to its nearest weighted bone head; the jaw and tongue only in their region, as rig_bl.py leaves them."""
     head, mouth = rigfit.mouth_region(V, lm, "axial_C"), rigfit.mouth_bones(c, lm)
@@ -244,6 +247,7 @@ class BodyParts(unittest.TestCase):
         part, wb = rigfit.regions(V, c, lm, j), rigfit.weighted_bones(c, lm)
         dom = [min((n for n in wb if c["bones"][n]["chain"] == k), key=lambda n: np.linalg.norm(np.array(j[n]["head"]) - p))
                for p, k in zip(V, part)]   # each vertex skinned to its own part, as rig_bl.py leaves it
+        dom = [s if s == "jaw" else d for s, d in zip(skin(V, c, lm, j), dom)]   # the jaw keeps its mouth
         self.assertTrue(rigfit.weight_gate(V, dom, c, lm, j)["pass"])
 
     def test_shell_skinned_to_a_leg_fails(self):
@@ -295,6 +299,21 @@ class BodyParts(unittest.TestCase):
                                              capsule((-.12, -.05, .06), (-.13, -.2, .06), .06)])
         lm = rigfit.measure_landmarks(V, BIPED, rigfit.classify(BIPED))
         self.assertAlmostEqual(lm["chains"]["axial_C"]["tip"][0], lm["center_x"], delta=1e-9)
+
+    def test_central_joints_on_the_symmetry_plane(self):
+        # the neck and head lean off the plane and one arm is raised: every trunk joint stays on the plane
+        V = np.concatenate(TRUNK_LEGS[:1] + [capsule((.04, 0, 1.55), (.06, -.02, 1.75), .11),
+                                             capsule((.07, 0, 1.78), (.08, -.03, 1.9), .09),
+                                             capsule((.25, 0, 1.45), (.5, 0, 1.8), .06),
+                                             capsule((.12, 0, 1.0), (.13, 0, .12), .09),
+                                             capsule((-.12, 0, 1.0), (-.13, 0, .12), .09),
+                                             capsule((.12, -.05, .06), (.13, -.2, .06), .06),
+                                             capsule((-.12, -.05, .06), (-.13, -.2, .06), .06)])
+        c = rigfit.classify(BIPED)
+        lm = rigfit.measure_landmarks(V, BIPED, c)
+        j = rigfit.fit_joints(BIPED, c, lm, V)
+        for n in next(ch for ch in c["chains"] if ch["id"] == "axial_C")["bones"]:
+            self.assertAlmostEqual(j[n]["head"][0], lm["center_x"], delta=1e-9, msg=n)
 
     def test_spec_anatomy_drops_a_role(self):
         c = rigfit.classify(WINGED)
@@ -365,6 +384,29 @@ class Mouth(unittest.TestCase):
         self.assertLess(hinge[1], -0.05)                      # forward of the head's middle
         self.assertAlmostEqual(hinge[0], lm["center_x"], delta=0.01)
         self.assertTrue(np.allclose(j["jaw"]["head"], hinge))  # the jaw bone is at the landmark
+
+    def test_beak_below_the_neck_is_head(self):
+        # a beak juts forward from low on the face, below the neck cut: it is head, and the mouth is on it
+        c = rigfit.classify(BIPED)
+        V = np.concatenate([MESH, BEAK])
+        lm = rigfit.measure_landmarks(V, BIPED, c)
+        self.assertGreater(rigfit.head_mask(V, lm, "axial_C")[len(MESH):].mean(), 0.8)
+        self.assertLess(rigfit.mouth_hinge(V, lm, "axial_C")[1], -0.15)             # out on the beak
+        self.assertFalse(rigfit.head_mask(MESH, rigfit.measure_landmarks(MESH, BIPED, c), "axial_C")[MESH[:, 2] < 1.5].any())
+
+    def test_jaw_reaches_the_front_of_the_face(self):
+        c = rigfit.classify(BIPED)
+        V = np.concatenate([MESH, BEAK])
+        lm = rigfit.measure_landmarks(V, BIPED, c)
+        j = rigfit.fit_joints(BIPED, c, lm, V)
+        dom = skin(V, c, lm, j)
+        g = rigfit.weight_gate(V, dom, c, lm, j)
+        self.assertTrue(g["pass"], g)
+        self.assertGreater(g["mouth_front"]["axial_C"], 0)
+        g = rigfit.weight_gate(V, ["head" if d == "jaw" and p[1] < -0.2 else d for p, d in zip(V, dom)], c, lm, j)
+        self.assertFalse(g["pass"])                                    # a jaw that stops short of the beak's front fails
+        self.assertEqual(g["mouth_front"]["axial_C"], 0)
+        self.assertIn("front of the face", g["error"])
 
     def test_bones_under_the_jaw_move_with_it(self):
         # a mandible under the jaw (no jaw word of its own) goes to the mouth with it, so the jaw keeps its own length
