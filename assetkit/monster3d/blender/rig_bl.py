@@ -7,7 +7,8 @@ in Blender space: z up, the monster facing -y, +x its left, feet at the donor's 
 The armature is fitted to the mesh (bones keep their roll via align_roll), the mesh is skinned by bone heat to the fitted
 bones only (islands bone heat skips take their nearest vertex's weights), and the work folder gets:
   classification.json, landmarks.json, joints.json (head/tail per bone), gate.json (the weight gate, see rigfit.weight_gate,
-  plus the share of joint heads inside the mesh), overlay.png (front and side, joints over the mesh), stress.png
+  plus the share of joint heads inside the mesh, and each snap: how far a weighted joint moved to get inside, over the body height;
+  a move over rigfit.SNAP_CAP fails the gate), overlay.png (front and side, joints over the mesh), stress.png
   (rest and stress pose side by side, front view), fit.blend (the fitted master with the skinned mesh in LOD0).
 Exit code 1 when the weight gate fails.
 """
@@ -61,19 +62,19 @@ def main():
             votes += hits % 2
         return votes >= 2
 
-    def snap(p):   # a joint outside the mesh goes to the middle of the thickness under the nearest surface point
+    def snap(p):   # a joint outside the mesh goes just inside the nearest surface point (the caller caps and reports it)
         if inside(p):
             return p
         loc, nrm = tree.find_nearest(Vector(p))[:2]
         if loc is None:
             return p
         d = -nrm if inside(loc - nrm * 1e-3) else nrm
-        hit = tree.ray_cast(loc + d * 1e-3, d)[0]
-        return np.array(((loc + hit) / 2) if hit else (loc + d * 1e-2))
+        return np.array(loc + d * 0.005 * (V[:, 2].max() - V[:, 2].min()))
 
     cls = rigfit.classify(rig)
     lm = rigfit.measure_landmarks(V, rig, cls)
-    joints = rigfit.fit_joints(rig, cls, lm, V, snap)
+    moves = {}
+    joints = rigfit.fit_joints(rig, cls, lm, V, snap, moves)
     for name, obj in (("classification", cls), ("landmarks", lm), ("joints", joints)):
         (work / (name + ".json")).write_text(json.dumps(obj, indent=1))
 
@@ -103,7 +104,7 @@ def main():
         b.use_deform = keep[b.name]
     vs = body.data.vertices
     bare = [v.index for v in vs if not any(g.weight > 1e-4 for g in v.groups)]
-    if bare:
+    if bare and len(bare) < len(vs):   # nothing weighted at all (no chain found): the gate fails on it below
         from mathutils.kdtree import KDTree
         sb = set(bare)
         kd = KDTree(len(vs) - len(bare))
@@ -120,8 +121,10 @@ def main():
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
     names = {g.index: g.name for g in body.vertex_groups}
     dominant = [names[max(v.groups, key=lambda g: g.weight).group] if v.groups else None for v in vs]
-    gate = rigfit.weight_gate(V, dominant, cls, lm, joints)
-    gate["islands_filled"] = len(bare)
+    gate = rigfit.weight_gate(V, dominant, cls, lm, joints, moves)
+    gate["islands_filled"] = len(bare) if len(bare) < len(vs) else 0
+    if vs and len(bare) == len(vs):
+        gate.setdefault("error", "bone heat weighted no vertex (joints outside a thin mesh, or the donor does not match)")
     gate["max_influences"] = max((len(v.groups) for v in vs), default=0)
 
     present = {i for i, e in lm["chains"].items() if e["present"]}
