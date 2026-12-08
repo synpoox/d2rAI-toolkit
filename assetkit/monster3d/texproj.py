@@ -73,11 +73,11 @@ def _splat(a, b, cam, shape, k=4, close=2):
     return ndi.binary_fill_holes(ndi.binary_closing(s, iterations=close))
 
 
-def surface_points(verts: np.ndarray, tris: np.ndarray, spacing: float) -> np.ndarray:
+def surface_points(verts: np.ndarray, tris: np.ndarray, spacing: float, cap: int = 48) -> np.ndarray:
     """Points on every triangle, about `spacing` apart (world units): vertices alone are too sparse to read as a silhouette."""
     T = verts[tris]
     edge = np.linalg.norm(T[:, [1, 2, 0]] - T, axis=2).max(1)
-    m = np.clip(np.ceil(edge / spacing).astype(int), 1, 128)
+    m = np.clip(np.ceil(edge / spacing).astype(int), 1, cap)
     out = [verts]
     for k in np.unique(m):
         g = np.array([(i, j) for i in range(k + 1) for j in range(k + 1 - i)], float) / k
@@ -115,7 +115,8 @@ def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray
     pts = verts
     if tris is not None:
         ppu0 = mh / max(np.ptp(verts[:, 2]), 1e-6)
-        pts = surface_points(verts, tris, k0 * 0.7 / ppu0)    # dense points on the surface, for the silhouette
+        # cap: enough points per edge to reach the spacing across the whole sheet, so the fine grid stays filled
+        pts = surface_points(verts, tris, k0 * 0.7 / ppu0, max(48, int(max(mask.shape) / (k0 * 0.7)) + 1))    # dense points on the surface, for the silhouette
 
     def score(c, k):
         tgt = mask[::k, ::k]
@@ -134,7 +135,8 @@ def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray
                     continue
                 for sgn in (-1, 1):
                     n = c.copy(); n[i] += sgn * step[i]
-                    if (i == 3 and abs(n[3] - c0[3]) > yaw_search) or (i == 4 and abs(n[4] - 1) > warp)                             or (i == 5 and abs(n[5]) > warp):
+                    if (i == 3 and abs(n[3] - c0[3]) > yaw_search) or (i == 4 and abs(n[4] - 1) > warp) \
+                            or (i == 5 and abs(n[5]) > warp):
                         continue
                     s = score(n, k)
                     if s > sc + 1e-6:

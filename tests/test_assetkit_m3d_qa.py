@@ -70,7 +70,7 @@ class RetiredKey(unittest.TestCase):
     def test_iou_min_warns_and_names_overlap_min(self):
         import contextlib, io
         with tempfile.TemporaryDirectory() as d:
-            w = run.Work(Path(d)); w.cfg["qa"] = {"iou_min": 0.5}
+            qa._warned.clear(); w = run.Work(Path(d)); w.cfg["qa"] = {"iou_min": 0.5}
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 c = qa.cfg(w)

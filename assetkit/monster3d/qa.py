@@ -37,8 +37,12 @@ RUBRIC = {  # item -> (question, owner phase)
 AWAIT = "judge: scores missing"
 
 
+_warned = []   # the iou_min warning prints once per run
+
+
 def cfg(w) -> dict:
-    if "iou_min" in w.cfg.get("qa", {}):
+    if "iou_min" in w.cfg.get("qa", {}) and not _warned:
+        _warned.append(1)
         print("warning: author.json qa.iou_min is retired and ignored; use qa.overlap_min", file=sys.stderr)
     return {**DEFAULTS, **w.cfg.get("qa", {})}
 
