@@ -105,8 +105,10 @@ again (or `--from <phase>`). From a brief and approved concept sheets the run go
 table under "The steps" is what the phases run, kept for doing one step alone.
 
 - `spec` reads `brief.md` (UTF-8, a byte-order mark is fine; `name`, `donor`, `size`, `project`, optional `unit`, `body_material`,
-  `absent`; one `key: value` per line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
-  mode's frames, speed and events from its COF (the project's, else the game's). A mode with no COF or no clip slot
+  `absent`, `extra_data`; one `key: value` per line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
+  mode's frames, speed and events from its COF (searched in the project, then the `extra_data` folders, then the game's).
+  `extra_data` is optional: `;`-separated read-only data folders (each laid out like a `data` folder, with `global/monsters/...`),
+  for COFs held in neither, such as a classic mod's extracted archive. Nothing from them is copied into outputs. A mode with no COF or no clip slot
   fails the spec; nothing is invented.
 - `concept` stops until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
   `concept.approved` (the sha256 of the sheets). Every later phase refuses without a matching marker, so a changed sheet
