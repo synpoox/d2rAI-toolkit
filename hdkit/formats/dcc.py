@@ -199,8 +199,9 @@ def decode(data: bytes):
 
 
 # --- encoder ---------------------------------------------------------------------------------------------------------
-# The inverse of decode_direction: every cell is written whole (pixel mask 0xF, raw colours, no equal-cell stream), which
-# the reader accepts on its own terms. A cell holds at most 4 codes (3 colours + transparency, or 4 colours); encode()
+# The inverse of decode_direction: a cell the decoder's buffer already holds (the last
+# same-size cell drawn there) is marked equal; every other cell is written whole (pixel mask 0xF, raw colours). A stream
+# size is a 20-bit field: a direction too big for it raises ValueError. A cell holds at most 4 codes (3 colours + transparency, or 4 colours); encode()
 # reduces a busier cell to its best 4 by colour error when given the palette. The size hints match Blizzard's files:
 # a frame's `coded` is its run-length size (see rle_size) and the direction's out size is their sum + 35 per frame.
 
@@ -277,13 +278,15 @@ def encode_direction(frames, palette=None, stats=None) -> bytes:
     dx0 = min(x for x, _y, _w, _h in boxes)
     dy0 = min(y for _x, y, _w, _h in boxes)
     dw = max(x + w for x, _y, w, _h in boxes) - dx0
+    dh = max(y + h for _x, y, _w, h in boxes) - dy0
     cw = -(-dw // 4)
     pix = [bytearray(f[4]) for f in frames]
     values = sorted({0} | {p for f in pix for p in f})
     code = {v: i for i, v in enumerate(values)}
     rgb = None if palette is None else [palette[v] for v in values]
-    mask, enc, raw, pcd = BitWriter(), BitWriter(), BitWriter(), BitWriter()
-    seen = set()
+    equal, mask, enc, raw, pcd = BitWriter(), BitWriter(), BitWriter(), BitWriter(), BitWriter()
+    buf = bytearray(dw * dh)              # the decoder's buffer (codes), to find cells it can copy unchanged
+    last = {}                             # buffer cell -> (x, y, w, h) last drawn there
     for (x, y, w, h), px in zip(boxes, pix):
         fx, fy = x - dx0, y - dy0
         cy = 0
@@ -299,9 +302,24 @@ def encode_direction(frames, palette=None, stats=None) -> bytes:
                 for r in range(hh):      # write the reduced cell back, so the size hints describe what is drawn
                     for c in range(ww):
                         px[(cy + r) * w + cx + c] = values[cell[r * ww + c]]
-                if dcell in seen:
+                bx, by = fx + cx, fy + cy
+                lr = last.get(dcell)
+                last[dcell] = (bx, by, ww, hh)
+                if lr is not None:        # the decoder copies the last same-size cell here, else clears it
+                    if lr[2] == ww and lr[3] == hh:
+                        same = all(buf[(lr[1] + r) * dw + lr[0] + c] == cell[r * ww + c]
+                                   for r in range(hh) for c in range(ww))
+                    else:
+                        same = not any(cell)
+                    equal.put(1 if same else 0, 1)
+                    if same:
+                        for r in range(hh):
+                            buf[(by + r) * dw + bx:(by + r) * dw + bx + ww] = bytes(cell[r * ww:(r + 1) * ww])
+                        cx += ww
+                        continue
                     mask.put(0xF, 4)
-                seen.add(dcell)
+                for r in range(hh):
+                    buf[(by + r) * dw + bx:(by + r) * dw + bx + ww] = bytes(cell[r * ww:(r + 1) * ww])
                 enc.put(1, 1)
                 cols = sorted({c for c in cell if c})
                 for c in cols:
@@ -322,7 +340,7 @@ def encode_direction(frames, palette=None, stats=None) -> bytes:
     ci = _width(max(coded))
     out = BitWriter()
     out.put(sum(coded) + 35 * len(frames), 32)
-    out.put(1, 2)                         # raw/encoding-type streams present, no equal-cell stream
+    out.put(3, 2)                         # equal-cell and raw/encoding-type streams present
     for i in (0, wi, wi, xi, yi, 0, ci):
         out.put(i, 4)
     for (x, y, w, h), c in zip(boxes, coded):
@@ -332,11 +350,14 @@ def encode_direction(frames, palette=None, stats=None) -> bytes:
         out.put((y + h - 1) & ((1 << BITS[yi]) - 1), BITS[yi])
         out.put(c, BITS[ci])
         out.put(0, 1)                     # bottom row first
-    for n in (len(mask), len(enc), len(raw)):
+    for name, n in (("equal-cell", len(equal)), ("pixel-mask", len(mask)), ("encoding-type", len(enc)),
+                    ("raw", len(raw))):
+        if n >= 1 << 20:
+            raise ValueError("DCC %s stream of %d bits does not fit its 20-bit size: fewer or smaller frames" % (name, n))
         out.put(n, 20)
     for i in range(256):
         out.put(1 if i in code else 0, 1)
-    for s in (mask, enc, raw, pcd):
+    for s in (equal, mask, enc, raw, pcd):
         out.bits.extend(s.bits)
     out.bits.extend(b"\0" * (-len(out.bits) % 8))
     return bytes(int("".join("1" if b else "0" for b in reversed(out.bits[i:i + 8])), 2)

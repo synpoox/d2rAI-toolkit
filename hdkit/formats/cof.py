@@ -36,6 +36,8 @@ def write_cof(frames: int, dirs: int, speed: int, box, layers, events=None, orde
     [(composite, weapon class, {"shadow": 1, "selectable": 1, "overlay": 0, "effect": 5})]; events: {frame: kind or
     code}; order: [dir][frame] -> composites front to back (default: the layer order everywhere)."""
     import struct
+    if not 0 < speed < 1 << 16:
+        raise ValueError("COF speed %d outside 1..65535" % speed)
     head = struct.pack("<BBBBBBBBiiiiI", len(layers), frames, dirs, 0x14, 0, 0, 0, 0, *box, speed)
     body = bytearray()
     for comp, wclass, *opt in layers:
@@ -44,6 +46,8 @@ def write_cof(frames: int, dirs: int, speed: int, box, layers, events=None, orde
         body += wclass.encode("latin-1")[:3].ljust(4, b"\0")
     ev = bytearray(frames)
     for f, kind in (events or {}).items():
+        if not 0 <= int(f) < frames:
+            raise ValueError("COF event at frame %s, outside 0..%d" % (f, frames - 1))
         ev[int(f)] = EVENTS.get(kind, kind) if isinstance(kind, str) else int(kind)
     body += ev
     names = [comp for comp, *_ in layers]

@@ -89,8 +89,8 @@ capsule biped on the `megademon1` profile with keyed clips for every mode. It pr
   clockwise) shows classic direction `VIEW_KEY[k]` in `author.py`.
 - Colours: palette indices 1..224 only (the same in every act palette; 0 is transparent), nearest in CIELAB. A DCC cell
   holds at most 4 codes, so busy 4x4 cells are reduced to their best 4 colours.
-- The encoder writes every cell whole (no equal-cell stream): the files are about 2x a packed DCC, which costs only
-  disk space.
+- The encoder skips cells that did not change since the last frame (the equal-cell stream) and writes every other cell
+  whole. A direction whose streams pass the format's 20-bit size limit fails with an error: use fewer or smaller frames.
 - Click-targeting uses the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
 
 ## Limits today

@@ -364,7 +364,10 @@ def cmd_render(a):
         info["modes"][mode] = {"frames": nf, "fps": fps, "length": length, "action": [f0, f1]}
         print("render %s: %d dirs x %d frames" % (mode, len(DIR_YAW), nf), flush=True)
     ob.rotation_euler.z = yaw0
-    (out / "render.json").write_text(json.dumps(info, indent=1))
+    old = out / "render.json"
+    if only and old.exists():             # keep the modes an earlier run rendered
+        info["modes"] = {**json.loads(old.read_text())["modes"], **info["modes"]}
+    old.write_text(json.dumps(info, indent=1))
 
 
 if __name__ == "__main__":

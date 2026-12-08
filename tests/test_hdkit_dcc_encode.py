@@ -27,6 +27,21 @@ class EncodeTest(unittest.TestCase):
             self.assertEqual([f for f in out[d][4]], dirs[d])
         self.assertEqual(dcc.frame_count(dcc.encode(dirs)), 5)
 
+    def test_unchanged_cells_are_marked_equal(self):
+        rnd = random.Random(2)
+        still = frame(rnd, -20, -40, 40, 40, [0, 9, 30])
+        moved = (-20, -40, 40, 40, bytes(still[4][:800]) + bytes(800))   # bottom half cleared
+        frames = [still, still, moved, still]
+        out = dcc.decode(dcc.encode([frames]))
+        self.assertEqual(out[0][4], frames)
+        self.assertLess(len(dcc.encode([frames])), len(dcc.encode([[still]])) * 3)
+
+    def test_stream_over_20_bits_raises(self):
+        rnd = random.Random(3)
+        frames = [frame(rnd, -80, -160, 160, 160, [9, 30, 60, 90]) for _ in range(24)]
+        with self.assertRaises(ValueError):
+            dcc.encode([frames])
+
     def test_busy_cells_are_reduced_to_four_codes(self):
         rnd = random.Random(2)
         pal = [(i, (i * 7) % 256, (i * 13) % 256) for i in range(256)]
