@@ -66,6 +66,32 @@ class AuthorTest(unittest.TestCase):
         L = gr2.compose(t.position, t.orientation, t.scale_shear)
         self.assertTrue(np.allclose(new_arm @ L, new_hand))
 
+    def test_fit_rig_binds_are_rigid_even_when_the_donor_scales_a_bone(self):
+        # #509: a donor bone bound with scale and shear (a wing membrane) made the fitted bind non-rigid
+        wing = trans(1, 2, 0) @ rot_z(40)
+        skew = np.eye(4)
+        skew[:3, :3] = [[4.9, 0.3, 0], [0, 4.9, 0], [0, 0, 4.9]]
+        donor = [{"name": "root", "parent": -1, "world": np.eye(4).tolist()},
+                 {"name": "wing", "parent": 0, "world": wing.tolist()},
+                 {"name": "membrane", "parent": 1, "world": (wing @ trans(2, 0, 0) @ skew).tolist()}]
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "rig.json"
+            with mock.patch.object(common, "need_monster", lambda: {"donor": "d"}), \
+                    mock.patch.object(author, "prefetch", lambda d: None), \
+                    mock.patch.object(author, "donor_skeleton", lambda d: donor):
+                author.cmd_rig([str(out)])
+            fit = json.loads(out.read_text())["bones"]
+        for b, d in zip(fit, donor):
+            W = np.array(b["world"])
+            self.assertTrue(np.allclose(W[:3, :3].T @ W[:3, :3], np.eye(3)), b["name"])
+            self.assertTrue(np.allclose(W[:3, 3], np.array(d["world"])[:3, 3]))
+        self.assertTrue(np.allclose(fit[1]["world"], wing))       # a rigid bind is kept as it is
+        # the fit moves the wing; its membrane follows rigidly, and hd's rewrite accepts the moved binds
+        move = trans(0.5, 0, 0)
+        worlds = {b["name"]: move @ np.array(b["world"]) for b in fit[1:]}
+        bones = [bone(d["name"], d["parent"], np.array(d["world"])) for d in donor]
+        self.assertEqual(sorted(author.set_bind(bones, worlds)), ["membrane", "wing"])
+
     def test_quantise_cuts_alpha_and_keeps_shared_indices(self):
         pal = np.zeros((256, 3), np.uint8)
         pal[1:225] = np.linspace(0, 255, 224)[:, None].astype(np.uint8)

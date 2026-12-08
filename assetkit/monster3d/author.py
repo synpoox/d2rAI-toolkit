@@ -86,10 +86,25 @@ def donor_skeleton(donor: str):
     return out
 
 
+def rigid(W):
+    """W (4x4) with its 3x3 made orthonormal (the nearest, by polar decomposition: no scale or shear); translation
+    kept. An already rigid W comes back unchanged."""
+    W = np.array(W, float)
+    U, _, Vt = np.linalg.svd(W[:3, :3])
+    W[:3, :3] = U @ Vt
+    return W
+
+
+def fit_bones(bones):
+    """The donor's bones as the fit's start: binds rigid. A donor bone may bind with scale (megademon1's wing membranes
+    at 4-7x); the fitted master's bind must be rigid for `hd` to rewrite it, so the scale is dropped here."""
+    return [dict(b, world=rigid(b["world"]).tolist()) for b in bones]
+
+
 def cmd_rig(a):
     m = common.need_monster()
     prefetch(m["donor"])
-    bones = donor_skeleton(m["donor"])
+    bones = fit_bones(donor_skeleton(m["donor"]))
     Path(a[0]).write_text(json.dumps({"donor": m["donor"], "scale": float(m.get("scale", 1.0)), "bones": bones}))
     print("rig: %s, %d bones -> %s" % (m["donor"], len(bones), a[0]))
 

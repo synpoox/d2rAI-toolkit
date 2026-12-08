@@ -40,6 +40,7 @@ def main():
     z = np.load(mesh_npz)
     me = bpy.data.meshes.new("body")
     me.from_pydata(z["verts"].tolist(), [], z["faces"].tolist())
+    me.shade_smooth()   # from_pydata faces are flat: the export would split every corner (3 vertices per triangle)
     me.update()
     body = bpy.data.objects.new("body", me)
     bpy.data.collections["LOD0"].objects.link(body)
