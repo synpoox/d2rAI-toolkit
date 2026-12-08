@@ -71,8 +71,45 @@ class RefinePhase(unittest.TestCase):
         self.assertIn("STOP refine: ValueError: no refine.json", err.getvalue())
         self.assertIn("did not finish", refine.gate(SimpleNamespace(dir=self.w)))
 
+    def with_part(self, **part):
+        (self.w / "refine.json").write_text(json.dumps({"body": "body.glb", "height": 2.0, "tris": 100, "parts": [
+            {"glb": "hand.glb", "crop": "hand.png", "box": [0, 0, 1, 1], **part}]}))
+
+    def stop_line(self, read_glb=lambda p: (TET_V, TET_F)):
+        with mock.patch("sys.stderr", new_callable=__import__("io").StringIO) as err, \
+                mock.patch.object(refine.subprocess, "run", self.blender), \
+                mock.patch.object(meshmath, "read_glb", read_glb), \
+                mock.patch.object(meshmath, "normalise", lambda v, *a, **k: v):
+            self.assertEqual(run.run(self.w, only="refine"), 1)
+        return err.getvalue()
+
+    def test_open_part_is_refused_before_blender(self):
+        self.with_part()
+        err = self.stop_line(lambda p: (TET_V, TET_F[:3]) if "hand" in str(p) else (TET_V, TET_F))
+        self.assertIn("STOP refine: ValueError: part 0 (hand.glb) has 3 open edges", err)
+        self.assertEqual(self.calls, 0)
+
+    def test_limb_part_makes_the_donor_rig_when_missing(self):
+        self.with_part(chain="arm_R")
+        self.assertIn(self.w / "rig" / "rig.json", refine.inputs(SimpleNamespace(dir=self.w)))
+        from assetkit.monster3d import phases
+        with mock.patch.object(phases, "_author", side_effect=RuntimeError("author rig ran")) as au:
+            self.assertIn("RuntimeError: author rig ran", self.stop_line())
+        self.assertEqual(au.call_args[0][1:], ("rig", self.w / "rig" / "rig.json"))
+        self.assertEqual(self.calls, 0)
+
+    def test_blender_timeout_stops(self):
+        def slow(argv, **kw):
+            raise refine.subprocess.TimeoutExpired(argv, kw["timeout"])
+        s = json.loads((self.w / "refine.json").read_text())
+        s["blender_timeout"] = 5
+        (self.w / "refine.json").write_text(json.dumps(s))
+        self.blender = slow
+        self.assertIn("Blender did not finish in 5 s", self.stop_line())
+
     def test_failed_run_leaves_no_stale_mesh(self):
         self.assertEqual(self.go(), 0)
+        (self.w / "refine" / "part_3.npz").write_bytes(b"old")
         boom = mock.Mock(side_effect=RuntimeError("Blender failed"))
         with mock.patch.object(refine.subprocess, "run", boom), \
                 mock.patch.object(meshmath, "read_glb", lambda p: (TET_V, TET_F)), \
@@ -81,6 +118,7 @@ class RefinePhase(unittest.TestCase):
             self.assertEqual(run.run(self.w, only="refine"), 1)
         self.assertFalse((self.w / "mesh.npz").exists())
         self.assertFalse((self.w / "refine" / "report.json").exists())
+        self.assertFalse((self.w / "refine" / "part_3.npz").exists())
 
     def test_stretch_gate(self):
         self.assertEqual(self.go(), 0)

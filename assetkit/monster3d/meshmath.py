@@ -232,6 +232,31 @@ def default_region(body, spec=None, **neck):
     return reg
 
 
+def open_edges(v, f, tol=1e-6):
+    """Edges used by one triangle only, after welding vertices within `tol` of the box diagonal (a glb splits its vertices
+    at UV seams, which is not a hole)."""
+    d = float(np.linalg.norm(np.ptp(v, 0))) or 1.0
+    _, inv = np.unique(np.round(np.asarray(v, float) / (tol * d)).astype(np.int64), axis=0, return_inverse=True)
+    g = inv.ravel()[f]
+    e = np.sort(np.concatenate([g[:, [0, 1]], g[:, [1, 2]], g[:, [2, 0]]]), 1)
+    e = e[e[:, 0] != e[:, 1]]                                  # a triangle welded flat has no such edge
+    _, c = np.unique(e[:, 0].astype(np.int64) * (int(g.max()) + 1) + e[:, 1], return_counts=True)
+    return int((c == 1).sum())
+
+
+def nearest_chain(p, landmarks, axes=(0, 1, 2)):
+    """Per point, the id of the present measured chain (root -> tip segment) nearest to it, over the coordinates `axes`."""
+    ids, d = [], []
+    for k, e in sorted(landmarks["chains"].items()):
+        if not e.get("present"):
+            continue
+        a, b = np.asarray(e["root"], float)[list(axes)], np.asarray(e["tip"], float)[list(axes)]
+        t = np.clip((p - a) @ (b - a) / max(float((b - a) @ (b - a)), 1e-12), 0, 1)
+        ids.append(k)
+        d.append(np.linalg.norm(p - a - t[:, None] * (b - a), axis=1))
+    return np.array(ids)[np.argmin(d, 0)]
+
+
 def cut_faces(v, f, origin, axis, at, reach):
     """Faces a plane cut (normal `axis`, `at` along it from `origin`) removes from the mesh: those touching its far side that are
     connected, through far-side vertices, to the ring the cut makes (far vertices within `reach` of the cut point). A plane

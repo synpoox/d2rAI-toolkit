@@ -145,6 +145,21 @@ def tube(cx, z0, z1, r=0.3, n=12, m=20):
 
 
 class LimbCut(unittest.TestCase):
+    def test_open_edges_ignore_seam_splits(self):
+        v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float)
+        f = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        self.assertEqual(mm.open_edges(v, f), 0)
+        vs = np.concatenate([v, v[[1]]])                                  # vertex 1 split at a seam: still closed
+        self.assertEqual(mm.open_edges(vs, np.array([[0, 2, 1], [0, 4, 3], [0, 3, 2], [4, 2, 3]])), 0)
+        self.assertEqual(mm.open_edges(v, f[:3]), 3)
+
+    def test_nearest_chain(self):
+        lm = {"chains": {"arm_R": {"present": True, "root": [-1, 0, 3], "tip": [-1.5, 0, 1.6]},
+                         "leg_R": {"present": True, "root": [-0.5, 0, 1.5], "tip": [-0.5, 0, 0]},
+                         "wing_R": {"present": False, "root": [-1.4, 0, 1.4], "tip": [-1.4, 0, 1.4]}}}
+        p = np.array([[-1.6, 1.5], [-0.6, 1.2]])                          # (x, z): the hand, the thigh it touches
+        self.assertEqual(mm.nearest_chain(p, lm, (0, 2)).tolist(), ["arm_R", "leg_R"])
+
     def test_cut_takes_only_the_piece_at_the_ring(self):
         arm, leg = tube(2.0, 2.0, 5.0), tube(0.0, 0.0, 3.0)
         v, f = mm.join(arm, leg)
