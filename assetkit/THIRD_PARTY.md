@@ -147,6 +147,9 @@ Users download these themselves; assetkit only runs them as separate programs or
 | realesrgan-ncnn-vulkan with the realesrgan-x4plus model | 4x upscale of map atlases and sprite frames | ncnn build MIT; Real-ESRGAN and its models BSD-3-Clause (checked upstream, 2026-11) | release page of github.com/xinntao/Real-ESRGAN-ncnn-vulkan |
 | Blender (4.5 LTS) | headless bakes, decimation and renders for 3D models (docs/monster-sprite-to-3d.md) | GPL: run only as a separate process (`blender -b --python ...`), never imported or shipped | blender.org |
 | TripoSG | image-to-3D shape, the researched and weaker route | MIT (code and weights) | github.com/VAST-AI-Research/TripoSG |
+| TRELLIS.2-4B | image-to-3D shape (optional adapter, docs/monster-providers.md) | MIT code and weights; needs the DINOv3 encoder (Meta DINOv3 licence, gated download) and CUDA extension wheels (nvdiffrast: its own terms) | github.com/microsoft/TRELLIS.2 |
+| Hunyuan3D-2mv | image-to-3D shape (optional adapter, never the default) | Tencent Hunyuan Community licence: excludes the EU, UK and South Korea; check it before use | github.com/Tencent-Hunyuan/Hunyuan3D-2 |
+| FLUX.2 klein 4B | local concept images (alternative to the Codex default) | Apache-2.0 | huggingface.co/black-forest-labs/FLUX.2-klein-4B |
 
-Researched and not usable: image-to-3D models whose licence excludes regions or commercial use cannot ship with a mod
-and are not referenced by any code here. pymeshlab (GPL-3.0) is not used by assetkit.
+Image-to-3D models whose licence excludes regions or commercial use never ship with a mod and are never a default; the
+only one with an adapter (Hunyuan3D) is optional and the user checks the licence. pymeshlab (GPL-3.0) is not used by assetkit.

@@ -8,16 +8,15 @@ module in this folder with a `generate(...)` taking the arguments below plus the
 file and one line in MESH or IMAGE. Settings come from `[monster3d.gen]` (keys `mesh` / `image` pick the adapter, the
 other keys belong to the adapters). Paid adapters are out of scope (budget 0).
 
-Slot for the local diffusers image adapter (model chosen by the benchmark issue): add `image_diffusers.py` with
-`generate(prompt, seed, size, out_png, init_image, cfg)` and `"diffusers": "image_diffusers"` to IMAGE.
+Defaults and measurements: docs/monster-providers.md. Each model runs in its own venv as a subprocess (nothing is imported here).
 """
 from __future__ import annotations
 
 import importlib
 from pathlib import Path
 
-MESH = {"triposg": "mesh_triposg"}
-IMAGE = {"codex": "image_codex", "files": "image_files"}
+MESH = {"triposg": "mesh_triposg", "trellis2": "mesh_trellis2", "hunyuan3d": "mesh_hunyuan3d"}
+IMAGE = {"codex": "image_codex", "files": "image_files", "diffusers": "image_diffusers"}
 QUALITY = {"low": 7, "medium": 8, "high": 9}     # octree depth; 9 is what the pilot used
 
 
@@ -26,7 +25,9 @@ def settings() -> dict:
     from assetkit.monster3d import common
     from assetkit import site
     cfg = dict(common._site_cfg().get("gen", {}) or {})
-    for k in ("triposg_python", "triposg_repo", "triposg_weights", "files_dir", "codex"):
+    for k in ("triposg_python", "triposg_repo", "triposg_weights", "trellis2_python", "trellis2_repo", "trellis2_weights",
+              "trellis2_dino", "hunyuan3d_python", "hunyuan3d_repo", "hunyuan3d_weights", "flux2_python", "flux2_weights",
+              "files_dir", "codex"):
         if cfg.get(k) and (k != "codex" or "/" in cfg[k] or "\\" in cfg[k]):
             cfg[k] = site._path(cfg[k])
     return cfg

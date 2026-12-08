@@ -9,9 +9,6 @@ not); centre on the trunk; other lanes share the GPU, so a CUDA out-of-memory is
 """
 from __future__ import annotations
 
-import subprocess
-import sys
-import time
 from pathlib import Path
 
 RUNNER = Path(__file__).with_name("_triposg_run.py")
@@ -30,17 +27,5 @@ def command(src, seed, depth, out, cfg) -> list:
 
 
 def generate(src, seed, depth, out, cfg) -> Path:
-    cmd = command(src, seed, depth, out, cfg)
-    tries = int(cfg.get("triposg_retries", 3))
-    for i in range(tries):
-        t = time.time()
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        sys.stdout.write(r.stdout)
-        if r.returncode == 0 and Path(out).is_file():
-            print("triposg: %.0fs" % (time.time() - t))
-            return out
-        if "out of memory" in (r.stderr + r.stdout).lower() and i + 1 < tries:
-            time.sleep(20)
-            continue
-        raise RuntimeError("triposg failed (exit %d):\n%s" % (r.returncode, r.stderr[-2000:]))
-    raise RuntimeError("triposg: out of GPU memory after %d tries" % tries)
+    from ._subproc import run
+    return run("triposg", command(src, seed, depth, out, cfg), out, int(cfg.get("triposg_retries", 3)))
