@@ -1,0 +1,150 @@
+"""fx/missile_audit.py: every finding code on synthetic tables and JSONs in a temp folder; no game files needed."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+try:
+    import numpy  # noqa: F401  (hdkit's own dependency: pip install -r hdkit/requirements.txt)
+except ImportError as _e:
+    raise unittest.SkipTest("hdkit needs numpy (hdkit/requirements.txt): %s" % _e)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hdkit.fx import context as C  # noqa: E402
+from hdkit.fx import missile_audit as A  # noqa: E402
+from hdkit.view import vfs  # noqa: E402
+
+
+def ent(name, file, skill=None):
+    comps = [{"type": "VfxDefinitionComponent", "name": name + "_VfxDefinition", "filename": file}]
+    if skill is not None:
+        comps.append({"type": "UnitSourceSkillFilterComponent", "name": name + "_UnitSourceSkillFilter",
+                      "sourceSkill": skill})
+    return {"type": "Entity", "name": name, "id": len(name), "components": comps}
+
+
+def unit(name, *ents):
+    return {"type": "UnitDefinition", "name": name, "entities": list(ents)}
+
+
+MOD = {
+    "hd/missiles/missiles.json": {"bolt": "bolt", "lostbolt": "nothere", "nullorb": "null", "emptytail": "tail",
+                                  "boom": "boom", "skilled": "skilled", "ctrl": "null", "baseboltnull": "null",
+                                  "dependencies": {}},
+    "hd/missiles/bolt.json": unit("bolt", ent("e_bolt", "p/bolt.particles")),
+    "hd/missiles/tail.json": unit("tail"),
+    "hd/missiles/boom.json": unit("boom", ent("e_gen", "p/gen.particles"), ent("e_arma", "p/arma.particles", "Armageddon")),
+    "hd/missiles/skilled.json": unit("skilled", ent("e_only", "p/only.particles", "Fire Wall")),
+}
+BASE = {
+    "hd/missiles/missiles.json": {"basebolt": "bolt", "basetail": "tail", "basenull": "null"},
+    "hd/missiles/bolt.json": MOD["hd/missiles/bolt.json"],
+    "hd/missiles/tail.json": MOD["hd/missiles/tail.json"],
+}
+MISSILES = ("Missile\tCelFile\tSkill\tExplosionMissile\n"
+            "Bolt\tbolt\t\t\n"
+            "MissingBolt\tbolt\t\t\n"      # no key at all; the base draws `bolt` art with model bolt
+            "LostBolt\tbolt\t\t\n"         # key -> a file no root holds
+            "NullOrb\tbolt\t\t\n"          # legacy art, HD null; base has a model for this art
+            "BaseBoltNull\tnullart\t\t\n"  # null, as the base does for this art
+            "EmptyTail\ttail\t\t\n"        # empty definition, as in the base
+            "Rock\trock\t\tBoom\n"
+            "Boom\tboom\t\t\n"
+            "Skilled\tskilled\t\t\n"
+            "Ctrl\tnull\t\t\n"             # no art: intentional
+            "OldPiece\toldart\t\t\n")      # no key, as in the base game for this art
+SKILLS = ("skill\tsrvdofunc\tcltdofunc\tsrvstfunc\tcltstfunc\tsrvmissilea\tcltmissileb\n"
+          "Armageddon\t124\t\t\t\tRock\t\n"
+          "MyArmageddon\t124\t\t\t\tRock\t\n"
+          "Other\t9\t\t\t\tRock\t\n"
+          "Meteor\t124\t\t\t\tRock\t\n"        # a base-game skill: never a clone
+          "BossMeteor\t124\t\t\t\tRock\t\n"    # named after Meteor (unfiltered), not Armageddon
+          "Barrage\t8\t17\t\t\t\tSkilled\n")
+MONSTATS = "Id\tSkill1\tSkill2\tMissA1\nZed\tMyArmageddon\t\tBolt\n"
+BASE_MISSILES = "Missile\tCelFile\nBaseBolt\tbolt\nBaseTail\ttail\nBaseNull\tnullart\nBasePiece\toldart\n"
+BASE_SKILLS = "skill\tsrvdofunc\nArmageddon\t124\nOther\t9\nMeteor\t124\n"
+
+
+def tree(root: Path, files: dict, tables: dict):
+    for k, v in files.items():
+        p = root / k
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(v), encoding="utf-8")
+    for k, v in tables.items():
+        p = root / "global/excel" / (k + ".txt")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(v, encoding="utf-8")
+
+
+class Audit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._td = tempfile.TemporaryDirectory()
+        r = Path(cls._td.name)
+        tree(r / "mod", MOD, {"missiles": MISSILES, "skills": SKILLS, "monstats": MONSTATS})
+        tree(r / "base", BASE, {"missiles": BASE_MISSILES, "skills": BASE_SKILLS})
+        cls.out = r / "out"
+        cls.fs = vfs.Layered([("mod", r / "mod")])
+        cls.tables = C.Tables.from_dir(r / "mod/global/excel")
+        bfs = vfs.Layered([("base", r / "base")])
+        cls.base = A.Base(bfs, A._base_tables(bfs))
+        cls.index = A.Index(cls.tables)
+        cls.recs = {x["missile"]: x for x in A.audit(cls.fs, cls.tables, [m["missile"] for m in cls.tables.rows("missiles")],
+                                                       cls.base, cls.index)}
+        cls.root = r
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._td.cleanup()
+
+    def codes(self, m):
+        return [f["code"] for f in self.recs[m]["findings"]]
+
+    def test_each_code(self):
+        self.assertEqual(self.recs["Bolt"]["status"], "ok")
+        self.assertEqual(self.codes("MissingBolt"), ["no-hd-key"])
+        self.assertEqual(self.recs["MissingBolt"]["findings"][0]["stand_in"], "bolt")
+        self.assertEqual(self.codes("LostBolt"), ["hd-file-missing"])
+        self.assertEqual(self.codes("NullOrb"), ["hd-null"])
+        self.assertEqual(self.codes("BaseBoltNull"), ["null-in-base"])
+        self.assertEqual(self.codes("EmptyTail"), ["empty-in-base"])
+        self.assertEqual(self.codes("Skilled"), ["filtered-out"])
+        self.assertEqual(self.recs["Ctrl"]["status"], "intentional")
+        self.assertEqual(self.codes("OldPiece"), ["no-key-in-base"])
+
+    def test_skill_layer_missing_only_for_clone(self):
+        # Boom is Rock's explosion: it inherits Rock's firing skills; only the clone with Armageddon's do-functions is flagged
+        f = self.recs["Boom"]["findings"]
+        self.assertEqual([(x["code"], x["skill"], x["template"]) for x in f],
+                         [("skill-layer-missing", "MyArmageddon", "Armageddon")])
+        self.assertEqual(self.recs["Boom"]["skills"], ["Armageddon", "BossMeteor", "Meteor", "MyArmageddon", "Other"])
+
+    def test_monster_scope(self):
+        names = self.index.chain(self.index.of_monster("Zed"))
+        self.assertEqual(names, ["Bolt", "Rock", "Boom"])
+
+    def test_fixes(self):
+        written = A.write_fixes(self.fs, list(self.recs.values()), self.out)
+        self.assertIn("hd/missiles/boom.json", written)
+        d = json.loads((self.out / "fixes/hd/missiles/boom.json").read_text())
+        names = [e["name"] for e in d["entities"]]
+        self.assertEqual(names, ["e_gen", "e_arma", "e_arma_myarmageddon"])
+        copy_ = d["entities"][2]
+        self.assertEqual(C._comps(copy_)["UnitSourceSkillFilterComponent"]["sourceSkill"], "MyArmageddon")
+        self.assertEqual(C._comps(copy_)["VfxDefinitionComponent"]["filename"], "p/arma.particles")
+        self.assertEqual(len({e["id"] for e in d["entities"]}), 3)
+        keys = json.loads((self.out / "fixes/hd/missiles/missiles.json.additions.json").read_text())
+        self.assertEqual(keys, {"missingbolt": "bolt", "MissingBolt": "bolt", "nullorb": "bolt", "NullOrb": "bolt"})
+
+    def test_cli(self):
+        rc = A.main(["--root", "mod=%s" % (self.root / "mod"), "--tables", str(self.root / "mod/global/excel"),
+                     "--base", "base=%s" % (self.root / "base"), "--monster", "Zed", "--out", str(self.out / "cli")])
+        self.assertEqual(rc, 0)
+        recs = json.loads((self.out / "cli/missile_audit.json").read_text())
+        self.assertEqual([r["missile"] for r in recs], ["Bolt", "Rock", "Boom"])
+        self.assertIn("skill-layer-missing", (self.out / "cli/missile_audit.md").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
