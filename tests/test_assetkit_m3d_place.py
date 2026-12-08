@@ -291,5 +291,19 @@ class Place(unittest.TestCase):
             self.assertEqual(place.side_sign(m, 3.0, body).sign, s)
 
 
+class RefMask(unittest.TestCase):
+    def test_opaque_sheet_with_half_opaque_rows_uses_the_colour(self):
+        from PIL import Image
+        a = np.full((40, 40, 4), 200, np.uint8)
+        a[..., 3] = 255
+        a[-2:, :, 3] = 193                    # a generator's half-opaque bottom rows: not a silhouette
+        a[10:30, 15:25, :3] = 40              # the figure
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "v.png"
+            Image.fromarray(a).save(f)
+            m = place.ref_mask(f)
+        self.assertEqual(int(m.sum()), 200)
+
+
 if __name__ == "__main__":
     unittest.main()
