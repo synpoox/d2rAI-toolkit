@@ -5,7 +5,7 @@ joint positions or anatomy constants in here. Space is Blender's: z up, the mons
 
   classify(rig)                    -> classification: the donor skeleton read by topology and names
   measure_landmarks(verts, rig, c) -> landmarks: per chain its root and tip measured on the mesh
-  fit_joints(rig, c, lm)           -> {bone: {"head": xyz, "tail": xyz}} for every bone of the donor
+  fit_joints(rig, c, lm, verts)    -> {bone: {"head": xyz, "tail": xyz}} for every bone of the donor
   weight_gate(verts, dominant, c, joints) -> weight statistics and a pass flag
 
 classification.json (schema 1; the clip lane reads this):
@@ -13,7 +13,8 @@ classification.json (schema 1; the clip lane reads this):
    "chains": [{"id": "arm_L", "role": role, "side": "L"|"R"|"C", "root": bone, "bones": [bone, ...]}],
    "bones": {bone: {"role": role, "chain": chain id or null, "follows": chain id or null, "weighted": bool}}}
   role: "axial" (spine, neck, head: one chain "axial_C"), "arm", "leg", "wing", "tail" or "extra" (jaw, eyes, cloth,
-  hair, attach points ...) or "none" (root bones). A bone with no name of its own takes its parent's role. Every
+  hair, attach points ...) or "none" (root bones). A bone with no name of its own takes its parent's role, except
+  under an axial bone, where it is an "extra" (an unknown leaf such as an eyelid stays out of the trunk chain). Every
   limb/wing/tail chain is a subtree whose root hangs off a bone of another role; ids of chains with the same role and
   side get "_0", "_1" ... from the most forward root. "chain" is the chain the bone is a member of; an extra "follows"
   the chain of its nearest chain ancestor and is placed relative to it. "weighted" bones may take skin weight (members
@@ -91,7 +92,8 @@ def classify(rig):
     for i in order:
         own = next((r for r, w in ROLE_WORDS if set(ws[i]) & w), None)
         p = bones[i]["parent"]
-        role[i] = own or (role[p] if p >= 0 else "none")
+        # an unnamed bone takes its parent's role, except under the trunk: an unknown leaf there is a face/body detail
+        role[i] = own or ("extra" if p >= 0 and role[p] == "axial" else role[p] if p >= 0 else "none")
     axial = [i for i in range(n) if role[i] == "axial"]
     if not axial:
         raise ValueError("no spine/neck/head bones in the skeleton: not a body rig")
@@ -304,7 +306,8 @@ def measure_landmarks(V, rig, c):
         present = fresh[i] and length >= MIN_LEN * L0 and count[i] >= 0.01 * len(V)
         if present and ch["role"] != "axial":   # a "limb" ending on another limb is that limb, not a new one
             for j, o in enumerate(chs):
-                if j != i and o["role"] != "axial" and _seg_dist(tipm[None], R[j], T[j])[0] < 0.12 * H                         and np.linalg.norm(T[j] - R[j]) >= MIN_LEN * L0s[j] and count[j] > count[i]:
+                if j != i and o["role"] != "axial" and _seg_dist(tipm[None], R[j], T[j])[0] < 0.12 * H \
+                        and np.linalg.norm(T[j] - R[j]) >= MIN_LEN * L0s[j] and count[j] > count[i]:
                     present = False
         e = {"present": bool(present), "root": r.tolist(), "tip": tipm.tolist() if present else gt.tolist(),
              "length": length if present else L0, "donor_length": L0}
@@ -323,10 +326,11 @@ def measure_landmarks(V, rig, c):
 
 # --- fit -------------------------------------------------------------------------------------------------------------
 
-def fit_joints(rig, c, lm, V):
+def fit_joints(rig, c, lm, V, snap=None):
     """New head and tail for every donor bone. A chain's bones keep their place along the donor axis (fraction) and
     their offset from it, mapped onto the measured root->tip axis and centred in the mesh cross-section; absent chains
-    and unclassified bones keep the donor's rest layout (global map); extras follow their chain."""
+    and unclassified bones keep the donor's rest layout (global map); extras follow their chain. `snap(p)`, when given,
+    returns p moved into the mesh (Blender: the middle of the local thickness); it is applied to every fitted joint."""
     V = np.asarray(V, float)
     bones, gm = rig["bones"], lm["global"]
     P = positions(rig)
@@ -376,6 +380,10 @@ def fit_joints(rig, c, lm, V):
         N[k] = N[j] + sc * (R @ (G[k] - G[j]))
         if set(words(b["name"])) & SNAP_EXTRA:
             N[k] = mean_shift(N[k], V, 0.04 * H)
+    if snap:
+        for k, b in enumerate(bones):
+            if (c["bones"][b["name"]]["chain"] or c["bones"][b["name"]]["follows"]) in frame:
+                N[k] = snap(N[k])
     kids = _children(bones)
     out = {}
     for k, b in enumerate(bones):

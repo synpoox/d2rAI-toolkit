@@ -33,7 +33,8 @@ ARM = [("L_Clavicle", "chest", (.1, 1.55, 0)), ("L_UpperArm", "L_Clavicle", (.3,
 BODY = [("root", None, (0, 0, 0)), ("cog", "root", (0, 1.0, 0)), ("pelvis", "cog", (0, 1.0, 0)),
         ("spine_01", "pelvis", (0, 1.15, 0)), ("spine_02", "spine_01", (0, 1.35, 0)), ("chest", "spine_02", (0, 1.5, 0)),
         ("neck", "chest", (0, 1.62, 0)), ("head", "neck", (0, 1.72, 0)), ("jaw", "head", (0, 1.75, .05)),
-        ("L_eyeball", "head", (.03, 1.8, .08)), ("L_brow", "head", (.03, 1.85, .08))]
+        ("L_eyeball", "head", (.03, 1.8, .08)), ("L_brow", "head", (.03, 1.85, .08)),
+        ("L_eyeblink_top", "head", (.03, 1.82, .08)), ("L_eyeblink_top_end", "L_eyeblink_top", (.03, 1.83, .09))]
 BIPED = make_rig(BODY + LEG + mirror(LEG) + ARM + mirror(ARM))
 # a winged, tailed layout with other naming: wings off the chest, a tail hanging behind the pelvis
 WING = [("L_WingClav", "chest", (.1, 1.6, -.05)), ("L_Wing_Upper", "L_WingClav", (.4, 1.8, -.1)),
@@ -76,6 +77,9 @@ class Classify(unittest.TestCase):
         self.assertEqual(b["R_Toe_END"]["chain"], "leg_R")
         self.assertEqual((b["jaw"]["role"], b["jaw"]["follows"], b["jaw"]["weighted"]), ("extra", "axial_C", True))
         self.assertFalse(b["L_brow"]["weighted"])
+        for n in ("L_eyeblink_top", "L_eyeblink_top_end"):   # unknown leaves under the head are extras, not trunk
+            self.assertEqual((b[n]["role"], b[n]["chain"], b[n]["follows"], b[n]["weighted"]), ("extra", None, "axial_C", False))
+        self.assertEqual(len(next(ch for ch in c["chains"] if ch["id"] == "axial_C")["bones"]), 7)
         self.assertEqual(b["root"]["role"], "none")
         self.assertEqual(next(ch for ch in c["chains"] if ch["id"] == "arm_L")["root"], "L_Clavicle")
 

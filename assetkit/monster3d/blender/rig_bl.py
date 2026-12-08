@@ -47,9 +47,33 @@ def main():
         bpy.ops.object.modifier_apply(modifier="dec")
     V = np.array([v.co[:] for v in body.data.vertices])
 
+    tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+
+    def inside(p):   # ray parity along three axes, majority
+        votes = 0
+        for d in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+            hits, o = 0, Vector(p)
+            for _ in range(64):
+                loc = tree.ray_cast(o, Vector(d))[0]
+                if loc is None:
+                    break
+                hits, o = hits + 1, loc + Vector(d) * 1e-5
+            votes += hits % 2
+        return votes >= 2
+
+    def snap(p):   # a joint outside the mesh goes to the middle of the thickness under the nearest surface point
+        if inside(p):
+            return p
+        loc, nrm = tree.find_nearest(Vector(p))[:2]
+        if loc is None:
+            return p
+        d = -nrm if inside(loc - nrm * 1e-3) else nrm
+        hit = tree.ray_cast(loc + d * 1e-3, d)[0]
+        return np.array(((loc + hit) / 2) if hit else (loc + d * 1e-2))
+
     cls = rigfit.classify(rig)
     lm = rigfit.measure_landmarks(V, rig, cls)
-    joints = rigfit.fit_joints(rig, cls, lm, V)
+    joints = rigfit.fit_joints(rig, cls, lm, V, snap)
     for name, obj in (("classification", cls), ("landmarks", lm), ("joints", joints)):
         (work / (name + ".json")).write_text(json.dumps(obj, indent=1))
 
@@ -90,29 +114,27 @@ def main():
         for i in bare:
             for g in vs[kd.find(vs[i].co)[1]].groups:
                 body.vertex_groups[g.group].add([i], g.weight, "REPLACE")
+    # what the export keeps: the top 4 weights per vertex, normalised (so the gate and stress.png show what ships)
+    bpy.context.view_layer.objects.active = body
+    bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
     names = {g.index: g.name for g in body.vertex_groups}
     dominant = [names[max(v.groups, key=lambda g: g.weight).group] if v.groups else None for v in vs]
     gate = rigfit.weight_gate(V, dominant, cls, lm, joints)
     gate["islands_filled"] = len(bare)
     gate["max_influences"] = max((len(v.groups) for v in vs), default=0)
 
-    # joints inside the mesh: ray parity along three axes, majority
-    tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
     present = {i for i, e in lm["chains"].items() if e["present"]}
     heads = [n for n in wb if (cls["bones"][n]["chain"] or cls["bones"][n]["follows"]) in present]
-
-    def inside(p):
-        votes = 0
-        for d in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
-            hits, o = 0, Vector(p)
-            for _ in range(64):
-                loc = tree.ray_cast(o, Vector(d))[0]
-                if loc is None:
-                    break
-                hits, o = hits + 1, loc + Vector(d) * 1e-5
-            votes += hits % 2
-        return votes >= 2
-    gate["joints_inside"] = round(sum(inside(joints[n]["head"]) for n in heads) / max(len(heads), 1), 3)
+    ins = {n: inside(joints[n]["head"]) for n in heads}
+    gate["joints_inside"] = round(sum(ins.values()) / max(len(heads), 1), 3)
+    gate["joints_inside_by_chain"] = {}
+    for n, ok in ins.items():
+        k = cls["bones"][n]["chain"] or cls["bones"][n]["follows"]
+        t = gate["joints_inside_by_chain"].setdefault(k, [0, 0])
+        t[0] += ok
+        t[1] += 1
+    gate["joints_outside"] = sorted(n for n, ok in ins.items() if not ok)
     (work / "gate.json").write_text(json.dumps(gate, indent=1))
     rigfit.draw(work / "overlay.png", V, {n: joints[n] for n in wb}, cls, panel_w=480)
 
