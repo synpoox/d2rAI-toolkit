@@ -49,10 +49,13 @@ class Wiring(unittest.TestCase):
             seen = []
             for rnd in (0, 2):
                 w.round = rnd
+                if rnd:
+                    (w.dir / "image3d").mkdir(exist_ok=True)
+                    (w.dir / "image3d/seeds.json").write_text('{"image3d/b.glb": 5}')
                 with mock.patch.object(gen, "generate_mesh", lambda src, seed, q, out: seen.append(seed)):
                     outs = phases.image3d_run(w)
                 self.assertEqual(json.loads((w.dir / "image3d/seeds.json").read_text()), {"image3d/b.glb": seen[-1]})
-            self.assertEqual(seen, [5, 7])
+            self.assertEqual(seen, [5, 6])    # a retry: last recorded seed + 1
             self.assertIn("image3d/seeds.json", outs)
 
     def test_inputs_are_the_files_read(self):
@@ -91,6 +94,31 @@ class Runs(unittest.TestCase):
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         Path(out).write_bytes(b"glb%d" % len(self.calls))
         return Path(out)
+
+    def test_refine_retry_gives_image3d_a_new_seed(self):     # #514: the runner sets the round, not the test
+        fails = [True]
+
+        def gate(w):
+            bad, fails[0] = fails[0], False
+            return "mesh too big" if bad else None
+        run.PHASES.append(run.Phase("refine", lambda w: [], lambda w: [], gate, "image3d"))
+        with mock.patch.object(gen, "generate_mesh", self.fake_mesh):
+            self.assertEqual(run.run(self.w), 0)
+        self.assertEqual([c[1] for c in self.calls], [5, 6])
+
+    def test_two_gates_retrying_image3d_never_repeat_a_seed(self):
+        fails = {"refine": True, "later": True}
+
+        def gate(n):
+            def g(w):
+                bad, fails[n] = fails[n], False
+                return "bad" if bad else None
+            return g
+        run.PHASES += [run.Phase("refine", lambda w: [], lambda w: [], gate("refine"), "image3d"),
+                       run.Phase("later", lambda w: [], lambda w: [], gate("later"), "image3d")]
+        with mock.patch.object(gen, "generate_mesh", self.fake_mesh):
+            self.assertEqual(run.run(self.w), 0)
+        self.assertEqual([c[1] for c in self.calls], [5, 6, 7])
 
     def test_skip_on_unchanged_inputs_rerun_on_change(self):
         with mock.patch.object(gen, "generate_mesh", self.fake_mesh), contextlib.redirect_stdout(io.StringIO()):
