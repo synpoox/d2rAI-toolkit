@@ -97,6 +97,13 @@ one report line, and a gate that names an owning phase re-runs it first (at most
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
+- `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
+  pre-check (silhouette IoU per concept view, speckle and island counts, colour histogram distance, HD vs Legacy
+  silhouette match; thresholds under `"qa"` in `author.json`) and, only if that passes, writes `judge.json`: the
+  sheets and a fixed rubric with `score: null`. The running agent looks at the sheets and fills each score 1 to 5, then
+  runs again. Missing scores stop the run (not a pass); a score under `min` retries the rubric item's owner phase. A
+  gate whose `owner` is a function picks the phase to retry per failure. `export` also runs `author check` and `refine`
+  the mesh gate (once meshmath is in); both retry an earlier phase.
 - To add a phase, write `run(w)` (and a `gate(w)` returning `None` or a report) and replace its stub in `run.PHASES`.
 
 ## The master in Blender
