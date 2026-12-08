@@ -605,6 +605,13 @@ Run checks on Hell, where monsters live long enough to show a skill.
 
 The level-99 edit command was documented before it had been run on a real save.
 
+### The get-hit (GH) check character
+
+Level-99 characters one-shot monsters, so use `testgh`: a level 99 Barbarian with no items, 30 strength, no skill points allocated (98 unspent), 5000 life, Hell open. Its unarmed hit does 0-2 damage. It exists in slots 10 and 11 (`D2RToolsTest-Slot<N>`). Make it in another slot, game closed, from a retail (`0x69`) save of a Barbarian (the `0x44520005` test characters are not listed by D2R 3.4 with loader 1.4.0):
+`python -c "import sys; sys.path.insert(0,'testing'); import save_edit; save_edit.clone_character(r'<cartos.d2s>', 'testgh', bare=True)"`, then `python -m modkit save-set <testgh.d2s> statpts=0 hitpoints=5000 maxhp=5000`.
+
+**Method that showed recoil (D2R 3.4, build 95032, observed, not yet proven):** play on Normal, go to Blood Moor (`goto 2`), turn the saved cheats off (`cheat nogethit 0`, `cheat mongod 0`, `cheat easykill 0`, `cheat god 0`; they persist between sessions and `easykill` kills on the first damaging hit), set the hit with `cheat stat mindamage,N` and `cheat stat maxdamage,N` (N = 1-3), spawn `cheat mspawn zombie1,1` (zombies come alone; fallen bring a pack), shift-click it and take a burst of about 20 frames per second in-process (`Game.screenshot()` in a loop). Normal zombies have 8-12 life; hits of 1, 2 and 3 each left the zombie in an unmoving recoil stance for about 0.9 s. The combat log panel (Combat Log, top bar; Copy to Clipboard) shows `dmg=` and `hp=`. Measurements and caveats: [test-characters.md](../knowledge/test-characters.md#get-hit-gh-check-what-was-measured-d2r-34-build-95032-loader-140-observed-2026-12-08). **Proof by a unit-mode read and a `nogethit 1` control is issue #493.**
+
 ## Evidence levels
 
 What a result proves, from weakest to strongest. Say which level you reached.

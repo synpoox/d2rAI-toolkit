@@ -97,7 +97,40 @@ one report line, and a gate that names an owning phase re-runs it first (at most
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
+- `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
+  pre-check (silhouette IoU per concept view with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
+  against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
+  checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
+  and the rubric with `score: null`. The running agent fills each score 1 to 5, then runs again. The rubric items and
+  `judge_min` come from qa.py and the config, never from the file; a file for another round or other sheets, or
+  missing, stops the run asking for scores (not a pass). A low score retries the item's owner phase.
+- A failing gate re-runs its owner phase and every phase after it up to the failing one, within `max_rounds`; an
+  owner may be a function of the work dir (it must name an earlier phase). `qa` starts a new round when the stage
+  and data files, the concept sheets or the `"qa"` config changed. `export` also runs `author check`; `refine` runs
+  the mesh gate on its own `mesh.npz` (`verts`, `faces`) and fails without it.
 - To add a phase, write `run(w)` (and a `gate(w)` returning `None` or a report) and replace its stub in `run.PHASES`.
+
+### Parametric clips for any skeleton (step 3's actions)
+
+`assetkit/monster3d/blender/clips_bl.py` writes one action per clip of the monster config (neutral, walk/run, attack,
+cast, gethit, death, dead; knockback and sequence fall back to gethit and neutral) from
+`blender/clip_templates.json`, on the skeleton the rig fit classified (`classification.json`, see `rigfit.py`):
+
+```
+BL -b master.blend -noaudio --python clips_bl.py -- clips m.json classification.json [--report r.json]
+BL -b master.blend -noaudio --python clips_bl.py -- sheet m.json frames/ [yaw]
+python -m assetkit.monster3d clipsheet m.json frames/ clips.png     # a row per mode, event frames boxed in red
+```
+
+Bones are found by role and geometry, never by name; a missing limb is skipped and the rest still moves. Poses are
+keyed at fractions of the clip, so any `frames`/`speed` fits; the attack's contact key and a cast's release key sit at
+`event frame / frames` of the mode that plays the clip (an event outside the clip is an error; a key is kept inside
+0.2..0.9 of the clip for wind-up and follow-through, and a moved one is printed and listed under `moved_events` in
+`--report`; modes sharing a clip must agree on the fraction; `--landmarks` leaves out limbs the mesh has none of). Turns are about rest axes
+(`M^-1 q M`), chain moves are tip totals spread down the chain, and the death fall is grounded on the mesh's lowest
+point. The gait comes from the limb count and the body's posture (biped, quadruped, many-legged, floating). Three
+optional numbers in the monster config tune the feel: `"style": {"weight": 1, "speed": 1, "aggression": 1}`, each clamped to 0.5..2 (zero or negative is an error);
+`speed` scales stride and sway, not tempo (tempo is the mode's `frames` and `speed`).
 
 ## The master in Blender
 
