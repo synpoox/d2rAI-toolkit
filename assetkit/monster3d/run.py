@@ -192,10 +192,13 @@ def stub(name: str) -> Callable:
     return run
 
 
+from assetkit.monster3d import refine as _refine   # noqa: E402
+
+_REAL = {"refine": Phase("refine", _refine.inputs, _refine.run, _refine.gate)}
 PHASES = [
     Phase("spec", spec_inputs, spec_run, needs_approval=False),
     Phase("concept", lambda w: w.sheets(), lambda w: [], lambda w: w.approval(), needs_approval=False),
-] + [Phase(n, lambda w: [], stub(n)) for n in
+] + [_REAL.get(n) or Phase(n, lambda w: [], stub(n)) for n in
      ("image3d", "refine", "texture", "rig", "clips", "export", "qa", "integrate")]
 
 

@@ -96,6 +96,11 @@ one report line, and a gate that names an owning phase re-runs it first (at most
   needs a new approval. This is the only routine stop.
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
+- `refine` reads `<work dir>/refine.json` (format in `refine.py`): the generated body glb, the reference views and, per
+  re-generated part (head, hand), its glb, its crop and the crop box. It places each part from its crop (`place.py`: the
+  quarter turn whose silhouette matches the crop, the crop box in the side view, the width from the front view, no
+  constants), takes the neck origin and axis from the donor rig when `rig` is given, grafts, fuses and gates the mesh.
+  A mesh glb from a provider must be plain (float positions, no Draco or quantization): `read_glb` raises otherwise.
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
 - `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
   pre-check (silhouette IoU per concept view with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`

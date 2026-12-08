@@ -1,0 +1,222 @@
+"""glb node transforms and part placement (assetkit.monster3d.meshmath.read_glb / neck_region / default_region, place.py) on
+synthetic data. No game files, no Blender, no images."""
+import json
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+try:
+    import numpy as np
+except ImportError as _e:
+    raise unittest.SkipTest("part placement needs numpy: %s" % _e)
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from assetkit.monster3d import meshmath as mm, place  # noqa: E402
+
+
+def glb(js, blob, path):
+    j = json.dumps(js).encode()
+    j += b" " * (-len(j) % 4)
+    blob += b"\0" * (-len(blob) % 4)
+    body = struct.pack("<II", len(j), 0x4E4F534A) + j + struct.pack("<II", len(blob), 0x004E4942) + blob
+    Path(path).write_bytes(b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body)
+    return path
+
+
+TRI = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], np.float32)
+
+
+def one_mesh(nodes, scene_nodes=(0,), pad=0, indices=None, extra=None):
+    """A glb with one triangle mesh (mesh 0) and the given nodes; POSITION rows are 12 + pad bytes apart."""
+    rows = np.zeros((3, 3 + pad // 4), np.float32)
+    rows[:, :3] = TRI
+    blob = rows.tobytes()
+    js = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": len(blob)}], "nodes": nodes,
+          "scenes": [{"nodes": list(scene_nodes)}], "scene": 0,
+          "bufferViews": [{"buffer": 0, "byteLength": len(blob), **({"byteStride": 12 + pad} if pad else {})}],
+          "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+          "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, **({"mode": extra} if extra else {})}]}]}
+    if indices is not None:
+        ib = np.array(indices, np.uint16).tobytes()
+        js["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(ib)})
+        js["accessors"].append({"bufferView": 1, "componentType": 5123, "count": len(indices), "type": "SCALAR"})
+        js["meshes"][0]["primitives"][0]["indices"] = 1
+        blob += ib
+        js["buffers"][0]["byteLength"] = len(blob)
+    return js, blob
+
+
+class ReadGlb(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.p = Path(self.tmp.name) / "m.glb"
+
+    def test_trs_hierarchy(self):
+        s = np.sqrt(0.5)
+        js, blob = one_mesh([{"translation": [10, 0, 0], "rotation": [0, 0, s, s], "scale": [2, 3, 4], "children": [1]},
+                             {"translation": [0, 0, 5], "mesh": 0}])
+        v, f = mm.read_glb(glb(js, blob, self.p))
+        self.assertEqual(f.tolist(), [[0, 1, 2]])
+        # p0 = (0,0,0) -> (0,0,5) -> S (0,0,20) -> R about z (0,0,20) -> T (10,0,20); p1 = (1,0,0) -> (10,2,20); p2 = (0,1,0) -> (7,0,20)
+        np.testing.assert_allclose(v, [[10, 0, 20], [10, 2, 20], [7, 0, 20]], atol=1e-5)
+
+    def test_matrix_node(self):
+        js, blob = one_mesh([{"mesh": 0, "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1]}])
+        v, _ = mm.read_glb(glb(js, blob, self.p))
+        np.testing.assert_allclose(v[0], [1, 2, 3])
+
+    def test_byte_stride_and_unindexed(self):
+        js, blob = one_mesh([{"mesh": 0}], pad=4)
+        v, f = mm.read_glb(glb(js, blob, self.p))
+        np.testing.assert_allclose(v, TRI)
+        self.assertEqual(f.tolist(), [[0, 1, 2]])
+
+    def test_indexed(self):
+        js, blob = one_mesh([{"mesh": 0}], indices=[2, 1, 0])
+        self.assertEqual(mm.read_glb(glb(js, blob, self.p))[1].tolist(), [[2, 1, 0]])
+
+    def test_raises_on_what_it_cannot_read(self):
+        js, blob = one_mesh([{"mesh": 0}])
+        js["extensionsRequired"] = ["KHR_draco_mesh_compression"]
+        with self.assertRaisesRegex(ValueError, "extensions"):
+            mm.read_glb(glb(js, blob, self.p))
+        js, blob = one_mesh([{"mesh": 0}], extra=1)
+        with self.assertRaisesRegex(ValueError, "not triangles"):
+            mm.read_glb(glb(js, blob, self.p))
+        js, blob = one_mesh([{"mesh": 0}])
+        js["accessors"][0]["normalized"] = True
+        with self.assertRaisesRegex(ValueError, "accessor"):
+            mm.read_glb(glb(js, blob, self.p))
+
+
+def column(r, h, n=60000, seed=1):
+    """points on the wall of a column of radius r and height h, feet at 0"""
+    g = np.random.default_rng(seed)
+    a, z = g.uniform(0, 2 * np.pi, n), g.uniform(0, h, n)
+    return np.stack([r * np.cos(a), r * np.sin(a), z], 1)
+
+
+class Region(unittest.TestCase):
+    def test_given_origin_sizes_reach_from_the_body_there_and_skips_find_neck(self):
+        body = column(0.3, 3.0)
+        legs = body[body[:, 2] < 1.5]                    # nothing between 70 and 85 % of its own height but the top slab
+        legs[:, 2] *= 0.1                                # a flat pancake: find_neck's window holds too few points
+        with self.assertRaises(ValueError):
+            mm.default_region(legs)
+        reg = mm.default_region(body, {"origin": [0, 0, 1.0]})
+        self.assertAlmostEqual(reg["reach_body"], 1.7 * 0.3, delta=0.1)
+        self.assertEqual(reg["origin"], [0, 0, 1.0])
+
+    def test_tilted_axis_radius(self):
+        body = column(0.3, 3.0)
+        self.assertAlmostEqual(mm.radius_at(body, np.array([0, 0, 1.5]), [0, 0, 1]), 0.3, delta=0.04)
+
+    def test_no_body_at_origin(self):
+        with self.assertRaises(ValueError):
+            mm.radius_at(column(0.3, 3.0), np.array([5, 5, 1.5]), [0, 0, 1])
+
+    def test_neck_region_from_landmarks(self):
+        body = column(0.4, 4.0)
+        lm = {"height": 4.0, "chains": {"axial_C": {"present": True, "root": [0, 0, 1.0], "tip": [0, 0, 4.0],
+                                                   "length": 3.0, "neck": [0.5, 0.6]},
+                                        "arm_L": {"present": True, "root": [1, 0, 2], "tip": [2, 0, 2], "length": 1}}}
+        r = mm.neck_region(lm, body)
+        self.assertAlmostEqual(r["origin"][2], 1.0 + 0.6 * 3.0, delta=0.1)     # 0.6 of the way up the chain
+        self.assertLess(abs(r["axis"][2] - 1), 0.01)
+        lm["chains"]["axial_C"].update(tip=[0, 3.0, 3.0], length=float(np.hypot(3, 2)))   # leaning toward +y (a quadruped)
+        a = np.array(mm.neck_region(lm, body)["axis"])
+        self.assertAlmostEqual(float(np.linalg.norm(a)), 1.0, places=6)
+        self.assertGreater(a[1], 0.5)
+        lm["chains"]["axial_C"].pop("neck")
+        self.assertIsNone(mm.neck_region(lm, body))
+
+
+def l_part(n=30000, seed=2):
+    """an L-shaped solid in world axes (y, z): a base 2 wide and 1 high, and a block on its -y end up to z = 2; 1 thick in x"""
+    g = np.random.default_rng(seed)
+    p = g.uniform([-0.5, -1, 0], [0.5, 1, 1], (n, 3))
+    q = g.uniform([-0.5, -1, 1], [0.5, 0, 2], (n // 2, 3))
+    return np.concatenate([p, q])
+
+
+class Place(unittest.TestCase):
+    side = place.View(ppu=10.0, feet=100.0, cx=50.0, centre=0.0, sign=1)
+
+    def crop_of(self, world, view, pad=3):
+        """(mask, (x0, y0)) the silhouette of world points (y, z) in `view`, as a crop of the reference image"""
+        col, row = view.pixel(world[:, 1], world[:, 2])
+        c0, c1, r0, r1 = int(col.min()) - pad, int(col.max()) + pad + 1, int(row.min()) - pad, int(row.max()) + pad + 1
+        m = np.zeros((r1 - r0, c1 - c0), bool)
+        m[(row - r0).astype(int), (col - c0).astype(int)] = True
+        from itertools import product
+        for dy, dx in product((-1, 0, 1), repeat=2):                          # close the gaps between sample points
+            m[np.clip((row - r0).astype(int) + dy, 0, m.shape[0] - 1), np.clip((col - c0).astype(int) + dx, 0, m.shape[1] - 1)] = True
+        return m, (c0, r0)
+
+    def test_view_from_mask(self):
+        m = np.zeros((120, 80), bool)
+        m[10:100, 30:50] = True                                               # 90 rows tall, feet at row 100
+        v = place.View.from_mask(m, 9.0, centre=0.5)
+        self.assertAlmostEqual(v.ppu, 10.0)
+        self.assertAlmostEqual(v.feet, 100.0)
+        self.assertAlmostEqual(v.cx, 39.5, delta=0.6)
+        h, z = v.world(v.cx, 100)
+        self.assertAlmostEqual(float(h), 0.5, delta=0.1)
+        self.assertAlmostEqual(float(z), 0.0)
+
+    def test_recovers_any_quarter_turn_scale_and_offset(self):
+        world = l_part()
+        crop, org = self.crop_of(world, self.side)
+        for k in range(4):
+            c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][k]
+            turned = world @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]], float).T * 3.7 + [5, -2, 40]
+            out, rep = place.place_part(turned, crop, org, self.side)
+            self.assertTrue(rep["ok"], rep)
+            self.assertAlmostEqual(rep["iou"], 1.0, delta=0.15)
+            err = np.abs(out[:, 1:].mean(0) - world[:, 1:].mean(0))
+            self.assertLess(err.max(), 0.15, (k, err))                        # the L is back where it was in y and z
+            self.assertAlmostEqual(out[:, 0].mean(), 0.0, delta=0.1)          # centred on the trunk column
+
+    def test_mirrored_side_view(self):
+        view = place.View(10.0, 100.0, 50.0, 0.0, sign=-1)
+        world = l_part()
+        crop, org = self.crop_of(world, view)
+        out, rep = place.place_part(world * 2.0, crop, org, view)
+        self.assertLess(np.abs(out[:, 1:].mean(0) - world[:, 1:].mean(0)).max(), 0.15)
+
+    def test_width_from_the_front_view(self):
+        world = l_part()
+        crop, org = self.crop_of(world, self.side)
+        front = place.View(10.0, 100.0, 50.0, centre=0.0)
+        fm = np.zeros((120, 100), bool)
+        fm[:, 40:60] = True                                                   # 20 px = 2.0 units wide at every height
+        out, rep = place.place_part(world, crop, org, self.side, front, fm)
+        self.assertAlmostEqual(float(np.ptp(out[:, 0])), 2.0, delta=0.15)
+        plain, _ = place.place_part(world, crop, org, self.side)
+        self.assertAlmostEqual(float(np.ptp(plain[:, 0])), 1.0, delta=0.15)   # without a front view: the y/z scale
+
+    def test_a_crop_that_does_not_match_is_reported(self):
+        world = l_part()
+        org = (0, 0)
+        _, rep = place.place_part(world, np.eye(20, dtype=bool), org, self.side)   # a diagonal line is not an L
+        self.assertFalse(rep["ok"])
+
+    def test_side_sign_picks_the_way_the_monster_faces(self):
+        body = column(0.3, 3.0, 8000)
+        body = np.concatenate([body, body[:2000] * [1, 1, 0.3] + [0, -1.2, 0.6]])        # a snout toward -y
+        for s in (1, -1):
+            truth = place.View(10.0, 100.0, 50.0, 0.0, s)
+            col, row = truth.pixel(body[:, 1], body[:, 2])
+            m = np.zeros((110, 100), bool)
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    m[(row + dy).astype(int), (col + dx).astype(int)] = True
+            self.assertEqual(place.side_sign(m, 3.0, body).sign, s)
+
+
+if __name__ == "__main__":
+    unittest.main()
