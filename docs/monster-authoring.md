@@ -190,13 +190,14 @@ optional numbers in the monster config tune the feel: `"style": {"weight": 1, "s
 The route the [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill drives:
 
 1. **Brief.** `<work>/brief.md` holds `key: value` lines (`name`, `donor`, `size`, `project`, optional `unit`,
-   `body_material`, `canvas`, `anchor`, `palette`) and a free-text description, saved as UTF-8 without a byte-order
-   mark. The body comes only from the brief: which parts exist, how many, and which side carries what (one horn, one
+   `body_material`, `canvas`, `anchor`, `palette`) and a free-text description, saved as UTF-8 (a byte-order mark
+   is fine). The body comes only from the brief: which parts exist, how many, and which side carries what (one horn, one
    claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each image prompt and the part list
    of `refine.json`.
-2. **Run** `author run <work>` (see [the runner](#the-runner)). The runner's `image3d`, `texture`, `rig`, `clips`,
-   `export` and `integrate` phases are still stubs (#506): run each by hand from [the steps](#the-steps), then run
-   `author run` again.
+2. **Run** `author run <work>` (see [the runner](#the-runner)). Its phases from `image3d` to `integrate` run in order
+   with no hand step; write their inputs `image3d.json`, `refine.json` and
+   `texture.json` in `<work>` (formats in `phases.py`, `refine.py`, `texproj.py`). [The steps](#the-steps) stay for
+   running one step alone.
 3. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
    `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
@@ -210,7 +211,8 @@ The route the [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md
 6. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
    against the concept, then run again; a low score's notes go into the revision prompt.
 7. **Done.** HD and Legacy output for every mode; `author check` clean; QA gates and judge green; `author manifest`
-   written; the unit mapped (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod; every mode
+   written; the unit mapped (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the
+   `integrate` phase); every mode
    seen in game in HD and Legacy in a test slot ([testing](testing.md#who-runs-the-check), GH with the weak-hitting
    check character), `blz-log.txt` scanned for missing files; an independent review. Work folders, renders, generated
    images and meshes stay out of Git.
