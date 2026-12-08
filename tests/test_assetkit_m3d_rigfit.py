@@ -60,6 +60,14 @@ def capsule(a, b, r, m=24):
                      for q in np.linspace(0, 2 * np.pi, m, endpoint=False)])
 
 
+def skin(V, c, lm, j):
+    """Each vertex to its nearest weighted bone head; the jaw and tongue only in their region, as rig_bl.py leaves them."""
+    head, mouth = rigfit.mouth_region(V, lm, "axial_C"), rigfit.mouth_bones(c, lm)
+    wb = rigfit.weighted_bones(c, lm)
+    return [min((n for n in wb if h or n not in mouth), key=lambda n: np.linalg.norm(np.array(j[n]["head"]) - p))
+            for p, h in zip(V, head)]
+
+
 # Blender space (z up, facing -y), taller than the fixture rig, with a left arm only
 MESH = np.concatenate([capsule(*p) for p in [
     ((0, 0, 1.0), (0, 0, 1.45), .2), ((0, 0, 1.55), (0, -.02, 1.75), .11), ((0, 0, 1.78), (0, -.03, 1.9), .09),
@@ -135,8 +143,7 @@ class Gate(unittest.TestCase):
         c = rigfit.classify(BIPED)
         lm = rigfit.measure_landmarks(MESH, BIPED, c)
         j = rigfit.fit_joints(BIPED, c, lm, MESH)
-        nearest = lambda p: min(rigfit.weighted_bones(c, lm), key=lambda n: np.linalg.norm(np.array(j[n]["head"]) - p))
-        dom = [nearest(p) for p in MESH]
+        dom = skin(MESH, c, lm, j)
         g = rigfit.weight_gate(MESH, dom, c, lm, j)
         self.assertEqual(g["unweighted"], 0)
         self.assertTrue(g["pass"], g)
@@ -146,6 +153,20 @@ class Gate(unittest.TestCase):
         self.assertFalse(g["pass"])
         self.assertEqual(g["unweighted"], len(MESH))
         self.assertIn("no donor chain", g["error"])
+
+    def test_measured_drop_fails(self):
+        # a chain the fit dropped because another limb took its part (not one the spec lists as absent) fails the gate
+        c = rigfit.classify(BIPED)
+        lm = rigfit.measure_landmarks(MESH, BIPED, c)
+        j = rigfit.fit_joints(BIPED, c, lm, MESH)
+        dom = skin(MESH, c, lm, j)
+        self.assertTrue(rigfit.weight_gate(MESH, dom, c, lm, j)["pass"])
+        arm = {**lm["chains"]["arm_R"], "reason": "it ends on arm_L, which has more of the mesh", "dropped": True}
+        g = rigfit.weight_gate(MESH, dom, c, {**lm, "chains": {**lm["chains"], "arm_R": arm}}, j)
+        self.assertFalse(g["pass"])
+        self.assertIn("arm_R dropped: it ends on arm_L", g["error"])
+        self.assertIn("add `absent: arm` to the brief", g["error"])
+        self.assertNotIn("  ", g["error"])                       # one sentence, no runs of spaces
 
     def test_snap_only_weighted_capped_and_reported(self):
         c = rigfit.classify(WINGED)
@@ -236,7 +257,7 @@ class BodyParts(unittest.TestCase):
         j = rigfit.fit_joints(rig, c, lm, V)
         n = len(V) - len(shell)
         self.assertGreater((rigfit.regions(V, c, lm, j)[n:] == "axial_C").mean(), 0.9)
-        dom = [min(rigfit.weighted_bones(c, lm), key=lambda b: np.linalg.norm(np.array(j[b]["head"]) - p)) for p in V[:n]]
+        dom = skin(V, c, lm, j)[:n]
         self.assertFalse(rigfit.weight_gate(V, dom + ["L_Thigh"] * len(shell), c, lm, j)["pass"])
         self.assertTrue(rigfit.weight_gate(V, dom + ["pelvis"] * len(shell), c, lm, j)["pass"])
 
@@ -301,6 +322,31 @@ class BodyParts(unittest.TestCase):
         self.assertLess(abs(knee[1]), 0.09)                    # inside the straight leg, not out in front of it
         self.assertAlmostEqual(lm["chains"]["axial_C"]["tip"][0], lm["center_x"], delta=1e-9)   # central tip on the plane
 
+    def test_bent_limb_keeps_its_bend(self):
+        # a spider's leg: the knee rises high out to the side, far off the hip->foot line, on the donor and the mesh
+        bent = [("L_Thigh", "pelvis", (.12, 1.0, 0)), ("L_Calf", "L_Thigh", (.55, 1.3, 0)), ("L_Foot", "L_Calf", (.75, .1, 0)),
+                ("L_Toe_END", "L_Foot", (.75, .03, .15))]
+        rig = make_rig(BODY + bent + mirror(bent))
+        legs = [((.12, 0, 1.0), (.55, 0, 1.3), .07), ((.55, 0, 1.3), (.75, 0, .12), .07), ((.75, -.05, .06), (.76, -.2, .06), .05)]
+        legs += [((-a[0], a[1], a[2]), (-b[0], b[1], b[2]), r) for a, b, r in legs]
+        V = np.concatenate(TRUNK_LEGS[:3] + [capsule(*p) for p in legs])
+        c = rigfit.classify(rig)
+        j = rigfit.fit_joints(rig, c, rigfit.measure_landmarks(V, rig, c), V)
+        for n, x in (("L_Calf", .55), ("R_Calf", -.55)):
+            knee = np.array(j[n]["head"])
+            self.assertLess(np.linalg.norm(knee - (x, 0, 1.3)), 0.1, knee)   # at the mesh's knee, not pulled straight
+
+    def test_high_donor_knee_stays_out_of_a_shell(self):
+        # the donor's knee rises out to the side; the mesh's leg is straight under a wide shell: the knee stays on the leg
+        spider = [("L_Thigh", "pelvis", (.12, 1.0, 0)), ("L_Calf", "L_Thigh", (.4, 1.3, 0)), ("L_Foot", "L_Calf", (.15, .1, 0)),
+                  ("L_Toe_END", "L_Foot", (.15, .03, .15))]
+        rig = make_rig(BODY + spider + mirror(spider))
+        V = np.concatenate(TRUNK_LEGS + [capsule((.12, 0, 1.0), (.13, 0, .12), .09),
+                                         capsule((.12, -.05, .06), (.13, -.2, .06), .06), capsule((-.5, 0, 1.3), (.5, 0, 1.3), .15)])
+        c = rigfit.classify(rig)
+        j = rigfit.fit_joints(rig, c, rigfit.measure_landmarks(V, rig, c), V)
+        self.assertLess(j["L_Calf"]["head"][0], 0.3)           # over the leg, not out in the shell
+
     def test_mouth_hinge_without_a_head_is_a_clear_error(self):
         lm = {"center_x": 0.0, "chains": {"axial_C": {"root": [0, 0, 0], "tip": [0, 0, 5.0]}}}
         with self.assertRaisesRegex(ValueError, "no mesh beyond the neck"):
@@ -319,6 +365,36 @@ class Mouth(unittest.TestCase):
         self.assertLess(hinge[1], -0.05)                      # forward of the head's middle
         self.assertAlmostEqual(hinge[0], lm["center_x"], delta=0.01)
         self.assertTrue(np.allclose(j["jaw"]["head"], hinge))  # the jaw bone is at the landmark
+
+    def test_bones_under_the_jaw_move_with_it(self):
+        # a mandible under the jaw (no jaw word of its own) goes to the mouth with it, so the jaw keeps its own length
+        rig = make_rig(BODY + [("L_lower_mandible", "jaw", (.02, 1.74, .1))] + LEG + mirror(LEG))
+        c = rigfit.classify(rig)
+        V = np.concatenate([MESH, capsule((0, -0.05, 1.7), (0, -0.45, 1.7), 0.08)])
+        lm = rigfit.measure_landmarks(V, rig, c)
+        j = rigfit.fit_joints(rig, c, lm, V)
+        donor = lm["global"]["scale"] * np.linalg.norm([.02, -.01, .05])   # the donor's jaw -> mandible, scaled
+        self.assertLess(np.linalg.norm(np.array(j["jaw"]["tail"]) - j["jaw"]["head"]), 2 * donor)
+
+    def test_jaw_weights_only_the_head(self):
+        c = rigfit.classify(BIPED)
+        V = np.concatenate([MESH, capsule((0, -0.05, 1.7), (0, -0.45, 1.7), 0.08)])
+        lm = rigfit.measure_landmarks(V, BIPED, c)
+        j = rigfit.fit_joints(BIPED, c, lm, V)
+        dom = skin(V, c, lm, j)
+        g = rigfit.weight_gate(V, dom, c, lm, j)
+        self.assertTrue(g["pass"], g)
+        self.assertGreater(g["mouth"]["jaw"]["vertices"], 0)
+        self.assertEqual(g["mouth"]["jaw"]["outside"], 0)
+        chest = [i for i, p in enumerate(V) if abs(p[2] - 1.3) < 0.05 and dom[i] in ("spine_02", "chest")]
+        g = rigfit.weight_gate(V, ["jaw" if i in chest else d for i, d in enumerate(dom)], c, lm, j)
+        self.assertFalse(g["pass"])                                    # a jaw reaching down into the chest fails
+        self.assertEqual(g["mouth"]["jaw"]["outside"], len(chest))
+        self.assertIn("jaw weights %d vertices outside the head below the jaw hinge" % len(chest), g["error"])
+        top = [i for i, p in enumerate(V) if p[2] > 1.9 and dom[i] == "head"]
+        g = rigfit.weight_gate(V, ["jaw" if i in top else d for i, d in enumerate(dom)], c, lm, j)
+        self.assertEqual(g["mouth"]["jaw"]["outside"], len(top))       # nor up into the skull above its hinge
+        self.assertFalse(g["pass"])
 
 
 if __name__ == "__main__":

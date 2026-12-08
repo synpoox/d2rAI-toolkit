@@ -54,6 +54,7 @@ WEIGHTED_EXTRA = {"jaw", "tongue"}
 SNAP_EXTRA = {"eye", "eyeball"}   # extras pulled to the middle of the mesh around them
 MOUTH_EXTRA = {"jaw", "tongue"}   # extras moved as one to the mouth landmark
 SNAP_CAP = 0.05   # a weighted joint may move at most this share of the body height to get inside the mesh
+OWN_PART = 0.9   # a bent limb joint centres in all the mesh around it when at least this share of it is the limb's part
 
 
 def words(name):
@@ -345,11 +346,11 @@ def _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, abse
     chs = c["chains"]
     out = {}
     for i, ch in enumerate(chs):
-        g0, gt, L0, r = G0[i], GT[i], L0s[i], R[i]
+        g0, gt, L0, r = G0[i], GT[i], L0s[i], np.array(R[i], float)
         d0 = (gt - g0) / max(L0, 1e-9)
         tipm = mean_shift(T[i], V, 0.04 * H, 2)
-        if ch["side"] == "C":
-            tipm[0] = cx
+        if ch["side"] == "C":   # a central chain lies on the symmetry plane
+            tipm[0] = r[0] = cx
         length = float(np.linalg.norm(tipm - r))
         a = (tipm - r) / max(length, 1e-9)
         reason = drop.get(i) or ("the donor chain has no length" if L0 <= 0 else
@@ -385,13 +386,16 @@ def _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, abse
 
 # --- fit -------------------------------------------------------------------------------------------------------------
 
-def fit_joints(rig, c, lm, V, snap=None, moves=None):
+def fit_joints(rig, c, lm, V, snap=None, moves=None, _near_axis=False):
     """New head and tail for every donor bone. A chain's bones keep their place along the donor axis (fraction) and
     their offset from it, mapped onto the measured root->tip axis and centred in the mesh cross-section; absent chains
     and unclassified bones keep the donor's rest layout (global map); extras follow their chain. `snap(p)`, when given,
     returns p moved just inside the mesh; it is applied to the weighted bones only (cloth, chains and other extras stay
     where the fit put them) and `moves`, when given, receives each bone's move as a share of the body height."""
     V = np.asarray(V, float)
+    # a limb's joint centres in the mesh near its measured axis (a high donor knee must not sink into a shell), or in all
+    # the mesh around it when that is nearly all the limb's own part in a first, near-axis fit (a spider's knee stays bent)
+    part = None if _near_axis else regions(V, c, lm, fit_joints(rig, c, lm, V, _near_axis=True))
     bones, gm = rig["bones"], lm["global"]
     P = positions(rig)
     G = np.array([_g(p, gm) for p in P])
@@ -412,8 +416,7 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
         R = _rot(d0, a)
         sc = Lm / L0
         frame[ch["id"]] = (R, sc)
-        # a limb's joints centre only in mesh near its measured axis (a high donor knee must not sink into a shell)
-        own = np.ones(len(V), bool) if ch["role"] == "axial" else _seg_dist(V, r, tp) < 0.25 * Lm
+        near = np.ones(len(V), bool) if ch["role"] == "axial" else _seg_dist(V, r, tp) < 0.25 * Lm
         for k in mem:
             rel = G[k] - g0
             f = float(rel @ d0) / L0
@@ -421,18 +424,14 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
                 f = float(np.interp(f, [0, info["neck"][0], 1], [0, info["neck"][1], 1]))
             perp = R @ (rel - (rel @ d0) * d0) * sc
             p = r + f * Lm * a + perp
-            if k != mem[0]:   # centre across the axis: the mean of the mesh in a thin slab around the joint
-                for it in range(2):
-                    t = (V - p) @ a
-                    m = own & (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
-                    if m.sum() < 8 and it == 0:   # no mesh there: the limb is straighter than the donor's, use its axis
-                        p = r + f * Lm * a
-                        t = (V - p) @ a
-                        m = own & (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
-                    if m.sum() < 8:
-                        break
-                    q = V[m].mean(axis=0)
-                    p = p + (q - p) - ((q - p) @ a) * a
+            if k != mem[0]:   # centre across the axis
+                pn = _centre(V, p, r + f * Lm * a, a, Lm, near)[0]
+                if part is not None and ch["role"] != "axial":   # a bent limb: centred in all the mesh there when
+                    pb, m = _centre(V, p, r + f * Lm * a, a, Lm, np.ones(len(V), bool))   # that is nearly all its own part
+                    pn = pb if m.sum() >= 8 and (part[m] == ch["id"]).mean() >= OWN_PART else pn
+                p = pn
+            if ch["side"] == "C":   # on the symmetry plane: an asymmetric detail (a raised arm, one big leg) does not pull it
+                p[0] = lm["center_x"]
             N[k] = p
     idx = {b["name"]: k for k, b in enumerate(bones)}
     for k, b in enumerate(bones):
@@ -453,7 +452,13 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
             jaw = [k for k in mb if "jaw" in words(bones[k]["name"])]
             if jaw:
                 delta = mouth_hinge(V, lm, ch["id"]) - N[jaw[0]]
-                for k in mb:
+                sub, todo, kids = set(), list(mb), _children(bones)
+                while todo:   # with every bone under them (a mandible left behind would drag the jaw's tail away)
+                    k = todo.pop()
+                    if k not in sub:
+                        sub.add(k)
+                        todo += kids[k]
+                for k in sub:
                     N[k] = N[k] + delta
     if snap:
         wb = set(weighted_bones(c, lm))
@@ -479,21 +484,50 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
     return out
 
 
+def _centre(V, p, base, a, Lm, own):
+    """(p moved across the axis `a` to the mean of the `own` mesh in a thin slab around it, the slab's vertex mask). No
+    mesh there: from the axis point `base` instead (the limb is straighter than the donor's)."""
+    for it in range(2):
+        t = (V - p) @ a
+        m = own & (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
+        if m.sum() < 8 and it == 0:
+            p = base
+            t = (V - p) @ a
+            m = own & (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
+        if m.sum() < 8:
+            break
+        q = V[m].mean(axis=0)
+        p = p + (q - p) - ((q - p) @ a) * a
+    return p, m
+
+
 def mouth_hinge(V, lm, cid):
-    """Jaw hinge landmark of the axial chain `cid`: the head is the mesh beyond the neck (less a tenth of the chain, a snout hangs below it); its mouth is the forward-most
-    cluster (the monster faces -y), at that cluster's height along the chain (along z when the trunk lies forward); the hinge sits 40% of the way from the
-    head's centre to the mouth, on the symmetry plane."""
+    """Jaw hinge landmark of the axial chain `cid` (see _mouth)."""
+    return _mouth(V, lm, cid)[0]
+
+
+def mouth_region(V, lm, cid):
+    """Per vertex, whether the jaw and tongue may weight it: the head (head_mask) below the jaw hinge (along the height
+    _mouth uses). The skull above the hinge and the body below the head belong to the trunk."""
+    hinge, up, head = _mouth(V, lm, cid)
+    return head & ((np.asarray(V, float) - hinge) @ up <= 0)
+
+
+def _mouth(V, lm, cid):
+    """(jaw hinge, height direction, head mask) of the axial chain `cid`: the head is head_mask; its mouth is the
+    forward-most cluster (the monster faces -y), at that cluster's height along the chain (along z when the trunk lies
+    forward); the hinge sits 40% of the way from the head's centre to the mouth, on the symmetry plane."""
     V = np.asarray(V, float)
     e = lm["chains"][cid]
     r, a = np.array(e["root"]), np.array(e["tip"]) - np.array(e["root"])
-    L = float(np.linalg.norm(a))
-    a = a / L
+    a = a / float(np.linalg.norm(a))
     fwd = np.array([0.0, -1.0, 0.0])
     fwd, up = fwd - (fwd @ a) * a, a
     if np.linalg.norm(fwd) < 0.5:   # the trunk lies forward (a quadruped): height is the mesh's z, not the trunk axis
         fwd, up = np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, 1.0])
     fwd /= np.linalg.norm(fwd)
-    head = V[((V - r) @ a) > ((e["neck"][1] if "neck" in e else 0.85) - 0.1) * L]
+    hm = head_mask(V, lm, cid)
+    head = V[hm]
     if not len(head):
         raise ValueError("mouth_hinge: no mesh beyond the neck of %s, so no head to put the jaw in (the trunk's tip is "
                          "past the mesh: check the donor matches the body plan)" % cid)
@@ -501,7 +535,21 @@ def mouth_hinge(V, lm, cid):
     mouth = head[s >= s.max() - 0.1 * (s.max() - s.min())].mean(axis=0)
     ctr = head.mean(axis=0)
     ctr[0] = lm["center_x"]
-    return ctr + 0.4 * ((mouth - ctr) @ fwd) * fwd + ((mouth - ctr) @ up) * up
+    return ctr + 0.4 * ((mouth - ctr) @ fwd) * fwd + ((mouth - ctr) @ up) * up, up, hm
+
+
+def head_mask(V, lm, cid):
+    """Per vertex, whether it is in the head of the axial chain `cid`: the mesh beyond the neck, less a tenth of the
+    chain (a snout hangs below it)."""
+    e = lm["chains"][cid]
+    r, a = np.array(e["root"]), np.array(e["tip"]) - np.array(e["root"])
+    L = float(np.linalg.norm(a))
+    return ((np.asarray(V, float) - r) @ (a / L)) > ((e["neck"][1] if "neck" in e else 0.85) - 0.1) * L
+
+
+def mouth_bones(c, lm):
+    """The weighted jaw and tongue bones, with the axial chain each follows."""
+    return {n: c["bones"][n]["follows"] for n in weighted_bones(c, lm) if set(words(n)) & MOUTH_EXTRA}
 
 
 def weighted_bones(c, lm):
@@ -554,7 +602,8 @@ def weight_gate(V, dominant, c, lm, joints, moves=None):
     part's chain (jaw/tongue count for the axial chain), so a shell skinned to the legs fails. `absent` lists each chain
     left at rest and why (measure_landmarks); a `dropped` one (the mesh had a part for it that another chain took, and
     the spec does not list its role as absent) fails the gate. Passes when nothing is unweighted, the overall share is
-    at least 0.85, every present chain owns vertices with a share of at least 0.5, nothing is dropped and no snap
+    at least 0.85, every present chain owns vertices with a share of at least 0.5, nothing is dropped, no jaw or tongue
+    bone is dominant outside its region (`mouth`: per bone its vertices and those outside `mouth_region`) and no snap
     (`moves`, share of the body height each weighted joint moved to get inside the mesh) exceeds SNAP_CAP."""
     V = np.asarray(V, float)
     ids = [i for i, e in lm["chains"].items() if e["present"]]
@@ -576,9 +625,25 @@ def weight_gate(V, dominant, c, lm, joints, moves=None):
            "absent": {i: e.get("reason", "") for i, e in lm["chains"].items() if not e["present"]}}
     role = {ch["id"]: ch["role"] for ch in c["chains"]}
     dropped = sorted(i for i, e in lm["chains"].items() if e.get("dropped"))
+    err = []
     if dropped:
         ok = False
-        out["error"] = "; ".join("%s dropped: %s" % (i, lm["chains"][i]["reason"]) for i in dropped) +             ". If the monster has no such part, add `absent: %s` to the brief (rig_bl.py --absent); otherwise fix the "             "mesh so the part is there" % ", ".join(sorted({role[i] for i in dropped}))
+        err.append("; ".join("%s dropped: %s" % (i, lm["chains"][i]["reason"]) for i in dropped)
+                   + ". If the monster has no such part, add `absent: %s` to the brief (rig_bl.py --absent); otherwise "
+                     "fix the mesh so the part is there" % ", ".join(sorted({role[i] for i in dropped})))
+    mouth = {}   # the jaw and tongue weight the head below their hinge only (a jaw reaching into a shell or skull fails)
+    for n, cid in mouth_bones(c, lm).items():
+        m = np.array([d == n for d in dominant], bool)
+        mouth[n] = {"vertices": int(m.sum()), "outside": int((m & ~mouth_region(V, lm, cid)).sum())}
+    if mouth:
+        out["mouth"] = mouth
+        bad = sorted(n for n, x in mouth.items() if x["outside"])
+        if bad:
+            ok = False
+            err.append("%s weight%s %d vertices outside the head below the jaw hinge (rigfit.mouth_region)"
+                       % (", ".join(bad), "s" if len(bad) == 1 else "", sum(mouth[n]["outside"] for n in bad)))
+    if err:
+        out["error"] = "; ".join(err)
     if moves is not None:   # a joint the snap had to move far is a fit error, not something to hide
         big = {n: round(m, 4) for n, m in moves.items() if m > SNAP_CAP}
         out.update(snap_cap=SNAP_CAP, snaps={n: round(m, 4) for n, m in sorted(moves.items()) if m > 0},
