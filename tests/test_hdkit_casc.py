@@ -1,7 +1,8 @@
 """hdkit.view.casc: the on-demand CASC root with its capped LRU cache. A fake storage stands in for CascLib, so no game
 folder is needed: seed precedence, cache hits, missing names (including CascLib's empty answer), LRU eviction, the
-index rebuild, the lock wait that closes the storage, and the vfs wiring."""
+index rebuild, the lock wait that closes the storage, the vfs wiring, and that a slot lock blocks only its own folder."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -10,9 +11,11 @@ try:
 except ImportError as _e:
     raise unittest.SkipTest("hdkit needs numpy, Pillow and scipy (hdkit/requirements.txt): %s" % _e)
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
+from hdkit import site  # noqa: E402
 from hdkit.view import casc, vfs  # noqa: E402
 
 
@@ -160,6 +163,32 @@ class CascRootTest(unittest.TestCase):
                                        encoding="utf-8")
         self.assertEqual(casc.build_of_folder(g), "93847")
         self.assertEqual(casc.build_of_folder(Path(self.tmp.name) / "none"), "unknown")
+
+
+class SlotLockScope(unittest.TestCase):
+    """hdkit.toml [locks] maps a game folder to its lock: a held slot lock blocks CASC reads of that slot only (#462)."""
+
+    def _free(self, d, toml, folder):
+        cfg = Path(d) / "hdkit.toml"
+        cfg.write_text(toml, encoding="utf-8")
+        with mock.patch.dict(os.environ, {site.ENV_CONFIG: str(cfg)}), mock.patch.dict(site._cache, clear=True):
+            return site.game_dir_free(folder)
+
+    def test_lock_blocks_only_its_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            toml = '[locks]\n"slot-5" = "runs/game.lock.5"\n'
+            slot, main = str(Path(d) / "slot-5"), str(Path(d) / "main")
+            self.assertTrue(self._free(d, toml, slot))
+            (Path(d) / "runs" / "game.lock.5").mkdir(parents=True)
+            self.assertFalse(self._free(d, toml, slot))
+            self.assertFalse(self._free(d, toml, slot + os.sep))       # the same folder spelled differently
+            self.assertTrue(self._free(d, toml, main))                  # another folder reads on while slot 5 runs
+            self.assertTrue(self._free(d, "", slot))                    # no [locks]: nothing to wait for
+
+    def test_old_globs_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError):
+                self._free(d, '[locks]\nglobs = ["x/game.lock*"]\n', d)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ VIEW = (300, 340)   # the part of each 400 x 400 cut shown: feet at (150, 250) o
 
 def _args(asset, roots, out, mode, dir64, t, size, feet, rig, glow):
     argv = ["render", asset, "--dir64", str(int(dir64)), "--mode", mode, "--time", "%.4f" % t, "--size",
-            "%dx%d" % size, "--origin", "%g,%g" % feet, "--rig", rig, "--ss", "2", "--out", str(out), "--no-gate",
+            "%dx%d" % size, "--origin", "%g,%g" % feet, "--rig", rig, "--ss", "2", "--out", str(out),
             "--name", "signoff"]
     for r in roots:
         argv += ["--root", r]
@@ -34,10 +34,6 @@ def _args(asset, roots, out, mode, dir64, t, size, feet, rig, glow):
 
 def render_all(index, shots_dir, roots, asset, out, rig="game", glow=True, log=print) -> list:
     """index: rows of signoff_index.json; shots_dir holds their PNGs. Returns one result dict per row."""
-    from .. import gpugate
-    rd = gpugate.wait_free(every=30.0, most=900.0, log=log)     # waits while a slot run or a busy GPU/CPU holds it
-    if not rd.free:
-        raise SystemExit("GPU gate: %s" % rd.why)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     S, results = None, []
@@ -51,7 +47,6 @@ def render_all(index, shots_dir, roots, asset, out, rig="game", glow=True, log=p
         t = float(row["t_mode"]) if row["mode"] != "dd" else 0.0
         a = _args(asset, roots, d, row["mode"], row["dir64"], t, size, feet, rig, glow)
         if S is None:
-            a.no_gate = True
             S = cli.Session(a, log)
         S.a = a
         rep = cli.render_cmd(a, log, S=S)

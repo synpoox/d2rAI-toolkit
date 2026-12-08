@@ -76,16 +76,10 @@ class InsideRule(unittest.TestCase):
 
 def _gpu_free():
     import os
-    if os.environ.get("HDFX_GPU_TESTS") != "1":
-        return False
-    try:
-        from hdkit import gpugate
-        return gpugate.check().free
-    except Exception:  # noqa: BLE001
-        return False
+    return os.environ.get("HDFX_GPU_TESTS") == "1"
 
 
-@unittest.skipUnless(_gpu_free(), "GPU tests: set HDFX_GPU_TESTS=1 (and a free GPU gate)")
+@unittest.skipUnless(_gpu_free(), "GPU tests: set HDFX_GPU_TESTS=1")
 class TestGpu(unittest.TestCase):
     def test_ground_cube(self):
         """A box between the player's light and the ground: ground_vis channel 3 is dark behind the box, lit beside it

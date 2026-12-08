@@ -92,7 +92,7 @@ def _mcp_run(tools_dir, out_dir, roots, calls) -> list:
     env = {"HDKIT_FX_OUT": str(Path(out_dir) / "mcp-out"), "HDKIT_VIEW_ROOTS": os.pathsep.join(roots)}
     tr = asyncio.run(_mcp_calls(tools_dir, env, calls))
     for t in tr[1:]:
-        if not t["result"].get("ok", True) and not t["result"].get("refused"):
+        if not t["result"].get("ok", True):
             raise RuntimeError("MCP %s failed: %s" % (t["tool"], t["result"].get("error")))
     return tr
 
@@ -123,15 +123,14 @@ def mcp_recolour(logical: str, rgb, out_dir, tools_dir, roots=("casc",)) -> dict
             "export_missing": ex.get("missing"), "transcript": tr}
 
 
-def mcp_renders(logical: str, session, out_dir, tools_dir, roots=("casc",), t: float = 3.0, size: str = "640x480",
-                wait_s: float = 900.0) -> list:
+def mcp_renders(logical: str, session, out_dir, tools_dir, roots=("casc",), t: float = 3.0, size: str = "640x480") -> list:
     """fx_render through the stdio MCP server: the effect as it is in the game files, then the edit session, at effect time
-    `t`, alone on the background (the viewer's check of an edit before any game run). Waits up to `wait_s` for the GPU gate.
-    Returns [before PNG path, after PNG path] (None where the gate stayed busy)."""
+    `t`, alone on the background (the viewer's check of an edit before any game run).
+    Returns [before PNG path, after PNG path] (None where a render wrote no file)."""
     out_dir = Path(out_dir)
     roots = list(roots)
     calls = [lambda tr, p=p, name=name: ("fx_render", {"path": p, "roots": roots, "t": t, "size": size,
-                                                       "out": str(out_dir / name), "wait_s": wait_s})
+                                                       "out": str(out_dir / name)})
              for p, name in ((logical, "render-before"), (str(session), "render-after"))]
     tr = _mcp_run(tools_dir, out_dir, roots, calls)
     (out_dir / "mcp-renders.json").write_text(json.dumps(tr, indent=1, default=str), encoding="utf-8")

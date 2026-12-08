@@ -18,7 +18,7 @@ import numpy as np
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from hdkit import gpugate, store  # noqa: E402
+from hdkit import store  # noqa: E402
 from hdkit.view import assets, camera, cli, compare, vfs  # noqa: E402
 
 try:
@@ -185,9 +185,6 @@ class CameraAndCli(unittest.TestCase):
     def test_info_and_compare_cmd(self):
         cam = cli.info_cmd(cli.build_parser().parse_args(["camera", "--height", "900"]))
         self.assertAlmostEqual(cam["px_per_unit"], 16.9715, places=3)
-        with mock.patch.object(gpugate, "read_counters", lambda: (1.0, "3D", 5.0)), \
-                mock.patch.dict(os.environ, {"HDKIT_LOCK_GLOBS": "Z:/no/such/lock*"}):
-            self.assertTrue(cli.info_cmd(cli.build_parser().parse_args(["gate"]))["free"])
         shot, twin, render, _ = scene_pair()
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)
@@ -225,17 +222,6 @@ class McpServer(unittest.TestCase):
                          ["render", "u.json", "--root", "a=1", "--root", "b=2", "--no-glow", "--ss", "4", "--dir64", "3,5"])
         with self.assertRaises(ValueError):
             self.m.parse(["render"])
-
-    def test_gpu_refused_politely(self):
-        busy = gpugate.Reading(locks=["game.lock.2"], why="lock held: game.lock.2")
-        with mock.patch.dict(self.m._STATE, {"renderer": None, "sessions": {}}), \
-                mock.patch.object(self.m.gpugate, "check", lambda *a, **k: busy):
-            for tool in ("view_render", "view_sheet", "view_turntable"):
-                res, imgs = _call(self.srv, tool, {"asset": "hd/x.json", "roots": ["a=."]})
-                self.assertTrue(res["refused"])
-                self.assertIn("game.lock.2", res["why"])
-                self.assertEqual(imgs, [])
-            self.assertIsNone(self.m._STATE["renderer"])     # no GPU device was even opened
 
     def test_data_tools(self):
         with tempfile.TemporaryDirectory() as d:
@@ -285,9 +271,7 @@ class McpGpu(unittest.TestCase):
             img[8:46, 6:26] = (200, 120, 40, 255)
             Image.fromarray(img).save(fr / "nu" / ("d%d_f00.png" % scene.CLOCKWISE_8[0]))
             srv = mcp_server.build()
-            free = gpugate.Reading(free=True, why="free")
-            with mock.patch.object(mcp_server.gpugate, "check", lambda *a, **k: free), \
-                    mock.patch.dict(os.environ, {"HDKIT_VIEW_OUT": str(Path(d) / "out")}):
+            with mock.patch.dict(os.environ, {"HDKIT_VIEW_OUT": str(Path(d) / "out")}):
                 res, imgs = _call(srv, "view_render", {"asset": "card:%s" % fr, "mode": "nu", "size": "96x96",
                                                        "ss": 1, "bg": "#000000"})
             self.assertNotIn("refused", res)

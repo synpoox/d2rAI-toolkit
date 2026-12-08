@@ -5,7 +5,7 @@
   python -m hdkit.monster3d author index  --monster <monster.json> <stage dir> <model_lod_desc.bin>
   python -m hdkit.monster3d author legacy --monster <monster.json> <render dir> <data dir>
   python -m hdkit.monster3d author check  --monster <monster.json> <stage dir> <data dir>
-  python -m hdkit.monster3d author sheet  --monster <monster.json> <stage dir> <data dir> <out.png> [--modes A1,DT] [--no-gate]
+  python -m hdkit.monster3d author sheet  --monster <monster.json> <stage dir> <data dir> <out.png> [--modes A1,DT]
   python -m hdkit.monster3d author manifest --monster <monster.json> <master.blend> <export dir> <stage dir> <data dir> <out.json>
 
 Unlike the sprite-fitting route (docs/monster-sprite-to-3d.md) nothing is fitted to an old sprite: the mesh, rig and
@@ -440,8 +440,6 @@ def cmd_sheet(a):
             vdir = Path(tmp) / mode
             cmd = [sys.executable, "-m", "hdkit.view", "render", "data/%s" % common.UNIT_JSON, "--root", str(stage / "overlay"),
                    "--facings", "8", "--clip", mm["clip"], "--time", "%.4f" % (f / fps), "--out", str(vdir)]
-            if "--no-gate" in a:
-                cmd.append("--no-gate")
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
             d = dcc.decode((data / "global/monsters" / token / comp / ("%s%s%s%s%s.dcc" % (token, comp, style, mode.lower(), wc))).read_bytes())
             hd_row, lg_row = [], []

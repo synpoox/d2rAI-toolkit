@@ -150,13 +150,8 @@ def step_to(sm, ch, i, age, h=0.02):
 
 
 def run(a, log=print) -> dict:
-    from .. import gpugate
     from ..fx import render as fxr_mod, rspec
     from . import fxcli, gpu, rig
-    if not a.no_gate:
-        rd = gpugate.check()
-        if not rd.free:
-            raise SystemExit("GPU gate: %s (use --no-gate to override)" % rd.why)
     fs = vfs.Layered(vfs.parse_roots(a.root))
     drv, unit, info = build(a, fs)
     R = gpu.Renderer(msaa=a.msaa, aniso=a.aniso)

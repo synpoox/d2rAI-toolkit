@@ -1,5 +1,5 @@
 """AlphaMask.AtlasAlphaOnly and Atlas.Flipbook (lane r3-atlasalpha): the game's atlas VS #352 / PS #3746 / #3647 rules
-(docs/hdfx-shaders.md 4.1, 4.2). CPU parts always; the GPU check with HDFX_GPU_TESTS=1 (pass hdkit.gpugate first)."""
+(docs/hdfx-shaders.md 4.1, 4.2). CPU parts always; the GPU check with HDFX_GPU_TESTS=1."""
 import os
 import sys
 import unittest

@@ -1,5 +1,5 @@
 """hdkit.view tone path of the game's LUT build (tone.lut_chain, value_curve, bloom), the rig's `lut` tone and its options
-(env tint, ambient tint, bloom, value curve), compare's fair mask block, and gpugate's call-time counters. No GPU needed."""
+(env tint, ambient tint, bloom, value curve), and compare's fair mask block. No GPU needed."""
 import json
 import sys
 import tempfile
@@ -9,13 +9,11 @@ try:
 except ImportError as _e:
     raise unittest.SkipTest("hdkit needs numpy, Pillow and scipy (hdkit/requirements.txt): %s" % _e)
 from pathlib import Path
-from unittest import mock
 
 import numpy as np
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from hdkit import gpugate  # noqa: E402
 from hdkit.view import compare, rig, tone  # noqa: E402
 
 VIS = {"entities": [
@@ -114,16 +112,6 @@ class FairMask(unittest.TestCase):
         self.assertGreater(f["iou"], 0.95)
         self.assertAlmostEqual(f["p50"]["ratio"], 1.0, places=2)
         self.assertLess(f["ring"]["dist"], 1.0)
-
-
-class GateCounters(unittest.TestCase):
-    def test_patched_read_counters_is_used(self):
-        with mock.patch.object(gpugate, "read_counters", lambda: (1.0, "3D", 5.0)):
-            rd = gpugate.check(["Z:/no/such/lock*"])
-        self.assertTrue(rd.free)
-        self.assertEqual(rd.gpu, 1.0)
-        with mock.patch.object(gpugate, "read_counters", lambda: (90.0, "3D", 5.0)):
-            self.assertFalse(gpugate.check(["Z:/no/such/lock*"]).free)
 
 
 if __name__ == "__main__":

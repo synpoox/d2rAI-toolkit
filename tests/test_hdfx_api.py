@@ -447,7 +447,7 @@ class FakeLanes(Base):
                 "render": mock.Mock(FxRenderer=Fxr, camera_from_spec=lambda spec, size, st: calls.append(("cam", spec)) or "cam",
                                     spec=["FxRenderer", "camera_from_spec"])}
         real = api.lane
-        for target, new in ((api, {"lane": lambda n: mods[n] if n in mods else real(n), "gate": lambda w=0.0: None,
+        for target, new in ((api, {"lane": lambda n: mods[n] if n in mods else real(n),
                                    "gpu_renderer": lambda: "gpu", "_unit": lambda fs, spec: FakeUnit()}),):
             for k, v in new.items():
                 p = mock.patch.object(target, k, v)
@@ -499,12 +499,6 @@ class FakeLanes(Base):
         self.err("fx_render", "bad_args", path=LOGICAL, roots=self.roots, clip={"t0": 3, "t1": 1})
         self.err("fx_render", "bad_args", path=LOGICAL, roots=self.roots, bg="red")
 
-    def test_gpu_gate_refuses(self):
-        refusal = {"ok": False, "refused": True, "why": "lock held: game.lock.2"}
-        with mock.patch.object(api, "gate", lambda w=0.0: refusal):
-            r = api.call("fx_render", path=LOGICAL, roots=self.roots)
-        self.assertEqual((r["refused"], r["why"]), (True, "lock held: game.lock.2"))
-        self.assertNotIn(("fxr", "gpu"), self.calls)                     # no GPU device was asked for
 
 
 class Seams(Base):
@@ -643,11 +637,11 @@ class McpWrappers(Base):
         r, _ = self.call("fx_edit", {"path": LOGICAL, "roots": self.roots, "ops": [{"op": "zap"}]})
         self.assertEqual((r["ok"], r["error"]["code"]), (False, "edit_failed"))
         r, imgs = self.call("fx_render", {"path": LOGICAL, "roots": self.roots})
-        if r["ok"]:                     # renderer merged and the gate free: a picture comes back (at most one inline)
+        if r["ok"]:                     # renderer merged: a picture comes back (at most one inline)
             self.assertLessEqual(len(imgs), 1)
-        else:                           # gate busy, no GPU, or a lane missing
+        else:                           # no GPU, or a lane missing
             self.assertEqual(imgs, [])
-            self.assertTrue(r.get("refused") or r["error"]["code"] in ("not_implemented", "render_failed"), r)
+            self.assertIn(r["error"]["code"], ("not_implemented", "render_failed"), r)
 
     def test_render_shares_the_gpu_device(self):
         self.assertIs(api.GPU_PROVIDER, self.m._gpu_renderer)

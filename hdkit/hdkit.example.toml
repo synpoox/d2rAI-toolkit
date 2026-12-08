@@ -17,9 +17,10 @@ casc_seeds = []                  # folders with game files you extracted earlier
 casclib = ""                     # CascLib.dll / libcasc.so; default modkit's (MODKIT_CASCLIB, build/CascLib)
 
 [locks]
-# Lock files that mean "a game run is in progress": GPU jobs and CASC reads wait while one exists.
-# With the testing tools this is the slot lock folder, e.g. "~/modkit-runs/locks/game.lock*".
-globs = []
+# A game folder = the lock a test run holds while it uses that folder. A CASC read of a folder waits only while that
+# folder's own lock exists; other slots' locks and renders never wait. With the testing tools: the slot folder and
+# <runs.dir>/game.lock.<slot>, e.g.
+# "D:/d2r-slots/slot-2" = "~/modkit-runs/game.lock.2"
 
 [mod]
 classic = ""                     # your mod's classic files: a folder with data/global/tiles and data/global/excel

@@ -98,7 +98,7 @@ def _work_data(work):
 
 def render_hd(name: str, cells: str | None = None, scale: float = 1.0, layers: str | None = None, source: str = "auto",
               work: str | None = None, out: str | None = None, png: str | None = None, preset: str | None = None,
-              roots=None, el=None, az=None, rig: str = "vis", ss: int = 1, gate: bool = True, rise: int | None = None,
+              roots=None, el=None, az=None, rig: str = "vis", ss: int = 1, rise: int | None = None,
               grid: bool = False, log=None, _return_image=False, pass_name: str = "lit", player=None, msaa: int = 1) -> dict:
     """pass_name: lit, albedo, normal, ... (hd.render); player: (cell x, y) of a player's light, else none;
     msaa: 1 (default, no anti-aliasing, as the game draws) or 4."""
@@ -108,7 +108,7 @@ def render_hd(name: str, cells: str | None = None, scale: float = 1.0, layers: s
     lay = hd.parse_layers(layers)
     if grid:
         lay.add("grid")
-    img, info = hd.render(src, fr, lay, preset, roots, _work_data(work), el, az, rig, ss, gate, log, pass_name=pass_name,
+    img, info = hd.render(src, fr, lay, preset, roots, _work_data(work), el, az, rig, ss, log, pass_name=pass_name,
                           player=player, msaa=msaa)
     view = "" if el is None and az is None else "_el%g_az%g" % (el if el is not None else 30, az if az is not None else 45)
     p = Path(png) if png else out_dir(src, out) / ("hd_%s%s%s.png" % (tag_of(cells, scale), view, "_work" if work else ""))

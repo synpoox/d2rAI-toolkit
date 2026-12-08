@@ -28,7 +28,7 @@ lang, `coverage` = lane survey). Until then the tools run on `hdkit.formats.hd_p
   `<root>/edit/<name>_<hash of the source path>` so the same effect always lands in the same working copy.
 - **Answers.** `{"ok": true, ...}`. Errors: `{"ok": false, "error": {"code", "message", ...}}` with `code` one of
   `bad_args`, `not_found`, `parse_error`, `edit_failed` (`op_index` says which op; nothing was changed),
-  `validation_failed`, `not_implemented` (`needs`: `"lane format"`), `refused` (GPU gate: see `fx_render`). Over MCP the
+  `validation_failed`, `not_implemented` (`needs`: `"lane format"`). Over MCP the
   same dict is the tool result (never a transport error), so an agent can read `code` and `needs`.
 - **Script ids.** A script is a `CCompilerBlobCache` object, named by its object number **as the listing prints it
   (1-based, `; ... object 42`)**; `fx_inspect` and `fx_script_read` list them.
@@ -251,9 +251,7 @@ Example: read script 14, change the constant in line `.const 3 f 0.5 ...` to `0.
 ## fx_render: still, clip, in context
 
 Draws the working copy (or any effect) with the simulator and renderer: `sim.Sim` steps the effect, `render.FxRenderer`
-draws it into the viewer's pass. GPU: the call passes `hdkit.gpugate` first and answers `{"ok": false, "refused": true,
-"why": ..., "gate": {...}}` while a game-slot run holds its lock or the GPU/CPU is busy (`wait_s` waits that long). A still
-is drawn at the first simulation frame (steps of 1/25 s, or 1/`fps` of a clip) at or after `t`. Needs lanes format, vm and
+draws it into the viewer's pass. A still is drawn at the first simulation frame (steps of 1/25 s, or 1/`fps` of a clip) at or after `t`. Needs lanes format, vm and
 render (`not_implemented` until they land); the context lane has landed.
 
 - `t`: seconds for a still. `clip`: `{"t0": 0, "t1": 3, "fps": 25}` for an animation; `format` `png` (a still, or the frames
@@ -285,7 +283,7 @@ render (`not_implemented` until they land); the context lane has landed.
   "format": {"enum": ["png", "gif", "apng", "mp4"], "default": "png"},
   "seed": {"type": "integer", "default": 0}, "attrs": {"type": ["object", "null"]},
   "bg": {"type": "string", "default": "#101014"}, "out": {"type": ["string", "null"], "default": null},
-  "roots": {"type": ["array", "null"], "items": {"type": "string"}}, "wait_s": {"type": "number", "default": 0}}}
+  "roots": {"type": ["array", "null"], "items": {"type": "string"}}}}
 ```
 ```json output
 {"type": "object", "required": ["ok"], "properties": {"ok": {"type": "boolean"},
@@ -293,8 +291,7 @@ render (`not_implemented` until they land); the context lane has landed.
   "format": {"type": "string"}, "frames": {"type": "integer"}, "size": {"type": "array", "items": {"type": "integer"}},
   "t": {"type": "array", "items": {"type": "number"}, "description": "times drawn"},
   "camera": {"type": "object"}, "context": {"type": ["object", "null"]},
-  "stats": {"type": "object", "description": "particles per layer, stub_calls from the simulator"},
-  "refused": {"type": "boolean"}, "why": {"type": "string"}}}
+  "stats": {"type": "object", "description": "particles per layer, stub_calls from the simulator"}}}
 ```
 Example: `fx_render(path=<session out>, clip={"t0": 0, "t1": 4, "fps": 25}, format="gif", size="480x360",
 context={"kind": "bone", "unit": "hd/character/enemy/mephisto.json", "bone": "root"})`.
@@ -424,8 +421,7 @@ Script ids are 1-based object numbers; `hd_cbvm.Script.obj` is 0-based (the api 
 
 JSON answers never carry NaN or Infinity (they become `null`: real turbulence samplers hold NaN words). Safety: the server binds 127.0.0.1; a request is refused (403) when its `Host` is not `127.0.0.1`/`localhost` (DNS
 rebinding) or its `Origin` header names another origin; `roots` and `mod_dir` are the caller's arguments, so run the
-server only on a machine you trust. Tools run one at a time (one lock, like the MCP server). The GPU tools use the same
-gate and answer `refused` the same way.
+server only on a machine you trust. Tools run one at a time (one lock, like the MCP server).
 
 ## Environment
 

@@ -31,7 +31,6 @@ import json
 import os
 import re
 import struct
-import sys
 import threading
 import typing
 from pathlib import Path
@@ -678,18 +677,6 @@ def fx_script_write(path: str, script: int, source: str, language: str = "auto",
 
 
 # ---------------------------------------------------------------------------------------------------- render
-def gate(wait_s: float = 0.0) -> dict | None:
-    """None when a GPU job may run; else the polite refusal (hdkit.gpugate)."""
-    from hdkit import gpugate
-    rd = gpugate.check() if wait_s <= 0 else gpugate.wait_free(every=min(15.0, wait_s), most=wait_s,
-                                                                 log=lambda *a: print(*a, file=sys.stderr))
-    if rd.free:
-        return None
-    return {"ok": False, "refused": True, "why": rd.why, "gate": rd.as_dict(),
-            "advice": "GPU jobs wait while a game-slot run holds its lock or the GPU/CPU is busy; ask again later "
-                      "(or pass wait_s)"}
-
-
 def gpu_renderer():
     if GPU_PROVIDER is not None:
         return GPU_PROVIDER()
@@ -874,9 +861,9 @@ def write_frames(frames: list, out: Path, name: str, fmt: str, fps: float, bg) -
 
 def fx_render(path: str, t: float = 1.0, clip: dict | None = None, cam: dict | None = None, context: dict | None = None,
               size: str = "640x480", format: str = "png", seed: int = 0, attrs: dict | None = None,
-              bg: str = "#101014", out: str | None = None, roots: list[str] | None = None, wait_s: float = 0.0) -> dict:
+              bg: str = "#101014", out: str | None = None, roots: list[str] | None = None) -> dict:
     """Draw an effect: a still at `t`, or a clip (`{"t0", "t1", "fps"}`) as numbered PNGs, GIF, APNG or MP4; alone or in a
-    context (a unit's bone, a missile, a skill cast, a map scene). GPU: passes hdkit.gpugate first."""
+    context (a unit's bone, a missile, a skill cast, a map scene)."""
     w, h = parse_size(size)
     bgc = parse_colour(bg)
     times, fps = _times(t, clip)
@@ -888,9 +875,6 @@ def fx_render(path: str, t: float = 1.0, clip: dict | None = None, cam: dict | N
     attrs = color_variant_attrs(attrs)
     gm, sm, rm = need("graph", "rendering"), need("sim", "rendering"), need("render", "rendering")
     cm = need("context", "context %s" % context["kind"]) if context else lane("context")
-    refusal = gate(wait_s)
-    if refusal:
-        return refusal
     fs = make_fs(roots)
     effect = gm.load(src.data, vfs=fs)
     effect.data = src.data                      # the Sim runs the file's scripts (lane vm)

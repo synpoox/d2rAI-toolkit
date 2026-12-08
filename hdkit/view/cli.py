@@ -12,7 +12,6 @@ Commands:
   camera [--height 900 --zoom 1]      the game camera as numbers (JSON)
   compare <render.png> <shot.png> --shot-feet x,y (--twin <shot without the unit> | --mask <png|npy>) [--exclude ...]
                       silhouette IoU (at the feet and at the best shift), luma p50s, cap colour (hdkit.view.compare)
-  gate                may a GPU job run now (slot locks, GPU and CPU load)
   fx <effect> [--unit <unit json>] --t 1 [--frames N]   a PopcornFX effect drawn alone or on a unit (hdkit.view.fxcli);
                       fx [--port 8766] without an effect starts the web editor (hdkit.view.fxeditor)
   map <command> ...   the map viewer: classic / HD map renders, side-by-side sheets, cell info, working-copy edits
@@ -104,7 +103,6 @@ def add_common(r):
     r.add_argument("--origin", default=None)
     r.add_argument("--tile", type=int, default=None)
     r.add_argument("--lod", type=int, default=0)
-    r.add_argument("--no-gate", action="store_true", help="skip the GPU/slot-lock gate")
     r.add_argument("--out", default="hdview-out")
     r.add_argument("--name", default=None)
     r.add_argument("--store-min-mb", type=float, default=None,
@@ -160,7 +158,6 @@ def build_parser():
     cp.add_argument("--reach", type=int, default=10)
     cp.add_argument("--panel", default=None, help="write the comparison panel PNG here")
     cp.add_argument("--out", default=None, help="write the JSON here")
-    sub.add_parser("gate", help="may a GPU job run now (JSON; exit 1 = busy)")
     from . import export_web
     export_web.add_parsers(sub, add_common)
     return ap
@@ -187,11 +184,6 @@ class Session:
 
     def __init__(self, a, log=print, R=None):
         from . import gpu, rig
-        if not a.no_gate:
-            from .. import gpugate
-            rd = gpugate.check()
-            if not rd.free:
-                raise SystemExit("GPU gate: %s (use --no-gate to override)" % rd.why)
         self.a, self.log = a, log
         self.R = R or gpu.Renderer(msaa=a.msaa, aniso=a.aniso)
         self.rig_mod = rig
@@ -486,16 +478,13 @@ def compare_cmd(a, log=print) -> dict:
 
 
 def info_cmd(a) -> dict:
-    """ls, resolve, camera, gate: the JSON the command prints."""
+    """ls, resolve, camera: the JSON the command prints."""
     from . import assets
     if a.cmd == "ls":
         return assets.listing(vfs.Layered(vfs.parse_roots(a.root)), a.kind, a.pattern, a.asset, a.limit, a.lod)
     if a.cmd == "resolve":
         return assets.resolve(vfs.Layered(vfs.parse_roots(a.root)), a.path)
-    if a.cmd == "camera":
-        return camera.facts(a.height, a.zoom)
-    from .. import gpugate
-    return gpugate.check().as_dict()
+    return camera.facts(a.height, a.zoom)
 
 
 def main(argv=None) -> int:
@@ -510,10 +499,9 @@ def main(argv=None) -> int:
         from . import fxeditor
         return fxeditor.main(argv[1:])
     a = build_parser().parse_args(argv)
-    if a.cmd in ("ls", "resolve", "camera", "gate"):
-        r = info_cmd(a)
-        print(json.dumps(r, indent=1, default=str))
-        return 0 if a.cmd != "gate" or r["free"] else 1
+    if a.cmd in ("ls", "resolve", "camera"):
+        print(json.dumps(info_cmd(a), indent=1, default=str))
+        return 0
     if a.cmd == "compare":
         print(json.dumps(compare_cmd(a), indent=1, default=str))
         return 0

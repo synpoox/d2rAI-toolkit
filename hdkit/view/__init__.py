@@ -12,7 +12,7 @@
   sheets.py   contact sheets, GIF/APNG turntables, the file watcher of `watch`
   assets.py   what the roots hold: units, models, a unit's clips; which root answers a path
   compare.py  a render against a game capture: unit mask from a twin shot, IoU with shift, luma, cap colour
-  cli.py      the command line: render, sheet, turntable, watch, rig, ls, resolve, camera, compare, gate
+  cli.py      the command line: render, sheet, turntable, watch, rig, ls, resolve, camera, compare
   mcp_server.py   the same commands as a local stdio MCP server (needs the `mcp` package; nothing else imports it)
 Large outputs can move into a content store by hash (hdkit/store.py, `--store-min-mb`).
 """

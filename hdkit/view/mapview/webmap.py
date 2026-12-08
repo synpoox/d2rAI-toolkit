@@ -13,7 +13,7 @@ Read-only GET API (renders are written below <work>/mapview/<map>/ and cached th
   /rounds/<round>/<map>/<file>                      one picture (only below ROUNDS)
 ROUNDS: env HDKIT_ROUNDS, else [paths] rounds of hdkit.toml (default <work>/rounds). A round folder holds one folder per map (or per crop); its
 pictures are shown side by side in file-name order, all the same size, with one pan/zoom for all of them.
-Renders run one at a time (one lock); the HD ones use the GPU (no GPU gate from the page: a person is waiting on it).
+Renders run one at a time (one lock); the HD ones use the GPU.
 """
 from __future__ import annotations
 
@@ -159,9 +159,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if kind == "classic":
                     api.render_classic(name, cells, scale, layers, source, work, png=str(png))
                 elif kind == "hd":
-                    api.render_hd(name, cells, scale, layers, source, work, png=str(png), gate=False)
+                    api.render_hd(name, cells, scale, layers, source, work, png=str(png))
                 elif kind == "sheet":
-                    api.render_sheet(name, cells, scale, layers, None, source, work, png=str(png), gate=False)
+                    api.render_sheet(name, cells, scale, layers, None, source, work, png=str(png))
                 else:
                     return self._json({"error": "kind: classic, hd or sheet"}, 400)
         if q.get("as") == "json":

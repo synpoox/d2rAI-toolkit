@@ -473,7 +473,6 @@ const Preview = {
   // swap this for a live WebGPU canvas later; `r` is the fx_render answer ({files: [png]})
   show(r, ms) {
     const f = (r.files || [])[0];
-    if (r.refused) return this.note("render refused: " + (r.why || "GPU busy"));
     if (f) { $("pv").style.display = ""; $("pv").src = fileUrl(f) + "&v=" + (++this.n); this.note(""); }
     $("pvStat").textContent = `${Math.round(ms)} ms`; $("pvinfo").textContent = `t=${S.t.toFixed(2)} s  seed ${S.seed}` + (r.stats ? "  " + Object.entries(r.stats).slice(0, 3).map(([k, v]) => k + "=" + JSON.stringify(v)).join(" ") : "");
   },

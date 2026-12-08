@@ -2,7 +2,7 @@
 
 hdkit's modules ask this module (through `adapter()`) where things are: the game folder whose CASC storage is read, the
 CASC cache, the art store for large outputs, the work folder for renders, the mod's classic files and built data, and
-which lock files mean "a game run is in progress, keep the GPU and the game folder free".
+and which lock file means "a game run is using this game folder, do not read its CASC storage now".
 
 Where the config is looked for:
   1. the environment variable HDKIT_CONFIG (a .toml or .json file)
@@ -12,7 +12,7 @@ Copy `hdkit/hdkit.example.toml` to `hdkit.toml` and edit it. Relative paths are 
 $ENV / %ENV% are expanded.
 
 A project that wants its own rules can still put a module `hdkit_site` on sys.path: `adapter()` returns it instead of this
-module, and it must offer the same functions (store_root, lock_globs, signoff_settings, casc_game_dir, casc_cache_dir,
+module, and it must offer the same functions (store_root, signoff_settings, casc_game_dir, casc_cache_dir,
 casc_cache_gb, casc_seeds, casc_opener, game_dir_free; optional: work_root, mod_classic, d2r_extract, mod_data,
 preset_subdir, rounds_dir, forbidden_roots).
 
@@ -44,9 +44,7 @@ DEFAULTS: dict = {
         "casc_seeds": [],           # read-only folders with game files extracted earlier (looked at before CASC)
         "casclib": "",              # CascLib library (CascLib.dll / libcasc.so); default: modkit's (MODKIT_CASCLIB)
     },
-    "locks": {
-        "globs": [],                # lock files that mean a game run holds the GPU / the game folder, e.g. ".../game.lock*"
-    },
+    "locks": {},                    # game folder -> the lock file (or glob) a test run holds while it uses that folder
     "mod": {
         "classic": "",              # the mod's classic files: a folder holding data/global/tiles and data/global/excel
         "data": "",                 # the built mod's data folder (holding hd/...), e.g. <project>/out/data
@@ -181,14 +179,19 @@ def writable_path(path, roots=()) -> Path:
     return resolved
 
 
-# ---- locks and the GPU gate ----------------------------------------------------------------------------------------------
+# ---- slot locks ----------------------------------------------------------------------------------------------------------
 
-def lock_globs() -> list:
-    return [_path(g) for g in load()["locks"]["globs"] if g]
+def _same_dir(a, b) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
-def locks_held() -> list:
-    return [p for g in lock_globs() for p in glob.glob(g)]
+def locks_of(game_dir) -> list:
+    """The held locks of this game folder: [locks] maps a folder to its lock, and other folders' locks do not count."""
+    locks = load()["locks"]
+    if "globs" in locks:
+        raise RuntimeError("hdkit.toml [locks] globs was removed: map each game folder to its own lock, "
+                           'e.g. "D:/d2r-slots/slot-5" = "~/modkit-runs/game.lock.5" (see hdkit/hdkit.example.toml)')
+    return [p for d, g in locks.items() if g and _same_dir(_path(d), game_dir) for p in glob.glob(_path(g))]
 
 
 # ---- in-game sign-off ----------------------------------------------------------------------------------------------------
@@ -234,5 +237,5 @@ def casc_opener(game_dir):
 
 
 def game_dir_free(game_dir) -> bool:
-    """No run holds the game folder: none of the configured lock files exists."""
-    return not locks_held()
+    """No run holds this game folder: its own lock file does not exist."""
+    return not locks_of(game_dir)

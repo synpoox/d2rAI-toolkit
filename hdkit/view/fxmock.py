@@ -416,7 +416,7 @@ class Mock:
         r = self.fx_edit(path, [{"op": "script", "script": script, "text": source, "language": language}], out=out)
         return {"ok": True, "session": r["session"], "script": script, "language": language, "instructions": source.count("\n"), "validate": r["validate"]}
 
-    def fx_render(self, path, t=1.0, clip=None, cam=None, context=None, size="640x480", format="png", seed=0, attrs=None, bg="#101014", out=None, roots=None, wait_s=0.0):
+    def fx_render(self, path, t=1.0, clip=None, cam=None, context=None, size="640x480", format="png", seed=0, attrs=None, bg="#101014", out=None, roots=None):
         from PIL import Image
         g, _, _ = self._open(path)
         w, h = (int(x) for x in size.lower().split("x"))

@@ -2,7 +2,7 @@
 
 - AlphaMask.AtlasAlphaOnly (lane r3-atlasalpha) and ColorVariant (lane r3-colorvariant) share the vertex float misc.y
   (packers.MISC_Y_*, colorvariant.pack_misc_y): both on at once must give the atlas cell and the variant exponent back.
-- With a GPU (HDFX_GPU_TESTS=1, pass hdkit.gpugate first): one billboard with both features on draws the cell-local base
+- With a GPU (HDFX_GPU_TESTS=1): one billboard with both features on draws the cell-local base
   ramp (AtlasAlphaOnly) recoloured by the variant (pow(c, e) x tint).
 - A unit's own ColorVariantIndex (lane r3-unitmat) never overrides an explicit one (lane r3-colorvariant).
 - Lane r3-shapes' bone binding in the API: fx_render context {"kind": "unit"} (api.unit_bone_driver), with the game's

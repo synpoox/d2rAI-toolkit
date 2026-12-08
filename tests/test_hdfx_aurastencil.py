@@ -65,14 +65,11 @@ class Rules(unittest.TestCase):
 
 
 def _gpu_free() -> bool:
-    try:
-        from hdkit import gpugate
-        return bool(gpugate.check().free)
-    except Exception:  # noqa: BLE001
-        return False
+    import os
+    return os.environ.get("HDFX_GPU_TESTS") == "1"
 
 
-@unittest.skipUnless(_gpu_free(), "GPU gate busy or no adapter")
+@unittest.skipUnless(_gpu_free(), "GPU tests: set HDFX_GPU_TESTS=1")
 class Gpu(unittest.TestCase):
     """A unit quad stands in front of the camera; a big billboard is drawn in front of it. With EnableAuraStencil the
     billboard is cut out where the unit is (when the game's test hides aura draws over units), elsewhere unchanged."""
