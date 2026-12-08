@@ -5,8 +5,9 @@
 
 <work dir>/state.json records per phase the sha256 of its inputs and outputs, the gate result and the round count; a phase
 whose inputs and outputs still match (and whose gate still passes) is skipped. A failing gate stops the run with one report
-line. To add a phase: write `run(w)` (build the outputs under w.dir, return their paths relative to it), optionally
-`gate(w)` (None = pass, else a report string) and replace the phase's stub in PHASES; `inputs(w)` lists the files it reads.
+line, and so does a tool that fails inside a phase (STOP <phase>: ...): fix it and run again, or `--from <phase>`. A phase
+is `run(w)` (build the outputs under w.dir, return their paths relative to it), optionally `gate(w)` (None = pass, else a
+report string), and `inputs(w)`, the files it reads; refine.py and phases.py hold them.
 
 <work dir>/author.json (optional): {"max_rounds": 3, "project": "<mod project folder>"}.
 <work dir>/brief.md: lines `key: value` (name, donor, size, project, optional unit and body_material).
@@ -78,7 +79,7 @@ LEGACY = {"comp": "tr", "style": "lit", "dirs": 8}   # pipeline choices; canvas,
 
 
 def read_brief(path: Path) -> dict:
-    text = Path(path).read_text(encoding="utf-8")
+    text = Path(path).read_text(encoding="utf-8-sig")       # a byte-order mark (Notepad) is not part of `name`
     b = {m[1].lower(): m[2] for m in re.finditer(r"^[ \t]*[-*]?[ \t]*(\w+):[ \t]*(.+?)[ \t]*$", text, re.M)}
     for k in ("name", "donor", "size", "project"):
         if k not in b:
@@ -194,14 +195,21 @@ def stub(name: str) -> Callable:
     return run
 
 
-from assetkit.monster3d import refine as _refine   # noqa: E402
+from assetkit.monster3d import phases as _ph, refine as _refine   # noqa: E402
 
-_REAL = {"refine": Phase("refine", _refine.inputs, _refine.run, _refine.gate)}
+# rig comes before texture: the rig fit makes the master (armature + LOD0) the projection textures
+_REAL = {"image3d": Phase("image3d", _ph.image3d_inputs, _ph.image3d_run),
+         "refine": Phase("refine", _refine.inputs, _refine.run, _refine.gate),
+         "rig": Phase("rig", _ph.rig_inputs, _ph.rig_run, _ph.rig_gate),
+         "texture": Phase("texture", _ph.texture_inputs, _ph.texture_run, _ph.texture_gate),
+         "clips": Phase("clips", _ph.clips_inputs, _ph.clips_run),
+         "export": Phase("export", _ph.export_inputs, _ph.export_run),
+         "integrate": Phase("integrate", _ph.integrate_inputs, _ph.integrate_run)}
 PHASES = [
     Phase("spec", spec_inputs, spec_run, needs_approval=False),
     Phase("concept", lambda w: w.sheets(), lambda w: [], lambda w: w.approval(), needs_approval=False),
 ] + [_REAL.get(n) or Phase(n, lambda w: [], stub(n)) for n in
-     ("image3d", "refine", "texture", "rig", "clips", "export", "qa", "integrate")]
+     ("image3d", "refine", "rig", "texture", "clips", "export", "qa", "integrate")]
 
 
 def _lazy(fn: str) -> Callable:
@@ -213,7 +221,7 @@ def _lazy(fn: str) -> Callable:
 def _wire_qa() -> None:
     """The visual QA phase and the gates other phases get from assetkit.monster3d.qa (a phase's own gate runs first):
     phase -> (gate function, the earlier phase a failure retries)."""
-    extra = {"refine": ("mesh_gate", "image3d"), "export": ("export_gate", "clips")}
+    extra = {"refine": ("mesh_gate", "image3d"), "export": ("export_gate", "clips"), "integrate": ("export_gate", None)}
     for i, p in enumerate(PHASES):
         if p.name == "qa":
             PHASES[i] = Phase("qa", lambda w: [*(w.dir / "stage" / "overlay").rglob("*"), *(w.dir / "data").rglob("*")],
@@ -301,8 +309,8 @@ def run(work: Path, start: str | None = None, only: str | None = None) -> int:
             continue
         try:
             err = _step(w, p, st, by_name)
-        except NotImplementedError as e:
-            err = str(e)
+        except (NotImplementedError, RuntimeError, OSError, KeyError, ValueError) as e:   # a tool failed: name the phase
+            err = "%s: %s" % (type(e).__name__, e)
         sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
         if err:
             print("STOP %s: %s" % (p.name, err), file=sys.stderr)

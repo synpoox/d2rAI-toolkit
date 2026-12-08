@@ -47,12 +47,23 @@ preset_subdir = ""               # if your build moves the mod's own map presets
 
 [monster3d.gen]
 # Providers of the generation steps (python -m assetkit.monster3d gen mesh|image|crop; assetkit/monster3d/gen/).
-# mesh = "triposg"               # image-to-3D adapter
-# image = "codex"               # concept images: a separate Codex worker (ChatGPT login, no API key); or "files" (images you supply)
+# Defaults and the measurements behind them: docs/monster-providers.md. Each model runs in its own venv.
+# mesh = "triposg"               # image-to-3D: "triposg" (default), "trellis2" (sharper, slower, heavier) or "hunyuan3d" (optional, region-restricted licence)
+# image = "codex"               # concept images: "codex" (default: a separate Codex worker, ChatGPT login, no API key),
+#                               # "diffusers" (local FLUX.2 klein 4B) or "files" (images you supply)
 # codex = ""                     # codex executable (default: on PATH)
 # codex_timeout = 900            # seconds; a timeout is a blocker
+# retries = 3                    # retries on CUDA out-of-memory (the GPU may be shared); triposg uses triposg_retries
 # triposg_python = ""            # python of TripoSG's own venv (diffusers==0.32.2, transformers<4.50)
 # triposg_repo = ""              # a TripoSG checkout
 # triposg_weights = ""           # folder for the weights (downloaded on first use)
-# triposg_retries = 3            # retries on CUDA out-of-memory (the GPU may be shared)
+# trellis2_python = ""           # NON-COMMERCIAL route (nvdiffrast: research or evaluation only). python 3.12 venv: torch 2.10+cu128, the CUDA extension wheels, transformers==4.57.1
+# trellis2_repo = ""             # a microsoft/TRELLIS.2 checkout
+# trellis2_weights = ""          # local copy of microsoft/TRELLIS.2-4B
+# trellis2_dino = ""             # local copy of the DINOv3 ViT-L/16 encoder its pipeline.json names (gated upstream: get it with your own Hugging Face access)
+# hunyuan3d_python = ""          # python 3.12 venv: torch 2.10+cu128, diffusers==0.35.2, transformers==4.57.1
+# hunyuan3d_repo = ""            # a Tencent-Hunyuan/Hunyuan3D-2 checkout
+# hunyuan3d_weights = ""         # folder for tencent/Hunyuan3D-2mv (downloaded on first use)
+# flux2_python = ""              # python 3.12 venv: torch 2.10+cu128, diffusers from main
+# flux2_weights = ""             # local copy of black-forest-labs/FLUX.2-klein-4B
 # files_dir = ""                 # the `files` adapter looks up image names here
