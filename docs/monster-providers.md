@@ -44,8 +44,8 @@ adapter. Nothing was tuned per model; a different seed or crop changes every num
 
 **Licence limits of the `trellis2` route.** It needs nvdiffrast, whose NVIDIA Source Code License (1-Way Commercial,
 section 3.3) allows research or evaluation use only, not commercial use: the route inherits that limit, so use it only
-where that is acceptable. The DINOv3 licence has no region exclusion but requires its notice ("Built with DINOv3") and a
-copy of the licence when you distribute, and bars ITAR and trade-controlled uses. Nothing non-commercial is a default.
+where that is acceptable. The DINOv3 licence has no region exclusion but requires a copy of the licence with any
+redistribution, credit in published research that uses it, and bars ITAR and trade-controlled uses (per upstream's GitHub LICENSE.md (2025-08-19)). Nothing non-commercial is a default.
 
 ## Concept images
 

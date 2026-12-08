@@ -74,7 +74,7 @@ facing -y) and skins it. The work folder gets `classification.json` (chains by r
 reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
 weighted, the dominant bone belongs to the vertex's body part (below), joints inside the mesh, and every weighted joint the fit had
 to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error; `absent`
-gives each chain left at rest and why), `overlay.png`, `stress.png` and `fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
+gives each chain left at rest and why), `overlay.png`, `stress.png` and `fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh, with every bone under them (mandibles). The head is the mesh beyond the neck and, on an upright trunk, what juts out in front of the face below it (a beak, a snout, a jutting jaw: mesh ahead of the whole chest band below it). The jaw and tongue may only weight the head below the hinge (`rigfit.mouth_region`): a vertex bone heat gives them elsewhere (a front shell, the skull) is moved to the nearest trunk bone (`mouth_filled`), and `gate.json` `mouth` gives each one's vertices and those `outside` (any fails the gate); `mouth_front` counts the vertices at the front of the face (the mouth) they weight, and none fails the gate. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
 with no mesh at the donor's bend (a straighter limb than the donor's) goes onto the measured limb axis. When no donor
 chain is found on the mesh, `gate.json` fails with an `error` and nothing is weighted. Each chain may only claim its own body part: a chain
 of a role in `--absent` (the spec's anatomy) is dropped first; a limb whose measured axis turns more than 90 degrees from
@@ -84,8 +84,9 @@ no weight and is listed with its reason; a chain dropped by those two rules fail
 role with `absent:` (or the mesh gets the part). A vertex's body part is the nearest present limb whose fitted bones lie
 within twice the limb's radius (its median cross-section) and nearer than the trunk's, else the trunk; a vertex bone
 heat gave to a limb outside every limb's part (a shell over the thighs) is moved to the nearest trunk bone
-(`trunk_filled` counts them), and a limb's joints centre only in mesh near its measured axis. Central chains (trunk,
-tail) keep root and tip on the symmetry plane. Limits:
+(`trunk_filled` counts them), and a limb's joints centre in mesh near its measured axis, or in all the mesh around
+them when at least 90% of it is the limb's own part (a spider's bent knee stays bent, a high donor knee does not sink
+into a shell). Central chains (trunk, tail) keep root, tip and joints on the symmetry plane. Limits:
 the mesh must be symmetric about a plane; two same-side legs can still claim each other's vertices; a donor limb whose
 mesh part lies more than 90 degrees from the donor's pose is dropped, not bent; read `overlay.png`.
 
@@ -105,8 +106,10 @@ again (or `--from <phase>`). From a brief and approved concept sheets the run go
 table under "The steps" is what the phases run, kept for doing one step alone.
 
 - `spec` reads `brief.md` (UTF-8, a byte-order mark is fine; `name`, `donor`, `size`, `project`, optional `unit`, `body_material`,
-  `absent`; one `key: value` per line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
-  mode's frames, speed and events from its COF (the project's, else the game's). A mode with no COF or no clip slot
+  `absent`, `extra_data`; one `key: value` per line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
+  mode's frames, speed and events from its COF (searched in the project, then the `extra_data` folders, then the game's).
+  `extra_data` is optional: `;`-separated read-only data folders (each laid out like a `data` folder, with `global/monsters/...`),
+  for COFs held in neither, such as a classic mod's extracted archive. Nothing from them is copied into outputs. A mode with no COF or no clip slot
   fails the spec; nothing is invented.
 - `concept` stops until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
   `concept.approved` (the sha256 of the sheets). Every later phase refuses without a matching marker, so a changed sheet

@@ -70,9 +70,10 @@ class Phase:
 
 # ---- phase 1: spec ------------------------------------------------------------------------------------------------
 
-# classic mode -> the donor clip slot it fills (the ones the pilot proved); a mode without a slot fails the spec
+# classic mode -> the donor clip slot it fills; with ALIAS_MODES it covers every monstats2 mode token (NU WL RN GH A1 A2 BL SC
+# S1-S4 DT DD KB SQ); a mode without a slot fails the spec
 CLIPS = {"NU": "neutral", "WL": "walk", "A1": "attack1", "A2": "attack2", "S1": "skill1", "S2": "skill2", "S3": "skill3",
-         "S4": "skill4", "GH": "gethit", "DT": "death", "DD": "dead"}
+         "S4": "skill4", "GH": "gethit", "DT": "death", "DD": "dead", "SC": "cast", "BL": "block"}
 ALIASES = {"walk2": "walk", "run": "walk", "knockback": "gethit", "sequence": "neutral"}
 ALIAS_MODES = ("KB", "SQ", "RN")      # no COF of their own: the aliases above fill their slots
 LEGACY = {"comp": "tr", "style": "lit", "dirs": 8}   # pipeline choices; canvas, anchor, palette only from the brief
@@ -96,6 +97,32 @@ def table_row(path: Path, row: str) -> dict:
         if cells[0].lower() == row.lower():
             return dict(zip(head, cells + [""] * (len(head) - len(cells))))
     raise SystemExit("spec: no row %r in %s" % (row, path))
+
+
+def sequence_frames(row: dict, roots):
+    """({mode: [frames]}, monseq.txt or None) for the monster's Sk1mode..Sk8mode `seq_` names (first data folder holding
+    monseq.txt). A name the table does not hold is an error, never skipped."""
+    names = {row.get("Sk%dmode" % i, "").strip().lower() for i in range(1, 9)} - {""}
+    names = {n for n in names if n.startswith("seq_")}
+    f = next((Path(r) / "global/excel/monseq.txt" for r in roots if (Path(r) / "global/excel/monseq.txt").is_file()), None)
+    out = {}
+    if not names:
+        return out, f
+    if f is None:
+        raise SystemExit("spec: sequences %s are used but no monseq.txt is in any data folder" % ",".join(sorted(names)))
+    lines = f.read_text(encoding="latin-1").splitlines()
+    head = lines[0].split("	")
+    found = set()
+    for ln in lines[1:]:
+        r = dict(zip(head, ln.split("	")))
+        n = r.get("sequence", "").strip().lower()
+        if n in names:
+            found.add(n)
+            if r.get("frame", "").strip().isdigit():
+                out.setdefault(r["mode"].strip().upper(), []).append(int(r["frame"]))
+    if names - found:
+        raise SystemExit("spec: sequence %s is used in monstats but has no row in %s" % (",".join(sorted(names - found)), f))
+    return out, f
 
 
 def project_data(project: Path) -> Path:
@@ -131,16 +158,26 @@ def load_spec(brief: dict, extra_roots=()):
                          % ",".join(m for m in on if m not in CLIPS))
     if not on:
         raise SystemExit("spec: monstats2 row %s turns no mode on" % name)
-    modes, files = {}, []
+    seq, seqfile = sequence_frames(row, (data, *extra_roots))
+    seq = {m: fr for m, fr in seq.items() if m not in ALIAS_MODES}
+    if [m for m in seq if m not in CLIPS]:
+        raise SystemExit("spec: monseq plays modes %s with no clip slot" % ",".join(m for m in seq if m not in CLIPS))
+    row2_on = set(on)
+    on += [m for m in seq if m not in on]      # a sequence replays its mode's clip, so that mode is required
+    modes, files = {}, ([Path(seqfile)] if seqfile else [])
     for mode in CLIPS:
         if mode not in on:
             continue
         rel = Path("global/monsters") / token / "cof" / ("%s%s%s.cof" % (token, mode.lower(), wclass))
         f = next((r / rel for r in (data, *extra_roots) if (Path(r) / rel).is_file()), None)
         if f is None:
-            raise SystemExit("spec: mode %s is on in monstats2 but %s is in no data folder" % (mode, rel.as_posix()))
+            raise SystemExit("spec: mode %s is %s but %s is in no data folder"
+                             % (mode, "on in monstats2" if mode in row2_on else "played by a monseq sequence", rel.as_posix()))
         files.append(Path(f))
         c = classic.read_cof(Path(f).read_bytes())
+        if seq.get(mode) and max(seq[mode]) >= c.frames:
+            raise SystemExit("spec: a monseq sequence plays frame %d of %s but its COF has %d frames"
+                             % (max(seq[mode]), mode, c.frames))
         m = {"clip": CLIPS[mode], "frames": c.frames, "speed": c.speed}
         ev = {str(i): e for i, e in enumerate(c.events) if e}
         if ev:
@@ -174,7 +211,8 @@ def _spec(w: Work):
     except (ImportError, OSError, ValueError) as e:       # no usable game data: the project must hold every COF
         print("spec: game data folder not usable (%s); reading the project only" % e, file=sys.stderr)
         roots = []
-    return load_spec(brief, roots)
+    extra = [Path(p.strip()) for p in brief.get("extra_data", "").split(";") if p.strip()]
+    return load_spec(brief, extra + roots)     # search order: project, extra_data folders, game
 
 
 def spec_run(w: Work) -> list:
