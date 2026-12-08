@@ -13,11 +13,21 @@ from assetkit.monster3d import gen  # noqa: E402
 from assetkit.monster3d.gen import mesh_triposg  # noqa: E402
 
 
+try:
+    import PIL  # noqa: F401
+except ImportError:
+    PIL = None
+NEEDS_PIL = unittest.skipIf(PIL is None, "no Pillow")
+
+
 class GenTests(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
-        from PIL import Image
-        Image.new("RGB", (40, 20), (10, 20, 30)).save(self.d / "a.png")
+        try:
+            from PIL import Image
+            Image.new("RGB", (40, 20), (10, 20, 30)).save(self.d / "a.png")
+        except ImportError:   # most cases only need the file to exist
+            (self.d / "a.png").write_bytes(b"x")
 
     def test_quality(self):
         self.assertEqual(gen.octree_depth("high"), 9)
@@ -54,6 +64,7 @@ class GenTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             gen.generate_image("a", init_image=self.d / "x.png", out_png=self.d / "o.png", cfg={})
 
+    @NEEDS_PIL
     def test_files_adapter(self):
         from PIL import Image
         out = gen.generate_image("a", size=64, out_png=self.d / "o.png", adapter="files", cfg={"files_dir": str(self.d)})
@@ -61,6 +72,7 @@ class GenTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             gen.generate_image("zzz", out_png=self.d / "o.png", adapter="files", cfg={})
 
+    @NEEDS_PIL
     def test_codex_blocker_and_run(self):
         import json
         from unittest import mock
