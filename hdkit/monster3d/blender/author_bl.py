@@ -365,8 +365,11 @@ def cmd_render(a):
         print("render %s: %d dirs x %d frames" % (mode, len(DIR_YAW), nf), flush=True)
     ob.rotation_euler.z = yaw0
     old = out / "render.json"
-    if only and old.exists():             # keep the modes an earlier run rendered
-        info["modes"] = {**json.loads(old.read_text())["modes"], **info["modes"]}
+    if only and old.exists():             # keep the modes an earlier run rendered with the same settings
+        prev = json.loads(old.read_text())
+        if any(prev.get(k) != info[k] for k in ("ss", "canvas", "anchor")):
+            raise SystemExit("render.json was made with other ss/canvas/anchor: render every mode again")
+        info["modes"] = {**prev["modes"], **info["modes"]}
     old.write_text(json.dumps(info, indent=1))
 
 
