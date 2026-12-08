@@ -267,10 +267,11 @@ def measure_landmarks(V, rig, c, absent=()):
     fr = [_donor_frame(rig, c, i)[:2] for i in range(len(chs))]
     G0, GT = [_g(r_, gm) for r_, _ in fr], [_g(t_, gm) for _, t_ in fr]
     L0s = [float(np.linalg.norm(GT[i] - G0[i])) for i in range(len(chs))]
+    PV = [_g(_pivot(rig, ch), gm) for ch in chs]
     drop = {j: "the spec says the monster has no %s" % ch["role"] for j, ch in enumerate(chs)
             if ch["role"] in absent and ch["role"] != "axial"}
     while True:
-        R, T, count, fresh = _kmeans(V, chs, G0, GT, L0s, H, cx, drop)
+        R, T, count, fresh = _kmeans(V, chs, G0, GT, L0s, H, cx, drop, PV)
         wrong = {}
         for j, ch in enumerate(chs):
             if j in drop or not fresh[j] or ch["role"] == "axial":
@@ -285,15 +286,25 @@ def measure_landmarks(V, rig, c, absent=()):
     return _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, absent)
 
 
-def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
+def _kmeans(V, chs, G0, GT, L0s, H, cx, drop, PV=None):
     """(roots, tips, vertex counts, fresh flags) of the chains not in `drop`, which take no vertices."""
     R = [mean_shift(G0[i], V, 0.12 * max(L0s[i], 0.1 * H)) for i in range(len(chs))]
     for i, ch in enumerate(chs):
         if ch["side"] == "C":   # a central root sits on the symmetry plane (the nearest blob may be one leg's)
             R[i][0] = cx
-    T = list(GT)
     mask = [np.zeros(len(V), bool) if j in drop else np.ones(len(V), bool) if ch["side"] == "C"
             else (V[:, 0] - cx) * (1 if ch["side"] == "L" else -1) > 0 for j, ch in enumerate(chs)]
+    # a limb starts where the mesh goes from its root, not along the donor's bind (an A-posed arm on a T-posed donor)
+    T, found = list(GT), [False] * len(chs)
+    for j, ch in enumerate(chs):   # searched from the joint the limb swings at (the shoulder after a clavicle)
+        if j in drop or ch["role"] in ("axial", "leg") or ch["side"] == "C" or PV is None:
+            continue
+        pv = mean_shift(PV[j], V, 0.12 * max(L0s[j], 0.1 * H))
+        rest = max(L0s[j] - float(np.linalg.norm(PV[j] - G0[j])), 0.5 * L0s[j])
+        end = _search_dir(V[mask[j]], pv, GT[j] - PV[j], rest, H, cx,
+                          [(G0[k], GT[k]) for k, o in enumerate(chs) if k != j and k not in drop and o["role"] != "axial"])
+        if end is not None:   # the limb's free end is its tip: a prop held past it (a sword to the floor) does not pull it
+            T[j], found[j] = end, True
     count, fresh = [0] * len(chs), [j not in drop for j in range(len(chs))]
     trunk = 0.2 * H   # radius of the trunk around its axis, re-measured every round
     for _ in range(6):   # k-means on bone segments: each vertex to the nearest chain axis, each tip to its farthest vertices
@@ -321,10 +332,18 @@ def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
                 dist = np.linalg.norm(rel, axis=1)
                 axis = T[j] - R[j]
                 ok = rel @ axis > (0.5 if chs[j]["role"] == "axial" else 0.0) * dist * np.linalg.norm(axis)
-                if chs[j]["role"] == "leg":   # a leg ends on the floor (the global map put the feet there)
-                    low = ok & (A[:, 2] < V[:, 2].min() + 0.15 * H)
-                    ok = low if low.any() else ok
-                if ok.any() and dist[ok].max() > 0.1 * L0s[j]:
+                low = ok & (A[:, 2] < V[:, 2].min() + 0.15 * H) if chs[j]["role"] == "leg" else None
+                if low is not None and low.any():   # a leg ends on the floor (the global map put the feet there), at
+                    # the contact nearest the donor's footprint under its root: not a robe's hem or a held sword's point
+                    foot = (R[j] + (GT[j] - G0[j]))[:2]
+                    hd = np.linalg.norm(A[low][:, :2] - foot, axis=1)
+                    near = np.linalg.norm(A[low][:, :2] - A[low][np.argmin(hd), :2], axis=1) < 0.04 * H
+                    if dist[low].max() > 0.1 * L0s[j]:
+                        T[j] = A[low][near].mean(axis=0)
+                        fresh[j] = True
+                elif found[j]:
+                    fresh[j] = True
+                elif ok.any() and dist[ok].max() > 0.1 * L0s[j]:
                     T[j] = A[ok][dist[ok] >= 0.97 * dist[ok].max()].mean(axis=0)
                     fresh[j] = True
                 if chs[j]["role"] != "axial":   # the limb's base: into its mass near the donor's root (no drift onto a neighbour)
@@ -340,6 +359,68 @@ def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
                 * np.linalg.norm(T[j] - R[j]) / max(L0s[j], 1e-9)
             R[j] = R[j] + np.clip((np.mean(legs, axis=0) - R[j]) @ u + max(off, 0.0), -np.inf, 0.5 * np.linalg.norm(T[j] - R[j])) * u
     return R, T, count, fresh
+
+
+def _pivot(rig, ch):
+    """Donor-space position of the joint a limb chain swings at: its second bone (the shoulder after a clavicle, the
+    knee-less hip of a two-bone chain stays its root)."""
+    idx = {b["name"]: k for k, b in enumerate(rig["bones"])}
+    return positions(rig)[idx[ch["bones"][1] if len(ch["bones"]) > 2 else ch["root"]]]
+
+
+def _search_dir(V, root, d0, L, H, cx, others=(), n=600):
+    """The free end (a hand, a foot) of the limb leaving `root`: the end of the run along which the mesh runs farthest without a gap, among the directions
+    within 90 degrees of the donor's `d0` (the limb's reach: a shoulder or hip turns its limb anywhere in that
+    hemisphere). Points are sampled along each direction and count when mesh within the limb's radius surrounds them; of
+    the covered runs over most of the length, the one ending farthest out wins. A side limb leaves the body: a run that does not
+    end farther out from the symmetry plane `cx` than it starts runs along the trunk, a run that stops on more mesh
+    instead of open air (a limb's end is free) ran into a bigger mass (a robe, the trunk), and a run ending on another
+    limb's donor segment (`others`, (root, tip) pairs) is that limb's. None without such a run."""
+    d0 = d0 / max(np.linalg.norm(d0), 1e-9)
+    if len(V) < 8:
+        return None
+    V = V[:: max(1, len(V) // 4000)]
+    k = np.arange(n) + 0.5    # a Fibonacci sphere: evenly spread directions
+    z, phi = 1 - 2 * k / n, math.pi * (1 + 5 ** 0.5) * k
+    D = np.stack([np.sqrt(1 - z * z) * np.cos(phi), np.sqrt(1 - z * z) * np.sin(phi), z], 1)
+    D = D[D @ d0 > 0.05]
+    ts = np.linspace(0.15, 1.8, 21) * L   # a limb may be longer than the donor's, scaled; the last 3 only probe past it
+    rad = max(0.12 * L, 0.02 * H)
+    pts = root + D[:, None, :] * ts[None, :, None]                      # (dirs, samples, 3)
+    hit, empty = np.zeros(pts.shape[:2], bool), np.zeros(pts.shape[:2], bool)
+    for i in range(0, len(D), 8):   # in blocks: dirs x samples x vertices stays small
+        P = pts[i:i + 8].reshape(-1, 3)
+        dv = V[None, :, :] - P[:, None, :]
+        dn = np.sqrt((dv ** 2).sum(-1))
+        near = (dn < rad) & (dn > 1e-9)
+        cnt = np.maximum(near.sum(1), 1)
+        off = np.linalg.norm((near[..., None] * dv).sum(1) / cnt[:, None], axis=1)
+        u = dv / np.maximum(dn, 1e-9)[..., None]
+        m = np.einsum("pv,pvi,pvj->pij", near.astype(float), u, u) / cnt[:, None, None]
+        ev = np.linalg.eigvalsh(m)
+        # in a limb the mesh around the point runs along a line (a thin limb) or surrounds it (a thick one); on or beside
+        # a bigger surface (the trunk's side) it spreads in one plane, or lies to one side
+        plane = (ev[:, 0] < 0.08) & (ev[:, 1] > 0.25)
+        hit[i:i + 8] = ((near.sum(1) >= 8) & (off < 0.5 * rad) & ~plane).reshape(-1, len(ts))
+        empty[i:i + 8] = (near.sum(1) < 8).reshape(-1, len(ts))
+    gap = ~hit & ~np.roll(hit, -1, axis=1)   # two misses in a row end the run (one may be a thin joint)
+    gap[:, -1] = ~hit[:, -1]
+    run = np.minimum(np.where(gap.any(1), gap.argmax(1), len(ts)), len(ts) - 3)
+    end = root + D * ts[np.maximum(run - 1, 0)][:, None]
+    nxt = np.minimum(run[:, None] + np.arange(3), len(ts) - 1)
+    free = empty[np.arange(len(D))[:, None], nxt].any(1)
+    run[~free] = 0   # a limb ends in the open (its hand or foot); a run that stops on more mesh ran into a bigger mass
+    run[np.abs(end[:, 0] - cx) < abs(root[0] - cx) + 0.05 * H] = 0   # along the trunk, not out of it
+    for a, b in others:   # the run's end lies on another limb: not this limb's direction
+        run[_seg_dist(end, np.asarray(a, float), np.asarray(b, float)) < 0.12 * H] = 0
+    ok = ts[np.maximum(run - 1, 0)] >= 0.65 * L   # a limb of most of the donor's length
+    if not ok.any():                    # none leaves the root
+        return None
+    # of those, the one reaching farthest out from the trunk's vertical axis (a hand or foot is an extremity; a run down
+    # the side of a robe stays near it); the donor's direction breaks ties
+    out = np.hypot(end[:, 0] - cx, end[:, 1] - root[1])
+    best = np.argmax(np.where(ok, out + 0.05 * L * (D @ d0), -np.inf))
+    return end[best]
 
 
 def _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, absent):

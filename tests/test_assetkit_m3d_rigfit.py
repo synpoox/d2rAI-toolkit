@@ -230,7 +230,9 @@ class BodyParts(unittest.TestCase):
         palp = [("L_UpperArm", "chest", (.15, 1.45, .05)), ("L_ForeArm", "L_UpperArm", (.2, 1.45, .4)),
                 ("L_Wrist", "L_ForeArm", (.2, 1.45, .7))]
         rig = make_rig(LEGS_ONLY + palp + mirror(palp))
-        V = np.concatenate([MESH, capsule((.2, .1, 1.4), (.2, .8, 1.4), .06)])
+        # (no arm hangs on that side: a limb the mesh has anywhere in the palp's reach would be the palp)
+        V = np.concatenate(TRUNK_LEGS + [capsule((.12, 0, 1.0), (.13, 0, .12), .09), capsule((.12, -.05, .06), (.13, -.2, .06), .06),
+                                         capsule((.2, .1, 1.4), (.2, .8, 1.4), .06)])
         c = rigfit.classify(rig)
         lm = rigfit.measure_landmarks(V, rig, c)
         self.assertFalse(lm["chains"]["arm_L"]["present"])
@@ -365,6 +367,36 @@ class BodyParts(unittest.TestCase):
         c = rigfit.classify(rig)
         j = rigfit.fit_joints(rig, c, rigfit.measure_landmarks(V, rig, c), V)
         self.assertLess(j["L_Calf"]["head"][0], 0.3)           # over the leg, not out in the shell
+
+    def test_a_posed_arms_on_a_t_posed_donor(self):
+        # the donor's arms reach straight out; the mesh's hang at about 65 degrees beside a floor-length robe (#530)
+        arms = [((.3, 0, 1.62), (.48, 0, 1.15), .04), ((.48, 0, 1.15), (.55, -.05, .75), .035)]
+        arms += [((-a[0], a[1], a[2]), (-b[0], b[1], b[2]), r) for a, b, r in arms]
+        robe = capsule((0, 0, 1.3), (0, 0, .25), .4, 64)
+        V = np.concatenate(TRUNK_LEGS[:3] + [capsule(*p) for p in arms] + [
+            capsule((.12, 0, 1.0), (.13, 0, .12), .09), capsule((-.12, 0, 1.0), (-.13, 0, .12), .09),
+            capsule((.12, -.05, .06), (.13, -.2, .06), .06), capsule((-.12, -.05, .06), (-.13, -.2, .06), .06), robe])
+        lm = rigfit.measure_landmarks(V, BIPED, rigfit.classify(BIPED))
+        for arm, s in (("arm_L", 1), ("arm_R", -1)):
+            e = lm["chains"][arm]
+            self.assertTrue(e["present"], e)
+            self.assertLess(np.linalg.norm(np.array(e["tip"]) - (s * .55, -.05, .75)), 0.1, e["tip"])   # the hand, not the hem
+
+    def test_a_prop_reaching_the_floor(self):
+        # a sword held out from the right hand (grip and guard sideways) reaches the floor: the arm ends at the hand, the
+        # leg on its foot
+        arms = [((.3, 0, 1.62), (.48, 0, 1.1), .05), ((.48, 0, 1.1), (.6, -.05, .75), .045)]
+        arms += [((-a[0], a[1], a[2]), (-b[0], b[1], b[2]), r) for a, b, r in arms]
+        sword = [capsule((-.6, -.05, .75), (-.85, -.05, .75), .025), capsule((-.85, -.05, .8), (-.86, -.05, .02), .03)]
+        V = np.concatenate(TRUNK_LEGS[:3] + [capsule(*p) for p in arms] + sword + [
+            capsule((.12, 0, 1.0), (.13, 0, .12), .09), capsule((-.12, 0, 1.0), (-.13, 0, .12), .09),
+            capsule((.12, -.05, .06), (.13, -.2, .06), .06), capsule((-.12, -.05, .06), (-.13, -.2, .06), .06)])
+        lm = rigfit.measure_landmarks(V, BIPED, rigfit.classify(BIPED))
+        arm, leg = lm["chains"]["arm_R"], lm["chains"]["leg_R"]
+        self.assertTrue(arm["present"] and leg["present"], lm["chains"])
+        self.assertGreater(arm["tip"][2], 0.55)                 # the hand, not the sword's point
+        self.assertLess(abs(leg["tip"][0] + .13), 0.1)          # the foot, not the sword's point
+        self.assertLess(leg["tip"][2], 0.15)
 
     def test_mouth_hinge_without_a_head_is_a_clear_error(self):
         lm = {"center_x": 0.0, "chains": {"axial_C": {"root": [0, 0, 0], "tip": [0, 0, 5.0]}}}
