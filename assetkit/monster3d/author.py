@@ -86,10 +86,39 @@ def donor_skeleton(donor: str):
     return out
 
 
+def rigid(W):
+    """W (4x4) with its 3x3 made orthonormal (the nearest, by polar decomposition: no scale or shear); translation
+    kept. An already rigid W comes back unchanged."""
+    W = np.array(W, float)
+    U, _, Vt = np.linalg.svd(W[:3, :3])
+    W[:3, :3] = U @ Vt
+    return W
+
+
+def stretch(W):
+    """W's scale-shear in its own frame: W = rigid(W) @ stretch(W) (3x3)."""
+    W = np.asarray(W, float)
+    return rigid(W)[:3, :3].T @ W[:3, :3]
+
+
+def clip_scale_fix(donor_world, bind_world):
+    """The 3x3 that `hd` right-multiplies a bone's clip scale-shear by when the master's bind lacks the donor bind's
+    scale (fit_bones dropped it), so the donor clip's scale relative to the bind is kept; None when nothing to fix."""
+    F = np.linalg.inv(stretch(donor_world)) @ stretch(bind_world)
+    return None if np.abs(F - np.eye(3)).max() < 1e-4 else F
+
+
+def fit_bones(bones):
+    """The donor's bones as the fit's start: binds rigid. A donor bone may bind with scale (megademon1's wing membranes
+    at 4-7x); the fitted master's bind must be rigid for `hd` to rewrite it, so the scale is dropped here, and `hd`
+    divides it out of that bone's clip scale curves (clip_scale_fix)."""
+    return [dict(b, world=rigid(b["world"]).tolist()) for b in bones]
+
+
 def cmd_rig(a):
     m = common.need_monster()
     prefetch(m["donor"])
-    bones = donor_skeleton(m["donor"])
+    bones = fit_bones(donor_skeleton(m["donor"]))
     Path(a[0]).write_text(json.dumps({"donor": m["donor"], "scale": float(m.get("scale", 1.0)), "bones": bones}))
     print("rig: %s, %d bones -> %s" % (m["donor"], len(bones), a[0]))
 
@@ -244,6 +273,7 @@ def cmd_hd(a):
     if "neutral" not in clips:
         raise SystemExit("the master has no 'neutral' action")
     idx = {n: i for i, n in enumerate(names)}
+    fix = {n: F for n in names if n in donor and (F := clip_scale_fix(donor[n], worlds[n])) is not None}
     for an in tree["Animations"]:
         slot = an["Name"]
         src = slot if slot in clips else aliases.get(slot)
@@ -256,6 +286,8 @@ def cmd_hd(a):
                 i = idx.get(tr["Name"])
                 if i is not None:
                     cw.set_track(tr, Q[:, i], P[:, i], ts)
+                if tr["Name"] in fix:
+                    cw.scale_track(tr, fix[tr["Name"]])
         an["Duration"] = float(L)
         report["clips"][slot] = {"from": "neutral (held)" if held else src, "length": round(L, 4), "samples": len(ts)}
     d2r_mesh.write_model(g, tree, anim)
