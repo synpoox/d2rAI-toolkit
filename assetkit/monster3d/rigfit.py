@@ -191,12 +191,14 @@ def _rot(a, b):
 
 
 def _donor_frame(rig, c, i):
-    """(root, tip, members) of chain `i` in donor space: the tip is the farthest member or extra attached to a member."""
+    """(root, tip, members) of chain `i` in donor space: the tip is the farthest member or extra attached to a member.
+    An attach point (a prop's socket, such as a weapon held out in front of the chest) is not part of the body."""
     bones, P = rig["bones"], positions(rig)
     idx = {b["name"]: k for k, b in enumerate(bones)}
     ch = c["chains"][i]
     mem = [idx[n] for n in ch["bones"]]
-    ext = [k for k, b in enumerate(bones) if b["parent"] in mem and c["bones"][b["name"]]["chain"] is None]
+    ext = [k for k, b in enumerate(bones) if b["parent"] in mem and c["bones"][b["name"]]["chain"] is None
+           and "attach" not in words(b["name"])]
     root = P[idx[ch["root"]]]
     pts = P[mem + ext]
     tip = pts[np.argmax(np.linalg.norm(pts - root, axis=1))]
