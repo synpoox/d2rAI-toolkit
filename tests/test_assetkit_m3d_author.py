@@ -92,6 +92,48 @@ class AuthorTest(unittest.TestCase):
         bones = [bone(d["name"], d["parent"], np.array(d["world"])) for d in donor]
         self.assertEqual(sorted(author.set_bind(bones, worlds)), ["membrane", "wing"])
 
+    def test_clip_scale_follows_the_dropped_bind_scale(self):
+        # #509 review: the donor's clip scales a membrane as its bind did; with the bind made rigid, hd divides that
+        # scale out of the clip, so a vertex weighted to the bone lands where it did on the donor, frame by frame
+        from assetkit.monster3d.s5_death import ClipWriter
+        from assetkit.view import gr2
+
+        def curve(kind, controls, knots=None):
+            f = {"CurveDataHeader_" + kind: dm.Obj(None, {"Format": 0, "Degree": 1 if knots else 0}), "Padding": 0,
+                 "Controls": [dm.Obj(None, {"Real32": float(x)}) for x in controls]}
+            if knots:
+                f["Knots"] = [dm.Obj(None, {"Real32": float(t)}) for t in knots]
+            return {"CurveData": dm.Variant(None, dm.Obj(None, f))}
+
+        P = np.array([[4.9, 0.3, 0], [0, 4.9, 0], [0, 0, 4.9]])
+        donor = trans(1, 2, 0) @ rot_z(40)
+        donor[:3, :3] = donor[:3, :3] @ P
+        bind = author.rigid(donor)
+        ts = [0.0, 0.5, 1.0]
+        keys = [P * (1 + 0.2 * t) for t in ts]                      # the clip breathes around the bind scale
+        tracks = [{"Name": n, "OrientationCurve": curve("D4Constant32f", [0, 0, 0, 1]),
+                   "PositionCurve": curve("D3Constant32f", [0, 0, 0]),
+                   "ScaleShearCurve": curve(kind, np.ravel(ks), k)}
+                  for n, kind, ks, k in (("keyed", "DaK32fC32f", keys, ts), ("held", "DaConstant32f", [P], None))]
+        tracks.append(dict(tracks[1], Name="pos", PositionCurve=curve("DaK32fC32f", [0, 0, 0, 1, 1, 1], [0, 1])))
+        cw = ClipWriter({"Animations": [{"TrackGroups": [{"TransformTracks": tracks}]}]})
+        before = {tr["Name"]: tr["ScaleShearCurve"]["CurveData"] for tr in tracks}
+        F = author.clip_scale_fix(donor, bind)
+        self.assertIsNone(author.clip_scale_fix(donor, donor))     # a bind that kept its scale: the clip is left as is
+        for tr in tracks[:2]:
+            cw.scale_track(tr, F)
+        vert = donor @ [0.2, 0.1, 0.05, 1]                          # a vertex skinned to the membrane, rest pose
+        q, pos = rot_z(25)[:3, :3], np.array([1.0, 2.0, 0.5])       # the frame's rigid part (from the master's clip)
+        for tr in tracks[:2]:
+            for t in ts:
+                K0 = gr2.sample_curve(before[tr["Name"]], t, 9).reshape(3, 3)
+                K1 = gr2.sample_curve(tr["ScaleShearCurve"]["CurveData"], t, 9).reshape(3, 3)
+                old = (np.r_[np.c_[q @ K0, pos], [[0, 0, 0, 1]]] @ np.linalg.inv(donor) @ vert)[:3]
+                new = (np.r_[np.c_[q @ K1, pos], [[0, 0, 0, 1]]] @ np.linalg.inv(bind) @ vert)[:3]
+                self.assertTrue(np.allclose(old, new, atol=1e-4), (tr["Name"], t, old, new))
+                self.assertTrue(np.allclose(np.linalg.svd(K1, compute_uv=False),
+                                            np.linalg.svd(K0 @ np.linalg.inv(P), compute_uv=False), atol=1e-4))
+
     def test_quantise_cuts_alpha_and_keeps_shared_indices(self):
         pal = np.zeros((256, 3), np.uint8)
         pal[1:225] = np.linspace(0, 255, 224)[:, None].astype(np.uint8)

@@ -198,6 +198,9 @@ class ClipWriter:
         except KeyError as e:
             raise SystemExit("the animation file has no %s curve to copy the type from" % e)
         self.real = self.tmpl_k.obj["Knots"][0].td
+        ss = [tr["ScaleShearCurve"]["CurveData"] for an in tree["Animations"] for tg in an["TrackGroups"]
+              for tr in tg["TransformTracks"] if tr.get("ScaleShearCurve")]
+        self.tmpl_c = next((v for v in ss if list(v.obj.f)[0] == "CurveDataHeader_DaConstant32f"), None)
 
     @staticmethod
     def header(tmpl, degree):
@@ -205,8 +208,8 @@ class ClipWriter:
         h = tmpl.obj[hk]
         return hk, dm.Obj(h.td, {"Format": h["Format"], "Degree": degree})
 
-    def curve_k(self, knots, controls):
-        hk, h = self.header(self.tmpl_k, 1)
+    def curve_k(self, knots, controls, degree=1):
+        hk, h = self.header(self.tmpl_k, degree)
         return dm.Variant(self.tmpl_k.td, dm.Obj(self.tmpl_k.obj.td, {
             hk: h, "Padding": 0, "Knots": [dm.Obj(self.real, {"Real32": float(x)}) for x in knots],
             "Controls": [dm.Obj(self.real, {"Real32": float(x)}) for x in controls]}))
@@ -227,6 +230,21 @@ class ClipWriter:
                                                else self.curve_k(ts, qs.ravel()))
         tr["PositionCurve"]["CurveData"] = (self.curve_c(self.tmpl_p, ps[0]) if np.abs(ps - ps[0]).max() < 1e-6
                                             else self.curve_k(ts, ps.ravel()))
+
+    def scale_track(self, tr, F):
+        """Right-multiply the track's scale-shear curve by F (3x3): every control, so the curve stays exact."""
+        from assetkit.view import curves
+        c = curves.decode(tr["ScaleShearCurve"]["CurveData"], 9)
+        C = np.eye(3).reshape(1, 9) if c.controls is None else c.controls
+        C = (C.reshape(-1, 3, 3) @ F).reshape(-1, 9)
+        if len(C) == 1:
+            if self.tmpl_c is None:
+                raise SystemExit("the animation file has no DaConstant32f scale curve to copy the type from")
+            hk, h = self.header(self.tmpl_c, 0)
+            tr["ScaleShearCurve"]["CurveData"] = dm.Variant(self.tmpl_c.td, dm.Obj(self.tmpl_c.obj.td, {
+                hk: h, "Padding": 0, "Controls": [dm.Obj(self.real, {"Real32": float(x)}) for x in C[0]]}))
+        else:
+            tr["ScaleShearCurve"]["CurveData"] = self.curve_k(c.knots, C.ravel(), c.degree)
 
 
 def shell_show_default():
