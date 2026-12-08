@@ -68,6 +68,14 @@ is `assetkit/monster3d/blender/author_bl.py`.
 Then copy `stage/overlay` and `data/` into the mod, point the monster's HD entry at the new unit (`monsters.json`
 `"<Id>": "<unit>"`; keys are case-sensitive) and check every mode in game.
 
+Step 3 for a generated mesh: `BL -b rig.blend -noaudio --python assetkit/monster3d/blender/rig_bl.py -- rig.json mesh.npz work/ [--tris 40000]`
+fits the donor skeleton to the mesh (no hand-placed joints; `mesh.npz` holds `verts` and `faces` in Blender space, z up,
+facing -y) and skins it. The work folder gets `classification.json` (chains by role and side, the schema the clip step
+reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
+weighted, the dominant bone agrees with the nearest chain, joints inside the mesh), `overlay.png`, `stress.png` and
+`fit.blend`. A limb the mesh does not have stays at rest and takes no weight. Limits: the mesh must be roughly
+upright and symmetric about a plane; two same-side legs of a quadruped can claim each other's vertices.
+
 [examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
 capsule biped on the `megademon1` profile with keyed clips for every mode. It proves the route before any real art.
 

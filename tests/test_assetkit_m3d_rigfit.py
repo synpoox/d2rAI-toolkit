@@ -1,0 +1,143 @@
+"""assetkit.monster3d.rigfit: skeleton classification on two donor layouts and landmark measurement on a synthetic mesh.
+The rigs are hand-made fixtures (names, parents, positions), not game data."""
+import unittest
+
+try:
+    import numpy as np
+except ImportError as _e:
+    raise unittest.SkipTest("assetkit needs numpy (assetkit/requirements.txt): %s" % _e)
+
+from assetkit.monster3d import rigfit
+
+
+def make_rig(spec):
+    """spec: [(name, parent name or None, (x, y, z) in D2R space: y up, facing +z)]."""
+    names = [s[0] for s in spec]
+    bones = []
+    for n, p, (x, y, z) in spec:
+        w = np.eye(4)
+        w[:3, 3] = (x, y, z)
+        bones.append({"name": n, "parent": names.index(p) if p else -1, "world": w.tolist()})
+    return {"donor": "fixture", "bones": bones}
+
+
+def mirror(spec):
+    return [(n.replace("L_", "R_"), p and p.replace("L_", "R_"), (-x, y, z)) for n, p, (x, y, z) in spec]
+
+
+LEG = [("L_Thigh", "pelvis", (.12, 1.0, 0)), ("L_Calf", "L_Thigh", (.12, .55, 0)), ("L_Foot", "L_Calf", (.12, .1, 0)),
+       ("L_Toe_END", "L_Foot", (.12, .03, .15))]
+ARM = [("L_Clavicle", "chest", (.1, 1.55, 0)), ("L_UpperArm", "L_Clavicle", (.3, 1.55, 0)),
+       ("L_ForeArm", "L_UpperArm", (.55, 1.5, 0)), ("L_Wrist", "L_ForeArm", (.8, 1.45, 0)),
+       ("L_finger_A_A", "L_Wrist", (.9, 1.45, 0))]
+BODY = [("root", None, (0, 0, 0)), ("cog", "root", (0, 1.0, 0)), ("pelvis", "cog", (0, 1.0, 0)),
+        ("spine_01", "pelvis", (0, 1.15, 0)), ("spine_02", "spine_01", (0, 1.35, 0)), ("chest", "spine_02", (0, 1.5, 0)),
+        ("neck", "chest", (0, 1.62, 0)), ("head", "neck", (0, 1.72, 0)), ("jaw", "head", (0, 1.75, .05)),
+        ("L_eyeball", "head", (.03, 1.8, .08)), ("L_brow", "head", (.03, 1.85, .08))]
+BIPED = make_rig(BODY + LEG + mirror(LEG) + ARM + mirror(ARM))
+# a winged, tailed layout with other naming: wings off the chest, a tail hanging behind the pelvis
+WING = [("L_WingClav", "chest", (.1, 1.6, -.05)), ("L_Wing_Upper", "L_WingClav", (.4, 1.8, -.1)),
+        ("L_Wing_Wrist", "L_Wing_Upper", (.9, 2.2, -.1))]
+TAIL = [("back_cloth_BASE", "pelvis", (0, 1.0, -.1)), ("DemonBackCloth_back_cloth0", "back_cloth_BASE", (0, .8, -.3)),
+        ("DemonBackCloth_back_cloth1", "DemonBackCloth_back_cloth0", (0, .5, -.6)),
+        ("DemonBackCloth_back_cloth2", "DemonBackCloth_back_cloth1", (0, .2, -.9))]
+WINGED = make_rig(BODY + LEG + mirror(LEG) + ARM + mirror(ARM) + WING + mirror(WING) + TAIL)
+
+
+def capsule(a, b, r, m=24):
+    a, b = np.array(a, float), np.array(b, float)
+    d = b - a
+    L = np.linalg.norm(d)
+    d /= L
+    t = np.cross(d, [1, 0, 0] if abs(d[0]) < .9 else [0, 1, 0])
+    t /= np.linalg.norm(t)
+    u = np.cross(d, t)
+    rings = [(a + d * r * np.sin(p), r * np.cos(p)) for p in np.linspace(-np.pi / 2, 0, 8)[:-1]]
+    rings += [(a + d * s, r) for s in np.linspace(0, L, max(2, int(L / (r * .35))))]
+    rings += [(b + d * r * np.sin(p), r * np.cos(p)) for p in np.linspace(0, np.pi / 2, 8)[1:]]
+    return np.array([c + rr * (np.cos(q) * t + np.sin(q) * u) for c, rr in rings
+                     for q in np.linspace(0, 2 * np.pi, m, endpoint=False)])
+
+
+# Blender space (z up, facing -y), taller than the fixture rig, with a left arm only
+MESH = np.concatenate([capsule(*p) for p in [
+    ((0, 0, 1.0), (0, 0, 1.45), .2), ((0, 0, 1.55), (0, -.02, 1.75), .11), ((0, 0, 1.78), (0, -.03, 1.9), .09),
+    ((.12, 0, 1.0), (.13, 0, .12), .09), ((-.12, 0, 1.0), (-.13, 0, .12), .09),
+    ((.12, -.05, .06), (.13, -.2, .06), .06), ((-.12, -.05, .06), (-.13, -.2, .06), .06),
+    ((.25, 0, 1.45), (.5, 0, 1.0), .06), ((.5, 0, 1.0), (.6, -.15, .7), .05)]])
+
+
+class Classify(unittest.TestCase):
+    def test_biped(self):
+        c = rigfit.classify(BIPED)
+        self.assertEqual({ch["id"] for ch in c["chains"]}, {"axial_C", "arm_L", "arm_R", "leg_L", "leg_R"})
+        b = c["bones"]
+        self.assertEqual(b["L_finger_A_A"]["chain"], "arm_L")        # no name of its own: the parent's role
+        self.assertEqual(b["R_Toe_END"]["chain"], "leg_R")
+        self.assertEqual((b["jaw"]["role"], b["jaw"]["follows"], b["jaw"]["weighted"]), ("extra", "axial_C", True))
+        self.assertFalse(b["L_brow"]["weighted"])
+        self.assertEqual(b["root"]["role"], "none")
+        self.assertEqual(next(ch for ch in c["chains"] if ch["id"] == "arm_L")["root"], "L_Clavicle")
+
+    def test_winged_tailed(self):
+        c = rigfit.classify(WINGED)
+        self.assertEqual({ch["id"] for ch in c["chains"]},
+                         {"axial_C", "arm_L", "arm_R", "leg_L", "leg_R", "wing_L", "wing_R", "tail_C"})
+        tail = next(ch for ch in c["chains"] if ch["id"] == "tail_C")
+        self.assertEqual(tail["root"], "back_cloth_BASE")                # no bone named tail: the central chain behind
+        self.assertEqual(len(tail["bones"]), 4)
+        self.assertEqual(c["bones"]["L_Wing_Wrist"]["chain"], "wing_L")
+
+    def test_not_a_body(self):
+        with self.assertRaises(ValueError):
+            rigfit.classify(make_rig([("root", None, (0, 0, 0)), ("tail_a", "root", (0, 0, -1))]))
+
+
+class Landmarks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.c = rigfit.classify(BIPED)
+        cls.lm = rigfit.measure_landmarks(MESH, BIPED, cls.c)
+
+    def test_present_and_missing(self):
+        ch = self.lm["chains"]
+        self.assertEqual({k: v["present"] for k, v in ch.items()},
+                         {"axial_C": True, "arm_L": True, "arm_R": False, "leg_L": True, "leg_R": True})
+
+    def test_tips_on_the_mesh(self):
+        ch = self.lm["chains"]
+        self.assertAlmostEqual(ch["axial_C"]["tip"][2], 1.99, delta=0.1)           # top of the head
+        self.assertLess(ch["leg_L"]["tip"][2], 0.15)                               # the floor
+        self.assertGreater(ch["leg_L"]["tip"][0], 0)                               # on the left side of the mesh
+        self.assertLess(ch["leg_R"]["tip"][0], 0)
+        self.assertGreater(ch["arm_L"]["tip"][0], 0.4)                             # the hand, out to the left
+        self.assertLess(ch["arm_L"]["tip"][2], 1.0)
+        self.assertAlmostEqual(self.lm["center_x"], 0.0, delta=0.03)               # the missing arm does not shift it
+
+    def test_fit(self):
+        j = rigfit.fit_joints(BIPED, self.c, self.lm, MESH)
+        self.assertEqual(set(j), {b["name"] for b in BIPED["bones"]})
+        lo, hi = MESH.min(axis=0), MESH.max(axis=0)
+        for n in rigfit.weighted_bones(self.c, self.lm):
+            h = np.array(j[n]["head"])
+            self.assertTrue(((h >= lo - 1e-6) & (h <= hi + 1e-6)).all(), n)
+        self.assertNotIn("R_UpperArm", rigfit.weighted_bones(self.c, self.lm))     # absent: at rest, no weight
+        self.assertIn("jaw", rigfit.weighted_bones(self.c, self.lm))
+        self.assertLess(j["L_Wrist"]["head"][2], j["L_UpperArm"]["head"][2])       # the arm hangs the way the mesh's does
+
+
+class Gate(unittest.TestCase):
+    def test_gate(self):
+        c = rigfit.classify(BIPED)
+        lm = rigfit.measure_landmarks(MESH, BIPED, c)
+        j = rigfit.fit_joints(BIPED, c, lm, MESH)
+        nearest = lambda p: min(rigfit.weighted_bones(c, lm), key=lambda n: np.linalg.norm(np.array(j[n]["head"]) - p))
+        dom = [nearest(p) for p in MESH]
+        g = rigfit.weight_gate(MESH, dom, c, lm, j)
+        self.assertEqual(g["unweighted"], 0)
+        self.assertTrue(g["pass"], g)
+        self.assertFalse(rigfit.weight_gate(MESH, [None] + dom[1:], c, lm, j)["pass"])
+
+
+if __name__ == "__main__":
+    unittest.main()

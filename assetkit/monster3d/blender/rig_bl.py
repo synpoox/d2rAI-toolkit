@@ -1,0 +1,145 @@
+"""Blender side of the rig fit (numpy side: assetkit/monster3d/rigfit.py, which holds the classification schema).
+
+  blender -b <rig.blend> -noaudio --python rig_bl.py -- <rig.json> <mesh.npz> <work dir> [--tris 40000]
+
+rig.blend is made by author_bl.py rig from rig.json (`author rig`). mesh.npz holds `verts` (n, 3) and `faces` (m, 3 or 4)
+in Blender space: z up, the monster facing -y, +x its left, feet at the donor's scale or any (the fit scales to the mesh).
+The armature is fitted to the mesh (bones keep their roll via align_roll), the mesh is skinned by bone heat to the fitted
+bones only (islands bone heat skips take their nearest vertex's weights), and the work folder gets:
+  classification.json, landmarks.json, joints.json (head/tail per bone), gate.json (the weight gate, see rigfit.weight_gate,
+  plus the share of joint heads inside the mesh), overlay.png (front and side, joints over the mesh), stress.png
+  (rest and stress pose side by side, front view), fit.blend (the fitted master with the skinned mesh in LOD0).
+Exit code 1 when the weight gate fails.
+"""
+import importlib.util
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+spec = importlib.util.spec_from_file_location("rigfit", Path(__file__).resolve().parents[1] / "rigfit.py")
+rigfit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rigfit)
+
+
+def main():
+    a = sys.argv[sys.argv.index("--") + 1:]
+    rig_json, mesh_npz, work = a[0], a[1], Path(a[2])
+    tris = int(a[a.index("--tris") + 1]) if "--tris" in a else 0
+    work.mkdir(parents=True, exist_ok=True)
+    rig = json.loads(Path(rig_json).read_text())
+    z = np.load(mesh_npz)
+    me = bpy.data.meshes.new("body")
+    me.from_pydata(z["verts"].tolist(), [], z["faces"].tolist())
+    me.update()
+    body = bpy.data.objects.new("body", me)
+    bpy.data.collections["LOD0"].objects.link(body)
+    if tris and len(me.polygons) > tris:
+        bpy.context.view_layer.objects.active = body
+        body.select_set(True)
+        dec = body.modifiers.new("dec", "DECIMATE")
+        dec.ratio = tris / len(me.polygons)
+        bpy.ops.object.modifier_apply(modifier="dec")
+    V = np.array([v.co[:] for v in body.data.vertices])
+
+    cls = rigfit.classify(rig)
+    lm = rigfit.measure_landmarks(V, rig, cls)
+    joints = rigfit.fit_joints(rig, cls, lm, V)
+    for name, obj in (("classification", cls), ("landmarks", lm), ("joints", joints)):
+        (work / (name + ".json")).write_text(json.dumps(obj, indent=1))
+
+    # fit the armature, each bone keeping its roll as close to the donor's as the new direction allows
+    arm = bpy.data.objects["rig"]
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    for n, j in joints.items():
+        b = arm.data.edit_bones[n]
+        z_axis = b.z_axis.copy()
+        b.use_connect = False
+        b.head, b.tail = Vector(j["head"]), Vector(j["tail"])
+        b.align_roll(z_axis)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # bone heat to the fitted bones only, then nearest-vertex weights for the islands it skips
+    wb = set(rigfit.weighted_bones(cls, lm))
+    keep = {b.name: b.use_deform for b in arm.data.bones}
+    for b in arm.data.bones:
+        b.use_deform = b.name in wb
+    bpy.ops.object.select_all(action="DESELECT")
+    body.select_set(True)
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    for b in arm.data.bones:
+        b.use_deform = keep[b.name]
+    vs = body.data.vertices
+    bare = [v.index for v in vs if not any(g.weight > 1e-4 for g in v.groups)]
+    if bare:
+        from mathutils.kdtree import KDTree
+        sb = set(bare)
+        kd = KDTree(len(vs) - len(bare))
+        for v in vs:
+            if v.index not in sb:
+                kd.insert(v.co, v.index)
+        kd.balance()
+        for i in bare:
+            for g in vs[kd.find(vs[i].co)[1]].groups:
+                body.vertex_groups[g.group].add([i], g.weight, "REPLACE")
+    names = {g.index: g.name for g in body.vertex_groups}
+    dominant = [names[max(v.groups, key=lambda g: g.weight).group] if v.groups else None for v in vs]
+    gate = rigfit.weight_gate(V, dominant, cls, lm, joints)
+    gate["islands_filled"] = len(bare)
+    gate["max_influences"] = max((len(v.groups) for v in vs), default=0)
+
+    # joints inside the mesh: ray parity along three axes, majority
+    tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+    present = {i for i, e in lm["chains"].items() if e["present"]}
+    heads = [n for n in wb if (cls["bones"][n]["chain"] or cls["bones"][n]["follows"]) in present]
+
+    def inside(p):
+        votes = 0
+        for d in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+            hits, o = 0, Vector(p)
+            for _ in range(64):
+                loc = tree.ray_cast(o, Vector(d))[0]
+                if loc is None:
+                    break
+                hits, o = hits + 1, loc + Vector(d) * 1e-5
+            votes += hits % 2
+        return votes >= 2
+    gate["joints_inside"] = round(sum(inside(joints[n]["head"]) for n in heads) / max(len(heads), 1), 3)
+    (work / "gate.json").write_text(json.dumps(gate, indent=1))
+    rigfit.draw(work / "overlay.png", V, {n: joints[n] for n in wb}, cls, panel_w=480)
+
+    # stress pose: arms/wings swing out, legs kick forward, the head turns; rendered front view next to rest
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="POSE")
+    for ch in cls["chains"]:
+        if not lm["chains"][ch["id"]]["present"] or ch["role"] == "tail":
+            continue
+        sgn = -1 if ch["side"] == "R" else 1
+        axis, ang = {"arm": ((0, 1, 0), -50 * sgn), "wing": ((0, 1, 0), -30 * sgn), "leg": ((1, 0, 0), -35),
+                     "axial": ((0, 0, 1), 25)}[ch["role"]]
+        neck = [n for n in ch["bones"] if "neck" in rigfit.words(n)]
+        pb = arm.pose.bones[(neck or [ch["root"]])[0] if ch["role"] == "axial" else ch["root"]]
+        h = arm.matrix_world @ pb.head
+        rot = Matrix.Translation(h) @ Matrix.Rotation(math.radians(ang), 4, axis) @ Matrix.Translation(-h)
+        pb.matrix = rot @ pb.matrix
+        bpy.context.view_layer.update()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    ev = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    S = np.array([v.co[:] for v in ev.vertices])
+    both = np.concatenate([V, S + [(V[:, 0].max() - V[:, 0].min()) * 1.6, 0, 0]])
+    rigfit.draw(work / "stress.png", both, {}, None, axes=(0,), panel_w=1280)
+    bpy.ops.wm.save_as_mainfile(filepath=str(work / "fit.blend"))
+    print("RIGFIT gate", json.dumps(gate))
+    if not gate["pass"]:
+        sys.exit(1)
+
+
+main()
