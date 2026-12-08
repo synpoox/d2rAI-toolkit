@@ -89,7 +89,8 @@ class AuthorTest(unittest.TestCase):
                 (t / rel).parent.mkdir(parents=True, exist_ok=True)
                 (t / rel).write_bytes(body)
             out = t / "data" / "manifest.json"
-            with mock.patch.object(common, "MONSTER_FILE", str(t / "m.json")):
+            cfg = dict(common.MONSTER, name="t", donor="megademon1")
+            with mock.patch.object(common, "MONSTER_FILE", str(t / "m.json")), mock.patch.object(common, "MONSTER", cfg):
                 author.cmd_manifest([str(t / "master.blend"), str(t / "exp"), str(t / "stage"), str(t / "data"), str(out)])
             man = json.loads(out.read_text())
         sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731

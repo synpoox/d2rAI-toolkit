@@ -492,7 +492,11 @@ def cmd_manifest(a):
     """The build's provenance: inputs and tools by hash, every output file by path, size and hash."""
     if len(a) != 5:
         raise SystemExit(__doc__)
+    common.need_monster()
     master, exp, stage, data, out = (Path(p) for p in a)
+    for d in (stage / "overlay", data):
+        if not d.is_dir():
+            raise SystemExit("manifest: no folder %s" % d)
     monster = Path(common.MONSTER_FILE) if common.MONSTER_FILE else None
     export = json.loads((exp / "export.json").read_text(encoding="utf-8"))
     files = []
