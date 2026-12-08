@@ -2,6 +2,11 @@
 import random
 import unittest
 
+try:
+    import numpy, PIL  # noqa: E401,F401  (hdkit's own dependencies: pip install -r hdkit/requirements.txt)
+except ImportError as _e:
+    raise unittest.SkipTest("hdkit needs numpy and Pillow (hdkit/requirements.txt): %s" % _e)
+
 from hdkit.formats import dcc
 
 

@@ -7,6 +7,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    import numpy, PIL  # noqa: E401,F401  (hdkit's own dependencies: pip install -r hdkit/requirements.txt)
+except ImportError as _e:
+    raise unittest.SkipTest("hdkit needs numpy and Pillow (hdkit/requirements.txt): %s" % _e)
+
 import numpy as np
 from PIL import Image
 
