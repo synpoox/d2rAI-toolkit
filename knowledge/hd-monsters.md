@@ -139,7 +139,7 @@ Tried first, over many rounds, and kept only as a record:
 ### Not in the toolkit yet
 
 The stage scripts of this route (reference decode, design graph and Blender scripts, bake, clip fit, death and corpse,
-export) are not in `hdkit/` yet; they follow in a later change. The viewer, the sign-off and the formats they need are.
+export) are not in `assetkit/` yet; they follow in a later change. The viewer, the sign-off and the formats they need are.
 
 ## Route 3: an original monster from one Blender master
 

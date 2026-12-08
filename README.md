@@ -281,7 +281,7 @@ with 0 errors, installs with the game closed, and adds a row to the project's `T
 
 | Path | What's inside |
 |---|---|
-| [`hdkit/`](docs/hdkit.md) | Optional offline HD asset viewer, maps, models, sprite-to-3D, particle tools and MCP server |
+| [`assetkit/`](docs/assetkit.md) | Optional offline HD asset viewer, maps, models, sprite-to-3D, particle tools and MCP server |
 | [`modkit/`](modkit/) | The Python toolkit (`py -3 -m modkit -h`): CASC reading, tables, strings, UI layouts, sprites/PNG/DC6, HD maps, patch ops, the `skill` op, validator, installer, save editor |
 | [`knowledge/`](knowledge/README.md) | How D2R works for modders: limits, new game systems, tables, HD art, layouts, strings, saves, reverse engineering, addresses, debugging, porting |
 | [`.claude/skills/`](.claude/skills/) | Step-by-step guides the agent follows ([list below](#skills)) |

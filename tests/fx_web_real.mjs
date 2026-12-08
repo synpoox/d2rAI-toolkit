@@ -1,5 +1,5 @@
-// Headless-Chrome check of the hdfx web editor on the REAL tools: `python -m hdkit.view.webserve --fx --fx-roots d2r=<data folder>`
-// (hdkit/fx/api.py behind /api/fx/*), a game effect (Mephisto's ambient smoke by default). What the build offers today is checked
+// Headless-Chrome check of the hdfx web editor on the REAL tools: `python -m assetkit.view.webserve --fx --fx-roots d2r=<data folder>`
+// (assetkit/fx/api.py behind /api/fx/*), a game effect (Mephisto's ambient smoke by default). What the build offers today is checked
 // (list, inspect, property / texture / enable / tint / const / script edits, script validate, history, undo, export); features that need
 // a lane that has not landed (effect graph, simulator, renderer) must say so in the page instead of failing.
 //   node tests/fx_web_real.mjs <base url> <out folder> [effect path] [chrome binary]

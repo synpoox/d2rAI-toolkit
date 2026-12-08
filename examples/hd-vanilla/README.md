@@ -1,12 +1,12 @@
 # Example: the HD viewer and map viewer on vanilla files
 
-A short run of `hdkit` on the base game only: one vanilla monster in the viewer, and one vanilla map in the map
+A short run of `assetkit` on the base game only: one vanilla monster in the viewer, and one vanilla map in the map
 viewer. Nothing here is game art: the script reads your own copy of the game and writes its pictures to your work
 folder, outside the repository.
 
 ## What you need
 
-- A venv with `hdkit/requirements.txt` (numpy, Pillow, scipy, wgpu). It needs a GPU with Vulkan, Metal or D3D12.
+- A venv with `assetkit/requirements.txt` (numpy, Pillow, scipy, wgpu). It needs a GPU with Vulkan, Metal or D3D12.
 - The base game files, either way:
   - **CASC** (the default): `[game] dir` in your config names a D2R folder (best a test copy, see
     [testing/README.md](../../testing/README.md)), and CascLib is built (`tools/build_casclib.ps1`, on Windows).
@@ -17,13 +17,13 @@ folder, outside the repository.
 ## Run it
 
 ```powershell
-Copy-Item examples/hd-vanilla/hdkit.toml ~/hdkit-example.toml  # then edit it
-$env:HDKIT_CONFIG = (Resolve-Path ~/hdkit-example.toml).Path
+Copy-Item examples/hd-vanilla/assetkit.toml ~/assetkit-example.toml  # then edit it
+$env:ASSETKIT_CONFIG = (Resolve-Path ~/assetkit-example.toml).Path
 .venv-hd/Scripts/python examples/hd-vanilla/run_example.py --dry
 .venv-hd/Scripts/python examples/hd-vanilla/run_example.py
 ```
 
-The steps (each is one `python -m hdkit.view ...` command you can run alone):
+The steps (each is one `python -m assetkit.view ...` command you can run alone):
 
 | Step | Command | Output |
 |-|-|-|
@@ -36,11 +36,11 @@ The steps (each is one `python -m hdkit.view ...` command you can run alone):
 | Classic map | `map classic act1/cathedrl/cathy3 --source d2r` | the map drawn from its .ds1 and .dt1 |
 | Classic and HD | `map sheet act1/cathedrl/cathy3 --source d2r` | classic and HD side by side (needs the HD preset from CASC) |
 
-Then try the browser page (`python -m hdkit.view export-web ...` and `serve-web`), the map page
-(`python -m hdkit.view map serve`) and the same commands through the MCP server ([mcp/README.md](../../mcp/README.md)).
+Then try the browser page (`python -m assetkit.view export-web ...` and `serve-web`), the map page
+(`python -m assetkit.view map serve`) and the same commands through the MCP server ([mcp/README.md](../../mcp/README.md)).
 
-Pick any other vanilla unit with `--monster` (`python -m hdkit.view ls units` lists them) and any vanilla map with
-`--map` (`python -m hdkit.view map ls --source d2r`).
+Pick any other vanilla unit with `--monster` (`python -m assetkit.view ls units` lists them) and any vanilla map with
+`--map` (`python -m assetkit.view map ls --source d2r`).
 
 ## Where to go next
 

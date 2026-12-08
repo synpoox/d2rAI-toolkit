@@ -1,0 +1,525 @@
+"""The authored-monster route: one Blender master -> native HD unit and classic (Legacy) DCC/COF art.
+
+  python -m assetkit.monster3d author rig    --monster <monster.json> <rig.json>
+  python -m assetkit.monster3d author hd     --monster <monster.json> <export dir> <stage dir>
+  python -m assetkit.monster3d author index  --monster <monster.json> <stage dir> <model_lod_desc.bin>
+  python -m assetkit.monster3d author legacy --monster <monster.json> <render dir> <data dir>
+  python -m assetkit.monster3d author check  --monster <monster.json> <stage dir> <data dir>
+  python -m assetkit.monster3d author sheet  --monster <monster.json> <stage dir> <data dir> <out.png> [--modes A1,DT]
+  python -m assetkit.monster3d author manifest --monster <monster.json> <master.blend> <export dir> <stage dir> <data dir> <out.json>
+
+Unlike the sprite-fitting route (docs/monster-sprite-to-3d.md) nothing is fitted to an old sprite: the mesh, rig and
+clips are authored in Blender (assetkit/monster3d/blender/author_bl.py: rig, export, render) on a donor skeleton, and both
+renderers are built from the same master. docs/monster-authoring.md is the guide.
+
+The monster config adds to MONSTER_DEFAULTS:
+  "modes":  {"NU": {"clip": "neutral", "frames": 8, "speed": 168, "events": {"7": 1}}, ...}: per classic mode the
+            master's action (= the donor clip slot it fills), the classic frame count and COF speed (fps = 25 x speed /
+            256; the HD clip lasts frames / fps) and COF frame events (1 attack, 2 missile, 3 sound, 4 skill).
+  "aliases": {"walk2": "walk", ...}: donor clip slots filled with another clip; a slot named nowhere is filled with
+            the master's "neutral" action held still.
+  "legacy": {"comp": "tr", "style": "lit", "wclass": "hth", "dirs": 8, "canvas": [w, h], "anchor": [x, y],
+            "palette": "act1", "alpha": 0.5, "light": {...}}: classic output settings (author_bl.py render).
+
+rig     dumps the donor skeleton (names, parents, bind world matrices) for author_bl.py rig.
+hd      runs s0_base for the donor, then puts the master's export in: every LOD's mesh and weights, the maps (BC3
+        albedo, DXT5nm normal, ORM), every clip slot (lengths from "modes"), the state machine's bindings, the unit
+        scale. Writes <stage>/overlay like the other stage scripts.
+index   adds the unit's torso.model to a model_lod_desc.bin with its own records (a new path that is not there loads and is
+        never drawn).
+legacy  turns author_bl.py render's frames into <data>/global/monsters/<token>/<comp>/<token><comp><style><mode><wclass>.dcc,
+        <data>/global/monsters/<token>/cof/<token><mode><wclass>.cof and an identity palshift.dat; the palette's
+        indices 1..224 (the same in every act), alpha cut, 4 codes per cell.
+sheet   HD (assetkit.view) above Legacy for every mode at its event frame (else the middle one), classic direction order.
+manifest records how the files were made: the toolkit commit, Blender's version, the sha256 of the monster config, the
+        master and the export, and the path, size and sha256 of every file under <stage>/overlay and <data>.
+check   cross-checks the two: clip lengths against COF frames and speed, events, directions, COF boxes against frames.
+"""
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from assetkit.monster3d import common
+
+MODE_IDS = {"DT": 0, "NU": 1, "WL": 2, "GH": 3, "A1": 4, "A2": 5, "BL": 6, "SC": 7, "S1": 8, "S2": 9, "S3": 10,
+            "S4": 11, "DD": 12, "KB": 13, "SQ": 14, "RN": 15}
+KINDS = {"AlbedoTexture": "alb", "NormalTexture": "nrm", "ORMTexture": "orm", "ThicknessTexture": "sss", "MaskTexture": "msk"}
+PALETTE_LAST = 224          # indices above differ per act palette
+
+
+def mode_length(m: dict) -> float:
+    return int(m["frames"]) / (25.0 * int(m["speed"]) / 256)
+
+
+def prefetch(donor: str):
+    """The donor unit's files into common.D2R when that folder is assetkit's CASC cache (assetkit.view.casc); a plain extract
+    already has them."""
+    try:
+        from assetkit.view import casc
+        root = casc.from_site()
+    except Exception:  # noqa: BLE001  (no game configured: common.D2R must be a full extract)
+        return
+    base = "data/hd/character/enemy/%s" % donor
+    want = [base + ".json", base + "/%s_state_machine.json" % donor, base + "/animation/combined.animations",
+            base + "/skeleton/%s.skeleton" % donor] + [base + "/torso_lod%d.model" % k for k in range(5)]
+    unit = root.find(base + ".json")
+    if unit is not None:
+        dep = json.loads(Path(unit).read_text(encoding="utf-8"))["dependencies"]
+        want += [d["path"] for k in ("textures", "json", "models", "skeletons") for d in dep.get(k, [])]
+    for p in want:
+        root.find(p)
+
+
+def donor_skeleton(donor: str):
+    from assetkit.formats import d2r_model as dm
+    path = common.D2R / "hd/character/enemy" / donor / "skeleton" / (donor + ".skeleton")
+    tree = dm.parse_tree(dm.Gr2File.read(path.read_bytes()))
+    out = []
+    for b in tree["Skeletons"][0]["Bones"]:
+        inv = np.array(b["InverseWorldTransform"], float).reshape(4, 4).T     # stored row-vector; column form here
+        out.append({"name": b["Name"], "parent": int(b["ParentIndex"]), "world": np.linalg.inv(inv).tolist()})
+    return out
+
+
+def cmd_rig(a):
+    m = common.need_monster()
+    prefetch(m["donor"])
+    bones = donor_skeleton(m["donor"])
+    Path(a[0]).write_text(json.dumps({"donor": m["donor"], "scale": float(m.get("scale", 1.0)), "bones": bones}))
+    print("rig: %s, %d bones -> %s" % (m["donor"], len(bones), a[0]))
+
+
+# --- hd --------------------------------------------------------------------------------------------------------------
+
+def set_bind(bones, worlds: dict) -> list:
+    """Rewrite a GR2 skeleton (list of bone Objs) to bind world matrices `worlds` {name: 4x4 column-vector}: every bone
+    whose own or parent's matrix changed gets a new rest Transform (rigid: position + orientation) and inverse world
+    transform. Returns the names rewritten."""
+    from assetkit.formats import d2r_model as dm
+    from assetkit.monster3d.s5_death import mat_q
+    W = {}
+    for b in bones:
+        inv = np.array(b["InverseWorldTransform"], float).reshape(4, 4).T
+        W[b["Name"]] = np.linalg.inv(inv)
+    names = [b["Name"] for b in bones]
+    changed = {n for n in names if n in worlds and np.abs(worlds[n] - W[n]).max() > 1e-4}
+    done = []
+    for b in bones:
+        n, p = b["Name"], int(b["ParentIndex"])
+        pn = names[p] if p >= 0 else None
+        if n not in changed and pn not in changed:
+            continue
+        Wn = worlds.get(n, W[n])
+        Wp = worlds.get(pn, W[pn]) if pn else np.eye(4)
+        L = np.linalg.inv(Wp) @ Wn
+        if np.abs(np.linalg.norm(L[:3, :3], axis=0) - 1).max() > 1e-3:
+            raise SystemExit("bone %s: its bind is scaled or sheared; only rigid binds can be rewritten" % n)
+        tr = b["Transform"]
+        b["Transform"] = dm.Transform(tr.flags | 3, tuple(float(x) for x in L[:3, 3]), tuple(float(x) for x in mat_q(L[:3, :3])),
+                                      (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+        b["InverseWorldTransform"] = [float(x) for x in np.linalg.inv(Wn).T.ravel()]
+        done.append(n)
+    return done
+
+
+def body_mesh(tree, material=None) -> str:
+    """The donor mesh the master's mesh replaces (its material is kept): the one with material `material`, else the
+    largest."""
+    meshes = tree["Meshes"]
+    if material:
+        for me in meshes:
+            mb = me["MaterialBindings"]
+            if mb and mb[0]["Material"]["Name"] == material:
+                return me["Name"]
+        raise SystemExit("no donor mesh with material %s" % material)
+    return max(meshes, key=lambda me: len(me["PrimaryVertexData"]["Vertices"].obj or []))["Name"]
+
+
+def cmd_hd(a):
+    from assetkit.formats import d2r_mesh, d2r_model as dm, d2r_texture
+    from assetkit.monster3d import s0_base
+    from assetkit.monster3d.s5_build import dxt5nm
+    from PIL import Image
+    m = common.need_monster()
+    exp, stage = Path(a[0]), Path(a[1])
+    info = json.loads((exp / "export.json").read_text())
+    if stage.exists():
+        shutil.rmtree(stage)
+    prefetch(m["donor"])
+    s0_base.main([str(stage)])
+    out, folder, name = stage / "overlay", common.FOLDER, common.NAME
+    base = json.loads((stage / "build.json").read_text())
+    bind = np.load(exp / "bind.npz")
+    names, parent = [str(n) for n in bind["names"]], [int(p) for p in bind["parent"]]
+    donor = {b["name"]: np.array(b["world"]) for b in donor_skeleton(m["donor"])}
+    worlds = {n: np.array(W) for n, W in zip(names, bind["world"])}
+    moved = sorted(n for n in names if np.abs(worlds[n] - donor[n]).max() > 1e-3)
+    report = {"unit": common.UNIT, "donor": m["donor"], "moved_bones": moved, "lods": [], "clips": {}}
+    if moved:       # the master's proportions: its own skeleton beside the models, every LOD's skeleton the same
+        donor_dir = "hd/character/enemy/%s" % m["donor"]
+        sk_rel = "%s/skeleton/%s.skeleton" % (folder, name)
+        g, tree = d2r_mesh.load_model(common.D2R / donor_dir / "skeleton" / ("%s.skeleton" % m["donor"]))
+        set_bind(tree["Skeletons"][0]["Bones"], worlds)
+        d2r_mesh.write_model(g, tree, out / sk_rel)
+        unit_path = out / common.UNIT_JSON
+        unit = json.loads(unit_path.read_text(encoding="utf-8"))
+        for e in unit["entities"]:
+            for c in e["components"]:
+                if c["type"] == "SkeletonDefinitionComponent":
+                    c["filename"] = "data/" + sk_rel
+        dep = unit["dependencies"]
+        dep["skeletons"] = [{"path": "data/" + sk_rel}]
+        unit_path.write_text(json.dumps(unit, separators=(",", ":")), encoding="utf-8")
+        print("skeleton: %d bones moved -> %s" % (len(moved), sk_rel))
+    for k in range(5):
+        lod = np.load(exp / ("lod%d.npz" % k))
+        path = out / folder / ("torso_lod%d.model" % k)
+        g, tree = d2r_mesh.load_model(path)
+        if moved:
+            set_bind(tree["Skeletons"][0]["Bones"], worlds)
+        have = {b["Name"] for b in tree["Skeletons"][0]["Bones"]}
+        I, Wt = lod["bone_idx"].copy(), lod["weights"]
+        used = sorted(set(I[Wt > 0].ravel().tolist()))
+        sub = {}
+        for b in used:      # a bone this LOD's skeleton lacks: its nearest ancestor that it has
+            j = b
+            while names[j] not in have:
+                j = parent[j]
+                if j < 0:
+                    raise SystemExit("lod %d: no ancestor of %s in the model skeleton" % (k, names[b]))
+            sub[b] = j
+        binding = sorted(set(sub.values()))
+        pos_in = {b: i for i, b in enumerate(binding)}
+        I2 = np.vectorize(lambda b: pos_in.get(sub.get(b, binding[0]), 0))(I)
+        body = body_mesh(tree, m.get("body_material"))
+        d2r_mesh.replace_with_mesh(tree, body, lod["pos"], lod["nrm"], lod["uv"], lod["tris"], bone_idx=I2, weights=Wt,
+                                   bones=[names[b] for b in binding])
+        size = d2r_mesh.write_model(g, tree, path)
+        report["lods"].append({"lod": k, "vertices": len(lod["pos"]), "triangles": len(lod["tris"]),
+                               "bindings": len(binding), "bytes": size})
+        print("lod %d: %d vertices, %d triangles, %d bones" % (k, len(lod["pos"]), len(lod["tris"]), len(binding)))
+
+    # maps: what the donor's material uses, from the master's images (flat where the master has none)
+    maps = info.get("maps", {})
+    size = int(m.get("atlas", 2048))
+
+    def img(kind, mode="RGB"):
+        return np.asarray(Image.open(exp / maps[kind]).convert(mode).resize((size, size), Image.LANCZOS)) if kind in maps else None
+
+    alb = img("albedo")
+    nrm = img("normal")
+    rough = img("roughness", "L")
+    spec = int(round(255 * float(m.get("specular", 0.25))))
+    px = {"alb": np.dstack([alb if alb is not None else np.full((size, size, 3), 128, np.uint8),
+                            np.full((size, size), 255, np.uint8)]),
+          "nrm": dxt5nm(nrm) if nrm is not None else np.tile(np.array([255, 128, 0, 128], np.uint8), (size, size, 1)),
+          "orm": np.dstack([np.full((size, size), 255, np.uint8),
+                            rough if rough is not None else np.full((size, size), 209, np.uint8),
+                            np.zeros((size, size), np.uint8), np.full((size, size), spec, np.uint8)]),
+          "sss": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1)),
+          "msk": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1))}
+    for usage in base.get("maps", []):
+        kind = KINDS[usage]
+        dest = out / folder / ("%s_%s.texture" % (name, kind))
+        d2r_texture.write_bc3(dest, px[kind], int(np.log2(size)) + 1, linear=kind != "alb")
+        report.setdefault("maps", {})[kind] = maps.get({"alb": "albedo", "nrm": "normal", "orm": "roughness"}.get(kind, ""), "flat")
+
+    # clips: every slot of the donor's file
+    from assetkit.monster3d.s5_death import ClipWriter
+    anim = out / folder / "animation" / "combined.animations"
+    g = dm.Gr2File.read(anim.read_bytes())
+    tree = dm.parse_tree(g)
+    cw = ClipWriter(tree)
+    length = {mm["clip"]: mode_length(mm) for mm in m["modes"].values()}
+    aliases = m.get("aliases", {})
+    clips = {p.stem[5:]: p for p in exp.glob("clip_*.npz")}
+    if "neutral" not in clips:
+        raise SystemExit("the master has no 'neutral' action")
+    idx = {n: i for i, n in enumerate(names)}
+    for an in tree["Animations"]:
+        slot = an["Name"]
+        src = slot if slot in clips else aliases.get(slot)
+        held = src not in clips
+        c = np.load(clips["neutral" if held else src])
+        L = length.get(slot) or length.get(src) or float(an["Duration"])
+        ts, Q, P = (c["times"][:1], c["quat"][:1], c["pos"][:1]) if held else (c["times"] * L, c["quat"], c["pos"])
+        for tg in an["TrackGroups"]:
+            for tr in tg["TransformTracks"]:
+                i = idx.get(tr["Name"])
+                if i is not None:
+                    cw.set_track(tr, Q[:, i], P[:, i], ts)
+        an["Duration"] = float(L)
+        report["clips"][slot] = {"from": "neutral (held)" if held else src, "length": round(L, 4), "samples": len(ts)}
+    d2r_mesh.write_model(g, tree, anim)
+
+    # state machine: a mode's state plays its clip only (the donor's walk picks between walk and walk2)
+    sm_path = out / folder / ("%s_state_machine.json" % name)
+    sm = json.loads(sm_path.read_text(encoding="utf-8"))
+    for st in sm["states"]:
+        for mode, mm in m["modes"].items():
+            if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
+                st["animationBindings"] = {k: [mm["clip"]] for k in st["animationBindings"]}
+    sm_path.write_text(json.dumps(sm, indent=1), encoding="utf-8")
+
+    # unit scale: the torso entity carries the master's d2r_scale
+    unit_path = out / common.UNIT_JSON
+    unit = json.loads(unit_path.read_text(encoding="utf-8"))
+    s = float(info.get("scale", 1.0))
+    torso = next(e for e in unit["entities"] if e["name"] == "entity_torso")
+    torso["components"] = [c for c in torso["components"] if c["type"] != "TransformDefinitionComponent"]
+    if abs(s - 1.0) > 1e-6:
+        torso["components"].append({"type": "TransformDefinitionComponent", "name": "entity_torso_TransformDefinition",
+                                    "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                                    "orientation": {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0},
+                                    "scale": {"x": s, "y": s, "z": s}, "inheritOnlyPosition": False})
+    unit_path.write_text(json.dumps(unit, separators=(",", ":")), encoding="utf-8")
+    report["scale"] = s
+    lods = [np.load(exp / ("lod%d.npz" % k)) for k in range(5)]
+    report["bounds"] = [(lods[0]["pos"].min(0) * s).tolist(), (lods[0]["pos"].max(0) * s).tolist()]
+    (stage / "author.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    print("hd: unit %s, clips %s" % (common.UNIT, ", ".join("%s<-%s" % (k, v["from"]) for k, v in report["clips"].items())))
+
+
+def cmd_index(a):
+    """Add (or replace) the unit's model in a model_lod_desc.bin: its own records, read from the stage's LOD files."""
+    from assetkit.formats import d2r_mesh, model_lod_desc
+    common.need_monster()
+    stage, table = Path(a[0]), Path(a[1])
+    folder = stage / "overlay" / common.FOLDER
+    lods = []
+    for k in range(5):
+        _g, tree = d2r_mesh.load_model(folder / ("torso_lod%d.model" % k))
+        meshes = []
+        for me in tree["Meshes"]:
+            ed = me["ExtendedData"].obj
+            meshes.append({"bounds": (tuple(ed["bbMin"]), tuple(ed["bbMax"])), "layer": 1,
+                           "bones": len(me["BoneBindings"]), "format": 0x04})
+        lods.append({"flipbook": 0, "meshes": meshes})
+    lo = np.min([mm["bounds"][0] for l in lods for mm in l["meshes"]], 0)
+    hi = np.max([mm["bounds"][1] for l in lods for mm in l["meshes"]], 0)
+    path = "data/%s/torso.model" % common.FOLDER
+    data = model_lod_desc.add_own(table.read_bytes(), {path: {"bounds": (tuple(lo), tuple(hi)), "model_type": 256, "lods": lods}})
+    table.write_bytes(data)
+    print("index: %s (%d LODs) in %s" % (path, len(lods), table))
+
+
+# --- legacy ----------------------------------------------------------------------------------------------------------
+
+def palette(name: str) -> np.ndarray:
+    """256 RGB rows of data/global/palette/<name>/pal.dat (stored B, G, R)."""
+    p = common.D2R / "global" / "palette" / name / "pal.dat"
+    if not p.is_file():
+        from assetkit.view import casc
+        p = casc.from_site().find("data/global/palette/%s/pal.dat" % name)
+        if p is None:
+            raise SystemExit("no palette %s" % name)
+    return np.frombuffer(Path(p).read_bytes()[:768], np.uint8).reshape(256, 3)[:, ::-1].copy()
+
+
+def quantise(rgba: np.ndarray, pal: np.ndarray, alpha: float) -> np.ndarray:
+    """(h, w, 4) uint8 -> palette indices 1..224 by CIELAB distance; 0 where alpha < `alpha`."""
+    from skimage.color import rgb2lab
+    lab_pal = rgb2lab(pal[1:PALETTE_LAST + 1][None].astype(float) / 255)[0]
+    a = rgba[..., 3].astype(float) / 255
+    rgb = rgba[..., :3].astype(float) / 255 / np.maximum(a, 1e-6)[..., None]      # un-premultiply the edge
+    on = a >= alpha
+    out = np.zeros(rgba.shape[:2], np.uint8)
+    if on.any():
+        lab = rgb2lab(np.clip(rgb[on], 0, 1)[None])[0]
+        d = ((lab[:, None, :] - lab_pal[None]) ** 2).sum(2)
+        out[on] = 1 + d.argmin(1)
+    return out
+
+
+def cmd_legacy(a):
+    from PIL import Image
+    from assetkit.formats import cof, dcc
+    m = common.need_monster()
+    L = m.get("legacy", {})
+    rdir, data = Path(a[0]), Path(a[1])
+    info = json.loads((rdir / "render.json").read_text())
+    token, comp, style, wc = m["token"], L.get("comp", "tr"), L.get("style", "lit"), L.get("wclass", "hth")
+    pal = palette(L.get("palette", "act1"))
+    ss, (ax, ay) = int(info["ss"]), info["anchor"]
+    mdir = data / "global" / "monsters" / token
+    (mdir / comp).mkdir(parents=True, exist_ok=True)
+    (mdir / "cof").mkdir(parents=True, exist_ok=True)
+    report = {}
+    for mode, mm in m["modes"].items():
+        if mode not in info["modes"]:
+            raise SystemExit("mode %s was not rendered" % mode)
+        nf, dirs = int(mm["frames"]), int(L.get("dirs", 8))
+        frames_by_dir, box = [], [10 ** 6, -10 ** 6, 10 ** 6, -10 ** 6]
+        for d in range(dirs):
+            frames = []
+            for f in range(nf):
+                im = Image.open(rdir / mode / ("d%d_f%02d.png" % (d, f))).convert("RGBA")
+                arr = np.asarray(im).astype(np.float32)
+                arr[..., :3] *= arr[..., 3:] / 255                  # premultiplied, so the box filter keeps edges clean
+                small = arr.reshape(arr.shape[0] // ss, ss, arr.shape[1] // ss, ss, 4).mean((1, 3))
+                idx = quantise(np.clip(small, 0, 255).astype(np.uint8), pal, float(L.get("alpha", 0.5)))
+                ys, xs = np.nonzero(idx)
+                if len(xs) == 0:
+                    ys, xs = np.array([ay]), np.array([ax])
+                x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+                crop = idx[y0:y1, x0:x1]
+                frames.append((int(x0 - ax), int(y0 - ay), int(x1 - x0), int(y1 - y0), crop.tobytes()))
+                box = [min(box[0], x0 - ax), max(box[1], x1 - ax), min(box[2], y0 - ay), max(box[3], y1 - ay)]
+            frames_by_dir.append(frames)
+        stats = {}
+        blob = dcc.encode(frames_by_dir, pal.tolist(), stats)
+        (mdir / comp / ("%s%s%s%s%s.dcc" % (token, comp, style, mode.lower(), wc))).write_bytes(blob)
+        events = {int(k): int(v) for k, v in mm.get("events", {}).items()}
+        c = cof.write_cof(nf, dirs, int(mm["speed"]), tuple(int(v) for v in box), [(comp, wc)], events)
+        (mdir / "cof" / ("%s%s%s.cof" % (token, mode.lower(), wc))).write_bytes(c)
+        report[mode] = {"frames": nf, "dirs": dirs, "box": [int(v) for v in box], "dcc_bytes": len(blob),
+                        "cells_reduced": stats.get("reduced", 0)}
+        print("legacy %s: %d x %d frames, box %s, %d bytes, %d cells reduced" % (
+            mode, dirs, nf, report[mode]["box"], len(blob), stats.get("reduced", 0)), flush=True)
+    (mdir / "cof" / "palshift.dat").write_bytes(bytes(range(256)) * 8)
+    (data / ("legacy_%s.json" % common.NAME)).write_text(json.dumps(report, indent=1))
+
+
+# --- check -----------------------------------------------------------------------------------------------------------
+
+def cmd_check(a):
+    """The HD clips and the classic files agree: length = frames / fps, events, directions."""
+    from assetkit.formats import d2r_model as dm, dcc
+    from assetkit.view import classic
+    m = common.need_monster()
+    L = m.get("legacy", {})
+    stage, data = Path(a[0]), Path(a[1])
+    tree = dm.parse_tree(dm.Gr2File.read((stage / "overlay" / common.FOLDER / "animation" / "combined.animations").read_bytes()))
+    dur = {an["Name"]: float(an["Duration"]) for an in tree["Animations"]}
+    token, comp, style, wc = m["token"], L.get("comp", "tr"), L.get("style", "lit"), L.get("wclass", "hth")
+    bad = []
+    for mode, mm in m["modes"].items():
+        mdir = data / "global" / "monsters" / token
+        c = classic.read_cof((mdir / "cof" / ("%s%s%s.cof" % (token, mode.lower(), wc))).read_bytes())
+        d = dcc.decode((mdir / comp / ("%s%s%s%s%s.dcc" % (token, comp, style, mode.lower(), wc))).read_bytes())
+        want = {int(k): int(v) for k, v in mm.get("events", {}).items()}
+        got = {i: e for i, e in enumerate(c.events) if e}
+        checks = {"cof frames": c.frames == int(mm["frames"]), "cof speed": c.speed == int(mm["speed"]),
+                  "events": got == want, "dcc dirs": len(d) == c.dirs, "dcc frames": all(len(x[4]) == c.frames for x in d),
+                  "hd length": abs(dur.get(mm["clip"], -1) - mode_length(mm)) < 1e-3}
+        bad += ["%s: %s" % (mode, k) for k, ok in checks.items() if not ok]
+        print(mode, " ".join("%s=%s" % (k, "ok" if ok else "BAD") for k, ok in checks.items()))
+    if bad:
+        raise SystemExit("check failed: " + ", ".join(bad))
+    print("check: all modes agree")
+
+
+# classic direction (0 SW, 1 NW, 2 NE, 3 SE, 4 S, 5 W, 6 N, 7 E) -> assetkit.view facing key (0 = screen bottom, clockwise)
+VIEW_KEY = {0: 1, 1: 3, 2: 5, 3: 7, 4: 0, 5: 2, 6: 4, 7: 6}
+
+
+def cmd_sheet(a):
+    """HD (assetkit.view) over Legacy (the DCC as built) for each mode at one frame, the 8 directions in classic order."""
+    import subprocess
+    import tempfile
+    from PIL import Image, ImageDraw
+    from assetkit.formats import dcc
+    m = common.need_monster()
+    L = m.get("legacy", {})
+    stage, data, out = Path(a[0]), Path(a[1]), Path(a[2])
+    modes = [x for x in (a[a.index("--modes") + 1].split(",") if "--modes" in a else m["modes"])]
+    pal = palette(L.get("palette", "act1"))
+    token, comp, style, wc = m["token"], L.get("comp", "tr"), L.get("style", "lit"), L.get("wclass", "hth")
+    T = 180
+    rows = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for mode in modes:
+            mm = m["modes"][mode]
+            nf = int(mm["frames"])
+            ev = sorted(int(k) for k in mm.get("events", {}))
+            f = ev[0] if ev else nf // 2
+            fps = 25.0 * int(mm["speed"]) / 256
+            vdir = Path(tmp) / mode
+            cmd = [sys.executable, "-m", "assetkit.view", "render", "data/%s" % common.UNIT_JSON, "--root", str(stage / "overlay"),
+                   "--facings", "8", "--clip", mm["clip"], "--time", "%.4f" % (f / fps), "--out", str(vdir)]
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+            d = dcc.decode((data / "global/monsters" / token / comp / ("%s%s%s%s%s.dcc" % (token, comp, style, mode.lower(), wc))).read_bytes())
+            hd_row, lg_row = [], []
+            for k in range(8):
+                hd = Image.open(sorted(vdir.glob("*_k%d.png" % VIEW_KEY[k]))[0]).convert("RGB")
+                hd.thumbnail((T, T))
+                t = Image.new("RGB", (T, T), (40, 40, 40))
+                t.paste(hd, ((T - hd.width) // 2, (T - hd.height) // 2))
+                ImageDraw.Draw(t).text((3, 3), "HD %s f%d d%d" % (mode, f, k), fill=(255, 255, 0))
+                hd_row.append(np.asarray(t))
+                x, y, w, h, px = d[k][4][min(f, len(d[k][4]) - 1)]
+                im = np.full((T, T, 3), 60, np.uint8)
+                a_ = np.frombuffer(px, np.uint8).reshape(h, w)
+                ox, oy = T // 2 + x, int(T * 0.85) + y
+                ys, xs = np.nonzero(a_)
+                ok = (ys + oy >= 0) & (ys + oy < T) & (xs + ox >= 0) & (xs + ox < T)
+                im[ys[ok] + oy, xs[ok] + ox] = pal[a_[ys[ok], xs[ok]]]
+                t = Image.fromarray(im)
+                ImageDraw.Draw(t).text((3, 3), "Legacy %s f%d d%d" % (mode, f, k), fill=(255, 255, 0))
+                lg_row.append(np.asarray(t))
+            rows += [np.hstack(hd_row), np.hstack(lg_row)]
+    Image.fromarray(np.vstack(rows)).save(out)
+    print("sheet:", out)
+
+
+def _sha(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _toolkit_commit() -> dict:
+    import subprocess
+    root = Path(__file__).resolve().parents[2]
+    try:
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "assetkit"], capture_output=True,
+                               text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None}
+    return {"commit": head.stdout.strip(), "dirty": bool(dirty.stdout.strip())}
+
+
+def cmd_manifest(a):
+    """The build's provenance: inputs and tools by hash, every output file by path, size and hash."""
+    if len(a) != 5:
+        raise SystemExit(__doc__)
+    common.need_monster()
+    master, exp, stage, data, out = (Path(p) for p in a)
+    for d in (stage / "overlay", data):
+        if not d.is_dir():
+            raise SystemExit("manifest: no folder %s" % d)
+    monster = Path(common.MONSTER_FILE) if common.MONSTER_FILE else None
+    export = json.loads((exp / "export.json").read_text(encoding="utf-8"))
+    files = []
+    for label, root in (("overlay", stage / "overlay"), ("data", data)):
+        for f in sorted(p for p in root.rglob("*") if p.is_file() and p.resolve() != out.resolve()):
+            files.append({"path": f.relative_to(root).as_posix(), "root": label,
+                          "bytes": f.stat().st_size, "sha256": _sha(f)})
+    man = {"monster": common.NAME, "unit": common.UNIT, "token": common.TOKEN, "donor": common.MONSTER["donor"],
+           "toolkit": _toolkit_commit(), "blender": export.get("blender"),
+           "inputs": {"monster.json": _sha(monster) if monster else None, "master.blend": _sha(master),
+                      "export.json": _sha(exp / "export.json")},
+           "outputs": files}
+    out.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    print("manifest: %d files, toolkit %s%s" % (len(files), (man["toolkit"]["commit"] or "?")[:10],
+                                                  " (dirty)" if man["toolkit"]["dirty"] else ""))
+
+
+def main():
+    a = sys.argv[1:]
+    cmds = {"rig": cmd_rig, "hd": cmd_hd, "index": cmd_index, "legacy": cmd_legacy, "check": cmd_check, "sheet": cmd_sheet,
+            "manifest": cmd_manifest}
+    if not a or a[0] not in cmds:
+        raise SystemExit(__doc__)
+    cmds[a[0]](a[1:])
+
+
+if __name__ == "__main__":
+    main()

@@ -17,6 +17,7 @@ dump/
 out/
 .venv/
 .venv-hd/
+/assetkit.toml
 /hdkit.toml
 /.mcp.json
 .vs/

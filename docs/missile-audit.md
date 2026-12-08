@@ -6,13 +6,13 @@ visual, an owner-dependent path).
 
 | Layer | Tool | Catches | Misses |
 |-|-|-|-|
-| Offline | `python -m hdkit.fx.missile_audit` | no HD key, missing or empty HD definition, `null` maps, skill-filtered-away layers, missing effect files, cloned skills left out of a filter, Attack-filtered chained missiles | anything decided at run time by the engine |
+| Offline | `python -m assetkit.fx.missile_audit` | no HD key, missing or empty HD definition, `null` maps, skill-filtered-away layers, missing effect files, cloned skills left out of a filter, Attack-filtered chained missiles | anything decided at run time by the engine |
 | Live | `testing/missile_sweep.py` + `testing/plugins/missile-sweep` | a missile the client really has that legacy draws and HD does not, per owner (player and monster) | see [Known limits](#known-limits) |
 
 ## Offline audit
 
 ```powershell
-python -m hdkit.fx.missile_audit --root mod=<mod data> --root casc --tables <mod>/global/excel --out <dir>
+python -m assetkit.fx.missile_audit --root mod=<mod data> --root casc --tables <mod>/global/excel --out <dir>
        [--missile NAME ...] [--skill NAME ...] [--monster ID ...] [--fixes] [--live <dir>/missile_sweep.json]
 ```
 

@@ -5,15 +5,15 @@ import sys
 import unittest
 
 try:
-    import numpy, PIL, scipy  # noqa: E401,F401  (hdkit's own dependencies: pip install -r hdkit/requirements.txt)
+    import numpy, PIL, scipy  # noqa: E401,F401  (assetkit's own dependencies: pip install -r assetkit/requirements.txt)
 except ImportError as _e:
-    raise unittest.SkipTest("hdkit needs numpy, Pillow and scipy (hdkit/requirements.txt): %s" % _e)
+    raise unittest.SkipTest("assetkit needs numpy, Pillow and scipy (assetkit/requirements.txt): %s" % _e)
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from hdkit.fx import aurastencil as au, coverage as cv, render as fr, rspec, sim  # noqa: E402
-from hdkit.view import camera  # noqa: E402
+from assetkit.fx import aurastencil as au, coverage as cv, render as fr, rspec, sim  # noqa: E402
+from assetkit.view import camera  # noqa: E402
 
 M = "vfx/materials/%s.pkma"
 
@@ -76,7 +76,7 @@ class Gpu(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from hdkit.view import gpu
+        from assetkit.view import gpu
 
         class NoVfs:
             def exists(self, p):

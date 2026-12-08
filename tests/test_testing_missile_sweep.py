@@ -39,7 +39,7 @@ def trial(drawn, created=True, seen=True, dirty=False):
 class Frames(unittest.TestCase):
     def setUp(self):
         try:
-            import numpy  # noqa: F401  (the detector's, as hdkit's)
+            import numpy  # noqa: F401  (the detector's, as assetkit's)
         except ImportError:
             self.skipTest("needs numpy")
 
@@ -108,9 +108,9 @@ class Classify(unittest.TestCase):
 class Scope(unittest.TestCase):
     def test_rows_with_art_and_their_skill(self):
         try:
-            import numpy  # noqa: F401  (hdkit's own dependency)
+            import numpy  # noqa: F401  (assetkit's own dependency)
         except ImportError:
-            self.skipTest("hdkit needs numpy")
+            self.skipTest("assetkit needs numpy")
         with tempfile.TemporaryDirectory() as d:
             Path(d, "missiles.txt").write_text("Missile\tCelFile\tSkill\nfirebolt\tFirebolt\t\nghost\t\t\n"
                                                "zharbolts\tZharBolt\tZharBarrage\n", encoding="utf-8")

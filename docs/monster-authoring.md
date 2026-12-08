@@ -10,8 +10,8 @@ route that rebuilds a monster from its classic sprite, see [monster-sprite-to-3d
 
 ## What you need
 
-- Blender 4.5 LTS (headless is enough), `HDKIT_CONFIG` pointing at an `hdkit.toml` whose `[monster3d]` names the work
-  folder and the D2R data (an extract, or the CASC cache folder `hdkit.view` fills).
+- Blender 4.5 LTS (headless is enough), `ASSETKIT_CONFIG` pointing at an `assetkit.toml` whose `[monster3d]` names the work
+  folder and the D2R data (an extract, or the CASC cache folder `assetkit.view` fills).
 - The monster's runtime contract from its tables: `monstats` (code, AI, skills and their modes), `monstats2` (base
   weapon class, directions, modes used) and its COF timing (frames, speed, events per mode). Keep the frame counts and
   speeds: then `animdata.d2` and every gameplay timing stay as they are.
@@ -48,22 +48,22 @@ route that rebuilds a monster from its classic sprite, see [monster-sprite-to-3d
 
 ## The steps
 
-Run from the toolkit root with `PYTHONPATH=.` and `HDKIT_CONFIG` set. `BL` is the Blender executable; the Blender script
-is `hdkit/monster3d/blender/author_bl.py`.
+Run from the toolkit root with `PYTHONPATH=.` and `ASSETKIT_CONFIG` set. `BL` is the Blender executable; the Blender script
+is `assetkit/monster3d/blender/author_bl.py`.
 
 | Step | Command | Output |
 |-|-|-|
-| 1 donor rig | `python -m hdkit.monster3d author rig --monster m.json rig.json` | the donor's bones and bind matrices |
+| 1 donor rig | `python -m assetkit.monster3d author rig --monster m.json rig.json` | the donor's bones and bind matrices |
 | 2 rig in Blender | `BL -b --factory-startup -noaudio --python author_bl.py -- rig rig.json rig.blend` | armature `rig`, collections `LOD0`..`LOD4` |
 | 3 model | your own work in `rig.blend` (or a script, see the example) | `master.blend`: mesh, weights, maps, one action per clip |
 | 4 export | `BL -b master.blend -noaudio --python author_bl.py -- export export/` | LOD meshes, bind, clips, maps |
-| 5 HD unit | `python -m hdkit.monster3d author hd --monster m.json export/ stage/` | `stage/overlay`: models, textures, clips, skeleton, unit JSON |
-| 6 model index | `python -m hdkit.monster3d author index --monster m.json stage/ <mod>/data/hd/model_lod_desc.bin` | the new model path's LOD records |
+| 5 HD unit | `python -m assetkit.monster3d author hd --monster m.json export/ stage/` | `stage/overlay`: models, textures, clips, skeleton, unit JSON |
+| 6 model index | `python -m assetkit.monster3d author index --monster m.json stage/ <mod>/data/hd/model_lod_desc.bin` | the new model path's LOD records |
 | 7 classic frames | `BL -b master.blend -noaudio --python author_bl.py -- render m.json render/ [--ss 2]` | `render/<MODE>/d<dir>_f<frame>.png` |
-| 8 classic files | `python -m hdkit.monster3d author legacy --monster m.json render/ data/` | DCC per mode, COF per mode, palshift.dat |
-| 9 cross-check | `python -m hdkit.monster3d author check --monster m.json stage/ data/` | clip lengths vs COF, events, directions, boxes |
-| 10 compare | `python -m hdkit.monster3d author sheet --monster m.json stage/ data/ sheet.png` | HD row above Legacy row per mode, classic direction order |
-| 11 provenance | `python -m hdkit.monster3d author manifest --monster m.json master.blend export/ stage/ data/ manifest.json` | toolkit commit, Blender version, input hashes, every output file's size and sha256 |
+| 8 classic files | `python -m assetkit.monster3d author legacy --monster m.json render/ data/` | DCC per mode, COF per mode, palshift.dat |
+| 9 cross-check | `python -m assetkit.monster3d author check --monster m.json stage/ data/` | clip lengths vs COF, events, directions, boxes |
+| 10 compare | `python -m assetkit.monster3d author sheet --monster m.json stage/ data/ sheet.png` | HD row above Legacy row per mode, classic direction order |
+| 11 provenance | `python -m assetkit.monster3d author manifest --monster m.json master.blend export/ stage/ data/ manifest.json` | toolkit commit, Blender version, input hashes, every output file's size and sha256 |
 
 Then copy `stage/overlay` and `data/` into the mod, point the monster's HD entry at the new unit (`monsters.json`
 `"<Id>": "<unit>"`; keys are case-sensitive) and check every mode in game.
@@ -86,7 +86,7 @@ capsule biped on the `megademon1` profile with keyed clips for every mode. It pr
 
 - Camera: orthographic, 30 degrees down, 11.314 classic pixels per world unit (a sub-tile is 2 units, 32 px across its
   diagonal).
-- Directions in D2's order: 0 SW, 1 NW, 2 NE, 3 SE, 4 S, 5 W, 6 N, 7 E. `hdkit.view` facing `k` (0 = screen bottom,
+- Directions in D2's order: 0 SW, 1 NW, 2 NE, 3 SE, 4 S, 5 W, 6 N, 7 E. `assetkit.view` facing `k` (0 = screen bottom,
   clockwise) shows classic direction `VIEW_KEY[k]` in `author.py`.
 - Colours: palette indices 1..224 only (the same in every act palette; 0 is transparent), nearest in CIELAB. A DCC cell
   holds at most 4 codes, so busy 4x4 cells are reduced to their best 4 colours.

@@ -1,4 +1,4 @@
-// Headless-Chrome check of the hdfx web editor on the MOCK API (hdkit/view/fxmock.py: three effect graphs, curves, scripts):
+// Headless-Chrome check of the hdfx web editor on the MOCK API (assetkit/view/fxmock.py: three effect graphs, curves, scripts):
 // drives the page with real mouse/keyboard events and writes screenshots.
 //   node tests/fx_web_browser.mjs <base url> <out folder> [chrome binary]
 // Prints one JSON line {ok, checks:[{name, ok, detail}], errors:[...], shots:[...]}; exit 1 when a check fails.
