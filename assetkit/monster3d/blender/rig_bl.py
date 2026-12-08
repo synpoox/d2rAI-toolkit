@@ -159,12 +159,12 @@ def main():
     jaw = next((n for n, cid in mouth.items() if cid == trunk["id"] and "jaw" in rigfit.words(n)), None)
     jaw_filled = 0
     if jaw:
-        front = np.flatnonzero(rigfit._mouth(V, lm, trunk["id"])[3] & jawok)
+        front = np.flatnonzero(rigfit._mouth(V, lm, trunk["id"])[3] & jawok).tolist()
         if not any(dominant[i] in mouth for i in front):
             for i in front:
                 for g in list(vs[i].groups):
                     body.vertex_groups[g.group].remove([i])
-                (body.vertex_groups.get(jaw) or body.vertex_groups.new(name=jaw)).add([int(i)], 1.0, "REPLACE")
+                (body.vertex_groups.get(jaw) or body.vertex_groups.new(name=jaw)).add([i], 1.0, "REPLACE")
                 dominant[i] = jaw
             jaw_filled = len(front)
     gate = rigfit.weight_gate(V, dominant, cls, lm, joints, moves)
