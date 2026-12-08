@@ -1,0 +1,66 @@
+"""Tests for assetkit.monster3d.gen: adapter selection and argument checks (no GPU, no weights)."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from assetkit.monster3d import gen  # noqa: E402
+from assetkit.monster3d.gen import mesh_triposg  # noqa: E402
+
+
+class GenTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        from PIL import Image
+        Image.new("RGB", (40, 20), (10, 20, 30)).save(self.d / "a.png")
+
+    def test_quality(self):
+        self.assertEqual(gen.octree_depth("high"), 9)
+        self.assertEqual(gen.octree_depth(8), 8)
+        with self.assertRaises(ValueError):
+            gen.octree_depth("ultra")
+        with self.assertRaises(ValueError):
+            gen.octree_depth(3)
+
+    def test_unknown_adapter(self):
+        with self.assertRaises(ValueError):
+            gen.generate_image("a", out_png=self.d / "o.png", adapter="nope", cfg={})
+        with self.assertRaises(ValueError):
+            gen.generate_mesh(self.d / "a.png", out_glb=self.d / "o.glb", adapter="nope", cfg={})
+
+    def test_mesh_arguments(self):
+        with self.assertRaises(FileNotFoundError):
+            gen.generate_mesh(self.d / "none.png", out_glb=self.d / "o.glb", cfg={})
+        with self.assertRaises(ValueError):
+            gen.generate_mesh(self.d / "a.png", out_glb=self.d / "o.obj", cfg={})
+        with self.assertRaises(ValueError):   # triposg is the default adapter but not configured
+            gen.generate_mesh(self.d / "a.png", out_glb=self.d / "o.glb", cfg={})
+
+    def test_triposg_command(self):
+        cfg = {"triposg_python": sys.executable, "triposg_repo": str(self.d), "triposg_weights": "w"}
+        cmd = mesh_triposg.command("i.png", 7, 9, "o.glb", cfg)
+        self.assertEqual(cmd[-2:], ["7", "9"])
+
+    def test_image_arguments(self):
+        with self.assertRaises(ValueError):
+            gen.generate_image(" ", out_png=self.d / "o.png", cfg={})
+        with self.assertRaises(ValueError):
+            gen.generate_image("a", size=8, out_png=self.d / "o.png", cfg={})
+        with self.assertRaises(FileNotFoundError):
+            gen.generate_image("a", init_image=self.d / "x.png", out_png=self.d / "o.png", cfg={})
+
+    def test_files_adapter(self):
+        from PIL import Image
+        out = gen.generate_image("a", size=64, out_png=self.d / "o.png", cfg={"files_dir": str(self.d)})
+        self.assertEqual(Image.open(out).size, (64, 64))
+        with self.assertRaises(FileNotFoundError):
+            gen.generate_image("zzz", out_png=self.d / "o.png", cfg={})
+
+
+if __name__ == "__main__":
+    unittest.main()

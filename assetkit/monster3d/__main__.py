@@ -1,6 +1,7 @@
 """python -m assetkit.monster3d <script> [args]: run one stage script, e.g. `python -m assetkit.monster3d s5_build --monster m.json ...`.
 
   python -m assetkit.monster3d              lists the scripts
+  python -m assetkit.monster3d gen mesh|image|crop ...   mesh/image providers (assetkit/monster3d/gen/cli.py)
 """
 import runpy
 import sys
@@ -19,6 +20,9 @@ def main() -> int:
         print("scripts:", " ".join(scripts()))
         return 0
     name = sys.argv[1].removesuffix(".py")
+    if name == "gen":
+        from assetkit.monster3d.gen.cli import main as gen_main
+        return gen_main(sys.argv[2:])
     if name not in scripts():
         print("no script %s; scripts: %s" % (name, " ".join(scripts())), file=sys.stderr)
         return 2
