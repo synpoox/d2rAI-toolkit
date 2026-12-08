@@ -73,7 +73,7 @@ The ones tests use. All 157, one grep away: [cheat-commands-all.md](cheat-comman
 | `waypoints` | `—` | Unlocks every valid waypoint row for the current game version/difficulty. |
 | `ospawn` | `<Objects.txt row\|name>[,<count>] [@ <x>,<y>]` | Spawns a valid Objects.txt row at the selected location; names are resolved to rows and count defaults to 1. |
 | `mspawn` | `<MonStats.Id\|row>[,<count>[,<ai>]] [@ <x>,<y>]` | Spawns monsters using an exact MonStats.Id or numeric row id. |
-| `stat` | `<statName>,<amount>` | Sets an ItemStatCost stat with layer/parameter 0; HP/mana stats 6–9 are shifted by 8. |
+| `stat` | `<statName>,<amount>` | Sets an ItemStatCost stat with layer/parameter 0; HP/mana stats 6–9 are shifted by 8. Observed on 95032: `cheat stat mindamage,N` and `cheat stat maxdamage,N` change an unarmed player's hit at run time (N=6 gave hits of 8, N=1 gave 1, N=2 gave 2-3). |
 | `sklvl` | `<skillName>,<level>` | Looks up a skill by name and sets/adds it at the requested level. |
 | `skadd` | `<skillName>[,<level>]` | Looks up a skill, adds it, and optionally sets its level. |
 | `skdel` | `<skillName>` | Looks up a skill and sends the native level-0 delete update. |
@@ -84,7 +84,7 @@ The ones tests use. All 157, one grep away: [cheat-commands-all.md](cheat-comman
 | `durability` | `<amount>` | Sets carried inventory-grid item durability, clamped by max durability. |
 | `quantity` | `<amount>` | Sets carried stack quantity, clamped by max stack size, and sends an update. |
 | `invincible` | `<0\|1>` | Sets the raw player no-damage/invincibility helper. |
-| `mongod` | `<0\|1>` | Sets the monster receive-no-damage flag. |
+| `mongod` | `<0\|1>` | Sets the monster receive-no-damage flag. Observed on 95032: with `mongod 1` a monster still took damage from a player hit (combat log `hp` fell), so it is not a damage block there; whether it affects hit recovery is unverified (#493). |
 | `monfreeze` | `<0\|1>` | Sets the monster freeze flag. |
 | `goto` | `<level>[,<x>[,<y>]]` | Warps to a level by name/id, optionally resolving the room from x/y. |
 | `spawn` | `<code>[,<option>...]` | Spawns items by Inventory.txt code; supports num, qty, lvl, nid, typ, pre/suf, seeds, inv, and spc. |

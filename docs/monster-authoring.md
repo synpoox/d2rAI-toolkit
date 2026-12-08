@@ -72,22 +72,30 @@ Step 3 for a generated mesh: `BL -b rig.blend -noaudio --python assetkit/monster
 fits the donor skeleton to the mesh (no hand-placed joints; `mesh.npz` holds `verts` and `faces` in Blender space, z up,
 facing -y) and skins it. The work folder gets `classification.json` (chains by role and side, the schema the clip step
 reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
-weighted, the dominant bone agrees with the nearest chain, joints inside the mesh), `overlay.png`, `stress.png` and
-`fit.blend`. A limb the mesh does not have stays at rest and takes no weight. Limits: the mesh must be roughly
-upright and symmetric about a plane; two same-side legs of a quadruped can claim each other's vertices.
+weighted, the dominant bone agrees with the nearest chain, joints inside the mesh, and every weighted joint the fit had
+to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error), `overlay.png`, `stress.png` and
+`fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
+with no mesh at the donor's bend (a straighter limb than the donor's) goes onto the measured limb axis. When no donor
+chain is found on the mesh, `gate.json` fails with an `error` and nothing is weighted. Limits: the mesh must be
+symmetric about a plane; two same-side legs can still claim each other's vertices; the gate checks that weights agree with the fitted joints, not that each chain is the right
+limb, so read `overlay.png` (a donor arm or tail with no such part on the mesh can still be fitted across the body).
 
 [examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
 capsule biped on the `megademon1` profile with keyed clips for every mode. It proves the route before any real art.
 
 ## The runner
 
+An agent drives it from a brief: see [authoring from a brief](#authoring-from-a-brief).
+
 `python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]` runs the phases in order (`spec`,
-`concept`, then the later ones) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
+`concept`, `image3d`, `refine`, `rig`, `texture`, `clips`, `export`, `qa`, `integrate`) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
 result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate stops the run with
 one report line, and a gate that names an owning phase re-runs it first (at most `max_rounds` times, default 3, set in
-`<work dir>/author.json`). Phases not built yet stop with "not implemented".
+`<work dir>/author.json`). A tool that fails inside a phase stops the run with `STOP <phase>: ...`; fix the cause and run
+again (or `--from <phase>`). From a brief and approved concept sheets the run goes to `integrate` with no hand step; the
+table under "The steps" is what the phases run, kept for doing one step alone.
 
-- `spec` reads `brief.md` (`name`, `donor`, `size`, `project`, optional `unit`, `body_material`; one `key: value` per
+- `spec` reads `brief.md` (UTF-8, a byte-order mark is fine; `name`, `donor`, `size`, `project`, optional `unit`, `body_material`; one `key: value` per
   line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
   mode's frames, speed and events from its COF (the project's, else the game's). A mode with no COF or no clip slot
   fails the spec; nothing is invented.
@@ -96,9 +104,30 @@ one report line, and a gate that names an owning phase re-runs it first (at most
   needs a new approval. This is the only routine stop.
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
-- A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
+- `refine` reads `<work dir>/refine.json` (format in `refine.py`): the generated body glb, the reference views and, per
+  re-generated part (head, hand), its glb, its crop and the crop box. It places each part from its crop (`place.py`: the
+  quarter turn whose silhouette matches the crop, the crop box in the side view, the width from the front view, no
+  constants), takes the neck origin and axis from the donor rig when `rig` is given, grafts, fuses and gates the mesh.
+  A mesh glb from a provider must be plain (float positions, no Draco or quantization): `read_glb` raises otherwise.
+- `image3d` reads `<work dir>/image3d.json` (format in `phases.py`): per mesh an image (or a sheet and a crop box, cut by
+  `gen crop`), seed, quality and the glb to write, made by the `[monster3d.gen]` mesh provider (TripoSG). refine.json
+  names these glbs.
+- `rig` runs `author rig`, `author_bl.py rig` and `rig_bl.py` on `mesh.npz` (with `monster.json`'s `absent`, when set, as `--absent`) into `rig/` (`rig.json`, `fit.blend`,
+  `classification.json`, `landmarks.json`, `gate.json`, `overlay.png`); its gate is rig_bl's weight gate. It runs before
+  `texture` because the fit makes the master (armature and skinned LOD0) the projection paints.
+- `texture` copies `rig/fit.blend` to `texture/master.blend`, puts refine's UVs on it (`texture_bl.py uv`) and runs
+  `texproj texture` with `<work dir>/texture.json` (the texproj spec, paths relative to the work dir). A view whose
+  fitted overlap stays under `min_overlap` fails the gate.
+- `clips` copies the textured master to `<work dir>/master.blend` and runs `clips_bl.py clips` with the rig's
+  classification and landmarks (report in `clips/report.json`).
+- `export` clears and rebuilds `export/`, `stage/`, `render/` and `data/` (steps 4, 5, 7 and 8 above).
+- `integrate` copies `stage/overlay` and the folders of `data/` into the project's data folder, maps the monstats Id
+  to the unit in its `hd/character/monsters.json`, runs `author index` on its `hd/model_lod_desc.bin` (both must exist:
+  build the mod once first), writes `manifest.json` and gates on `author check`.
+- A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it; each phase writes its
+  own files (a later phase copies a .blend before changing it), so an unchanged phase stays skipped.
 - `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
-  pre-check (silhouette IoU per concept view with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
+  pre-check (silhouette overlap per concept view, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
   against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
   checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
   and the rubric with `score: null`. The running agent fills each score 1 to 5, then runs again. The rubric items and
@@ -108,7 +137,8 @@ one report line, and a gate that names an owning phase re-runs it first (at most
   owner may be a function of the work dir (it must name an earlier phase). `qa` starts a new round when the stage
   and data files, the concept sheets or the `"qa"` config changed. `export` also runs `author check`; `refine` runs
   the mesh gate on its own `mesh.npz` (`verts`, `faces`) and fails without it.
-- To add a phase, write `run(w)` (and a `gate(w)` returning `None` or a report) and replace its stub in `run.PHASES`.
+- A phase is `run(w)`, `inputs(w)` and optionally `gate(w)` (returning `None` or a report), listed in `run.PHASES`;
+  `refine.py` and `phases.py` hold them.
 
 ### Parametric clips for any skeleton (step 3's actions)
 
@@ -128,7 +158,7 @@ keyed at fractions of the clip, so any `frames`/`speed` fits; the attack's conta
 0.2..0.9 of the clip for wind-up and follow-through, and a moved one is printed and listed under `moved_events` in
 `--report`; modes sharing a clip must agree on the fraction; `--landmarks` leaves out limbs the mesh has none of). Turns are about rest axes
 (`M^-1 q M`), chain moves are tip totals spread down the chain, and the death fall is grounded on the mesh's lowest
-point. The gait comes from the limb count and the body's posture (biped, quadruped, many-legged, floating). Three
+point. Looping clips (neutral, walk/run) key explicit matched tangents, so the cycle does not slow at the seam; the centre of gravity (`cog`) moves every parentless bone, so legs hanging off a root that is not the axial one follow. The gait comes from the limb count and the body's posture (biped, quadruped, many-legged, floating). Three
 optional numbers in the monster config tune the feel: `"style": {"weight": 1, "speed": 1, "aggression": 1}`, each clamped to 0.5..2 (zero or negative is an error);
 `speed` scales stride and sway, not tempo (tempo is the mode's `frames` and `speed`).
 
@@ -154,6 +184,38 @@ optional numbers in the monster config tune the feel: `"style": {"weight": 1, "s
 - The encoder skips cells that did not change since the last frame (the equal-cell stream) and writes every other cell
   whole. A direction whose streams pass the format's 20-bit size limit fails with an error: use fewer or smaller frames.
 - Click-targeting uses the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
+
+## Authoring from a brief
+
+The route the [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill drives:
+
+1. **Brief.** `<work>/brief.md` holds `key: value` lines (`name`, `donor`, `size`, `project`, optional `unit`,
+   `body_material`, `canvas`, `anchor`, `palette`) and a free-text description, saved as UTF-8 (a byte-order mark
+   is fine). The body comes only from the brief: which parts exist, how many, and which side carries what (one horn, one
+   claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each image prompt and the part list
+   of `refine.json`.
+2. **Run** `author run <work>` (see [the runner](#the-runner)). Its phases from `image3d` to `integrate` run in order
+   with no hand step; write their inputs `image3d.json`, `refine.json` and
+   `texture.json` in `<work>` (formats in `phases.py`, `refine.py`, `texproj.py`). [The steps](#the-steps) stay for
+   running one step alone.
+3. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
+   hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
+   `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
+   `<out.png>.json` provenance. `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
+   with Codex's own image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
+   `gen/__init__.py`, not built yet. A Codex blocker (no `codex`, no ChatGPT login, `image_generation` off, no image)
+   is reported to the owner, never answered by switching adapter.
+4. **Concept approval.** The run stops until the owner has looked at `concept/` and run `author approve <work>`.
+5. **Gate reports.** Fix the cause in the owner phase's inputs (brief, prompts, crops, `refine.json`, config) and run
+   again; thresholds are not loosened to pass. After `max_rounds`, report to the owner.
+6. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
+   against the concept, then run again; a low score's notes go into the revision prompt.
+7. **Done.** HD and Legacy output for every mode; `author check` clean; QA gates and judge green; `author manifest`
+   written; the unit mapped (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the
+   `integrate` phase); every mode
+   seen in game in HD and Legacy in a test slot ([testing](testing.md#who-runs-the-check), GH with the weak-hitting
+   check character), `blz-log.txt` scanned for missing files; an independent review. Work folders, renders, generated
+   images and meshes stay out of Git.
 
 ## Limits today
 

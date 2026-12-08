@@ -141,6 +141,71 @@ class Gate(unittest.TestCase):
         self.assertEqual(g["unweighted"], 0)
         self.assertTrue(g["pass"], g)
         self.assertFalse(rigfit.weight_gate(MESH, [None] + dom[1:], c, lm, j)["pass"])
+        none = {**lm, "chains": {i: {**e, "present": False} for i, e in lm["chains"].items()}}
+        g = rigfit.weight_gate(MESH, [None] * len(MESH), c, none, j)   # no chain found: a clear failure, no crash
+        self.assertFalse(g["pass"])
+        self.assertEqual(g["unweighted"], len(MESH))
+        self.assertIn("no donor chain", g["error"])
+
+    def test_snap_only_weighted_capped_and_reported(self):
+        c = rigfit.classify(WINGED)
+        lm = rigfit.measure_landmarks(MESH, WINGED, c)
+        calls = []
+        def snap(p):
+            calls.append(p)
+            return p + np.array([0, 0, 0.5])   # every snapped joint "moves" 0.5
+        moves = {}
+        rigfit.fit_joints(WINGED, c, lm, MESH, snap, moves)
+        wb = set(rigfit.weighted_bones(c, lm))
+        self.assertEqual(set(moves), wb)           # cloth and chain extras are left where the fit put them
+        self.assertEqual(len(calls), len(wb))
+        self.assertTrue(all(abs(m - 0.5 / lm["height"]) < 1e-9 for m in moves.values()))
+        j = rigfit.fit_joints(WINGED, c, lm, MESH)
+        dom = ["cog"] * len(MESH)
+        g = rigfit.weight_gate(MESH, dom, c, lm, j, moves)
+        self.assertIn("cog", g["snaps_over_cap"])  # a big move fails the gate and is listed
+        self.assertFalse(g["pass"])
+        small = {n: 0.01 for n in wb}
+        self.assertEqual(rigfit.weight_gate(MESH, dom, c, lm, j, small)["snaps_over_cap"], {})
+
+
+class Trunk(unittest.TestCase):
+    def test_unnamed_bone_between_trunk_bones_is_trunk(self):
+        # a many-legged layout: cog -> thorax (no trunk word) -> head, the legs hang off the thorax
+        spec = [("root", None, (0, 0, 0)), ("cog", "root", (0, 1.0, 0)), ("thorax", "cog", (0, 1.0, .1)),
+                ("head", "thorax", (0, 1.1, .6)), ("L_eyelid", "head", (.05, 1.2, .7))]
+        spec += [(n.replace("L_", "L_%s_" % k), p if p == "pelvis" else p.replace("L_", "L_%s_" % k), (x, y, z + dz))
+                 for k, dz in (("front", .3), ("rear", -.3)) for n, p, (x, y, z) in LEG]
+        spec = [(n, "thorax" if p == "pelvis" else p, xyz) for n, p, xyz in spec]
+        spec += mirror(spec[5:])
+        c = rigfit.classify(make_rig(spec))
+        axial = [ch for ch in c["chains"] if ch["role"] == "axial"]
+        self.assertEqual([ch["id"] for ch in axial], ["axial_C"])        # one trunk, not split at the thorax
+        self.assertEqual(c["bones"]["thorax"]["chain"], "axial_C")
+        self.assertEqual(c["bones"]["L_eyelid"]["role"], "extra")         # an unknown leaf stays an extra
+
+    def test_jaw_hinge_when_the_trunk_lies_forward(self):
+        V = np.concatenate([capsule((0, 1, 1), (0, -1, 1), .3), capsule((0, -1.2, .9), (0, -1.5, .9), .1)])
+        lm = {"center_x": 0.0, "chains": {"axial_C": {"root": [0, 1, 1], "tip": [0, -1.5, 1]}}}
+        h = rigfit.mouth_hinge(V, lm, "axial_C")
+        self.assertTrue(np.all(np.isfinite(h)))
+        self.assertAlmostEqual(h[0], 0.0, delta=0.01)
+        self.assertLess(h[1], -1.0)                       # in the snout, ahead of the head
+        self.assertLess(abs(h[2] - .95), .15)             # at the snout's height
+
+
+class Mouth(unittest.TestCase):
+    def test_jaw_hinge_at_the_snout(self):
+        c = rigfit.classify(BIPED)
+        # a head with a snout: the mesh grows forward (-y) at mouth height
+        snout = capsule((0, -0.05, 1.7), (0, -0.45, 1.7), 0.08)
+        V = np.concatenate([MESH, snout])
+        lm = rigfit.measure_landmarks(V, BIPED, c)
+        hinge = rigfit.mouth_hinge(V, lm, "axial_C")
+        j = rigfit.fit_joints(BIPED, c, lm, V)
+        self.assertLess(hinge[1], -0.05)                      # forward of the head's middle
+        self.assertAlmostEqual(hinge[0], lm["center_x"], delta=0.01)
+        self.assertTrue(np.allclose(j["jaw"]["head"], hinge))  # the jaw bone is at the landmark
 
 
 if __name__ == "__main__":

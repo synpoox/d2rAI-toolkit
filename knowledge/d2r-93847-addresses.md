@@ -62,6 +62,11 @@ Ghidra notes. "Hooked" = installed with the entry bytes shown and ran in game. R
 | `0x32c4a0` | (dataFlag, level) -> record | levels.txt record; +0x0e u8 Teleport (0 no, 1 yes, 2 clear line) |
 | `0x3e2b5c8` | (dataFlag, level id) -> act | level's act (address as used by the port; unusual range, verify) |
 
+Build 95032 (D2R 3.4, run under loader 1.4.0, image stamp `0x69a774a9`): the two tables below and the unit fields (mode at
++0x0c) are at the same RVAs, so no new address or signature was needed. Found by reading them there, 2026-12-08, slot 10:
+`testing/unit_probe.py` reads the player (mode NU/WL), zombies and fallen with sensible classes, and a hit zombie's mode goes
+NU -> GH (3) -> A1/NU/A2 over about 0.3-0.5 s. If a later image moves them, find the table by the unit-lookup `0x9a7b0`.
+
 Client unit tables (build 93847; data addresses, read with ReadProcessMemory by `testing/unit_probe.py`; not yet confirmed against a running game: unit
 ids and offsets as in the table above, class at unit +0x04, id at +0x08, mode at +0x0c, next in the bucket at +0x158):
 

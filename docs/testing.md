@@ -485,9 +485,10 @@ grep -E -i -h "matches nowhere|skipped [^:]+: ([0-9]+ matches|bad pattern)|off: 
 
 `testing/unit_probe.py` lists the units the game client holds right now (monsters alive, missiles, by their table row) and
 groups missiles that appear together into bursts, so a check can count "how many of this missile did one cast make".
-It uses `ReadProcessMemory` only (it never writes to the game), needs no plugin, and works on **build 93847** only: it
-refuses any other image. Its addresses are copies of `shared/plugin-common/src/rvas_93847*.h`, and a unit test fails if
-they drift.
+It uses `ReadProcessMemory` only (it never writes to the game), needs no plugin, and works on the **93847 image and
+the loader 1.4.0 image (D2R 3.4, build 95032)**, which have the same table RVAs: it picks the layout by the image's PE
+stamp and refuses any other. Its addresses are copies of `shared/plugin-common/src/rvas_93847*.h`, and a unit test fails
+if they drift.
 
 ```python
 from unit_probe import UnitProbe, MONSTER, bursts
@@ -495,6 +496,17 @@ with UnitProbe.for_slot(cfg, 2) as probe:      # needs: MODKIT_RUN=<lane> and `g
     print(probe.units(MONSTER))
     print(bursts(probe, row=5, seconds=3.0))
 ```
+
+`probe.modes(MONSTER)` also gives each unit's animation mode and position, and the command line logs mode changes of the
+units near the player (`MODKIT_RUN`, slot locked, game running):
+
+```sh
+python testing/unit_probe.py --slot 10 --seconds 20 --radius 7 --hit   # t=3.17 id=16 row=5 NU->GH (5704,4742)
+```
+
+`--hit` shift-clicks the nearest living monster every 0.8 s (a click takes about a second, so the log has gaps).
+Mode names are the monmode.txt ones (NU, WL, GH, A1, DT dying, DD dead). How `testgh` gets a GH is in
+[test-characters.md](../knowledge/test-characters.md).
 
 `UnitProbe.for_slot(cfg, n)` is the only way in: it refuses slot 1 (your own game), a slot that is not locked by
 `MODKIT_RUN`, and a slot without a running game, and it takes the process id from that slot's own process list.
@@ -592,6 +604,13 @@ Run checks on Hell, where monsters live long enough to show a skill.
 3. Open Hell: `python -c "import sys; sys.path.insert(0, r'<toolkit>/testing'); from save_edit import unlock_difficulties; unlock_difficulties(r'<save.d2s>')"`.
 
 The level-99 edit command was documented before it had been run on a real save.
+
+### The get-hit (GH) check character
+
+Level-99 characters one-shot monsters, so use `testgh`: a level 99 Barbarian with no items, 30 strength, no skill points allocated (98 unspent), 5000 life, Hell open. Its unarmed hit does 0-2 damage. It exists in slots 10 and 11 (`D2RToolsTest-Slot<N>`). Make it in another slot, game closed, from a retail (`0x69`) save of a Barbarian (the `0x44520005` test characters are not listed by D2R 3.4 with loader 1.4.0):
+`python -c "import sys; sys.path.insert(0,'testing'); import save_edit; save_edit.clone_character(r'<cartos.d2s>', 'testgh', bare=True)"`, then `python -m modkit save-set <testgh.d2s> statpts=0 hitpoints=5000 maxhp=5000`.
+
+**Method that showed recoil (D2R 3.4, build 95032, observed, not yet proven):** play on Normal, go to Blood Moor (`goto 2`), turn the saved cheats off (`cheat nogethit 0`, `cheat mongod 0`, `cheat easykill 0`, `cheat god 0`; they persist between sessions and `easykill` kills on the first damaging hit), set the hit with `cheat stat mindamage,N` and `cheat stat maxdamage,N` (N = 1-3), spawn `cheat mspawn zombie1,1` (zombies come alone; fallen bring a pack), shift-click it and take a burst of about 20 frames per second in-process (`Game.screenshot()` in a loop). Normal zombies have 8-12 life; hits of 1, 2 and 3 each left the zombie in an unmoving recoil stance for about 0.9 s. The combat log panel (Combat Log, top bar; Copy to Clipboard) shows `dmg=` and `hp=`. Measurements and caveats: [test-characters.md](../knowledge/test-characters.md#get-hit-gh-check-what-was-measured-d2r-34-build-95032-loader-140-observed-2026-12-08). **Proof by a unit-mode read and a `nogethit 1` control is issue #493.**
 
 ## Evidence levels
 

@@ -3,6 +3,8 @@
   generate_mesh(image_rgba_path, seed, quality, out_glb)            -> out_glb
   generate_image(prompt, seed, size, out_png, init_image=None, refs=())  -> out_png
 
+Meshes are plain .glb files (no Draco or quantization), which meshmath.read_glb reads.
+
 The pipeline never names a model: it calls these two functions, which look the adapter up by name. An adapter is one
 module in this folder with a `generate(...)` taking the arguments below plus the settings dict; a new backend is one
 file and one line in MESH or IMAGE. Settings come from `[monster3d.gen]` (keys `mesh` / `image` pick the adapter, the

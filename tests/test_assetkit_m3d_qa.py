@@ -24,6 +24,12 @@ def box(x0, y0, x1, y1, n=64):
 
 
 class Measures(unittest.TestCase):
+    def test_overlap_is_texprojs_metric_on_normalised_masks(self):
+        a = box(2, 2, 20, 40)
+        self.assertGreater(qa.overlap(a, box(30, 10, 39, 30)), 0.95)               # same shape, other size and place
+        self.assertLess(qa.overlap(box(2, 2, 10, 60), box(2, 2, 60, 10)), 0.5)     # tall vs wide
+        self.assertEqual(qa.overlap(np.zeros((8, 8), bool), box(0, 0, 4, 4, 8)), 0.0)
+
     def test_iou_ignores_scale_and_position_not_shape(self):
         self.assertGreater(qa.iou(box(2, 2, 20, 40), box(30, 10, 39, 30)), 0.85)    # same 9:20 shape, other size
         self.assertLess(qa.iou(box(2, 2, 10, 60), box(2, 2, 60, 10)), 0.2)          # tall vs wide
@@ -146,7 +152,7 @@ class Rounds(unittest.TestCase):
         k1 = qa.inputs_sha(self.w)
         (self.w.dir / "concept" / "front.png").write_bytes(b"d")
         k2 = qa.inputs_sha(self.w)
-        self.w.cfg["qa"] = {"iou_min": 0.5}
+        self.w.cfg["qa"] = {"overlap_min": 0.5}
         k3 = qa.inputs_sha(self.w)
         self.assertEqual(len({k0, k1, k2, k3}), 4)
 

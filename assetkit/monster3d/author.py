@@ -214,20 +214,23 @@ def cmd_hd(a):
     alb = img("albedo")
     nrm = img("normal")
     rough = img("roughness", "L")
+    orm = img("orm")                                                # R occlusion, G roughness, B metal (texproj apply)
     spec = int(round(255 * float(m.get("specular", 0.25))))
     px = {"alb": np.dstack([alb if alb is not None else np.full((size, size, 3), 128, np.uint8),
                             np.full((size, size), 255, np.uint8)]),
           "nrm": dxt5nm(nrm) if nrm is not None else np.tile(np.array([255, 128, 0, 128], np.uint8), (size, size, 1)),
-          "orm": np.dstack([np.full((size, size), 255, np.uint8),
-                            rough if rough is not None else np.full((size, size), 209, np.uint8),
-                            np.zeros((size, size), np.uint8), np.full((size, size), spec, np.uint8)]),
+          "orm": np.dstack([orm if orm is not None else np.dstack([
+                                np.full((size, size), 255, np.uint8),
+                                rough if rough is not None else np.full((size, size), 209, np.uint8),
+                                np.zeros((size, size), np.uint8)]),
+                            np.full((size, size), spec, np.uint8)]),
           "sss": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1)),
           "msk": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1))}
     for usage in base.get("maps", []):
         kind = KINDS[usage]
         dest = out / folder / ("%s_%s.texture" % (name, kind))
         d2r_texture.write_bc3(dest, px[kind], int(np.log2(size)) + 1, linear=kind != "alb")
-        report.setdefault("maps", {})[kind] = maps.get({"alb": "albedo", "nrm": "normal", "orm": "roughness"}.get(kind, ""), "flat")
+        report.setdefault("maps", {})[kind] = maps.get({"alb": "albedo", "nrm": "normal", "orm": "orm" if "orm" in maps else "roughness"}.get(kind, ""), "flat")
 
     # clips: every slot of the donor's file
     from assetkit.monster3d.s5_death import ClipWriter

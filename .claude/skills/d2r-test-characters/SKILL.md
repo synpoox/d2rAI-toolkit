@@ -17,3 +17,5 @@ Do not ask the owner to approve gear. Read [test-characters](../../../knowledge/
 6. Report slot, character name, tier and purpose (say which were assumed), the gear list with sockets and corruptions, the mercenary, and what was not verified.
 
 Check resists and breakpoints with `--sheet` (same command, `--sheet <char.d2s>`).
+
+For a get-hit (GH) check (a monster must survive hits and play its hit recovery) use `testgh`, not a geared character: [docs/testing.md](../../../docs/testing.md#the-get-hit-gh-check-character).

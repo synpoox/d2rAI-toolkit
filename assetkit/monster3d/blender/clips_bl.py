@@ -76,11 +76,11 @@ def apply(rig, pose):
             pb.location = M.inverted() @ Vector(spec["loc"])
 
 
-def key_pose(rig, t, pose, ground, meshes, root):
+def key_pose(rig, t, pose, ground, meshes, cog):
     apply(rig, pose)
     if ground:
         dz = -lowest(meshes)
-        pose = clips.merge(pose, {root: {"rot": [], "loc": (0, 0, dz)}})
+        pose = clips.merge(pose, {b: {"rot": [], "loc": (0, 0, dz)} for b in cog})
         apply(rig, pose)
     for pb in rig.pose.bones:
         pb.keyframe_insert("rotation_quaternion", frame=t * 100, group=pb.name)
@@ -113,10 +113,20 @@ def cmd_clips(a):
         act.use_fake_user = True
         rig.animation_data.action = act
         for t, pose, ground in keys:
-            key_pose(rig, t, pose, ground, meshes, desc["root"])
+            key_pose(rig, t, pose, ground, meshes, desc["cog"])
+        loop = bool(T["clips"][clips.clip_kind(T, name) or "neutral"].get("loop"))
         for fc in act.fcurves:
-            for kp in fc.keyframe_points:
+            pts = fc.keyframe_points
+            for kp in pts:
                 kp.interpolation = "BEZIER"
+            if loop:      # explicit matched tangents: no ease at the seam (the outer end handles matter only under a Cycles modifier)
+                ts, vs = [kp.co[0] for kp in pts], [kp.co[1] for kp in pts]
+                for i, (kp, m) in enumerate(zip(pts, clips.loop_slopes(ts, vs))):
+                    kp.handle_left_type = kp.handle_right_type = "FREE"
+                    dl = (ts[i] - ts[i - 1]) / 3 if i else (ts[1] - ts[0]) / 3
+                    dr = (ts[i + 1] - ts[i]) / 3 if i < len(pts) - 1 else dl
+                    kp.handle_left = (ts[i] - dl, vs[i] - m * dl)
+                    kp.handle_right = (ts[i] + dr, vs[i] + m * dr)
         act.frame_range = (0, 100)
         act.use_frame_range = True
         report["clips"][name] = {"kind": clips.clip_kind(T, name), "keys": [round(k[0], 4) for k in keys]}
