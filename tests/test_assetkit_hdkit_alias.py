@@ -32,6 +32,21 @@ class OldImports(unittest.TestCase):
         self.assertIs(old_store, assetkit.store)
         self.assertIs(d2r_mesh, assetkit.formats.d2r_mesh)
 
+    def test_real_spec_kept(self):
+        import importlib
+        import importlib.resources
+        import importlib.util
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            import hdkit.monster3d  # noqa: F401
+            import hdkit.store  # noqa: F401
+        import assetkit.monster3d
+        import assetkit.store
+        self.assertEqual(assetkit.store.__spec__.name, "assetkit.store")
+        self.assertEqual(Path(importlib.util.find_spec("assetkit.store").origin), ROOT / "assetkit" / "store.py")
+        self.assertIs(importlib.reload(assetkit.store), assetkit.store)
+        self.assertEqual(Path(str(importlib.resources.files("assetkit.monster3d"))), ROOT / "assetkit" / "monster3d")
+
     def test_import_warns(self):
         r = subprocess.run([sys.executable, "-W", "always::DeprecationWarning", "-c", "import hdkit.site"],
                            cwd=ROOT, capture_output=True, text=True, timeout=120)
@@ -48,6 +63,14 @@ class OldMain(unittest.TestCase):
                 out = r.stdout + r.stderr
                 self.assertNotIn("Traceback", out)
                 self.assertIn("assetkit." + pkg, out)   # assetkit's own __main__ ran (its usage names the new module)
+
+    def test_python_m_plain_module(self):
+        for mod, want in (("memwatch", "--gb"), ("sprite3d.obj_npz", "Wavefront")):
+            with self.subTest(mod=mod):
+                r = subprocess.run([sys.executable, "-m", "hdkit." + mod, "--help"], cwd=ROOT, capture_output=True,
+                                   text=True, timeout=300)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+                self.assertIn(want, r.stdout + r.stderr)
 
 
 class OldEnv(unittest.TestCase):

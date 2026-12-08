@@ -20,22 +20,30 @@ class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def find_spec(self, name, path=None, target=None):
         if not name.startswith(OLD + "."):
             return None
-        new = NEW + name[len(OLD):]
+        real = importlib.util.find_spec(NEW + name[len(OLD):])
+        if real is None:
+            return None
         if name.endswith(".__main__"):
-            spec = importlib.util.find_spec(new)
-            return spec and importlib.util.spec_from_file_location(name, spec.origin)
-        mod = importlib.import_module(new)
-        spec = importlib.util.spec_from_loader(name, self, is_package=hasattr(mod, "__path__"))
+            return importlib.util.spec_from_file_location(name, real.origin)
+        spec = importlib.util.spec_from_loader(name, self, origin=real.origin,
+                                               is_package=real.submodule_search_locations is not None)
         if spec.submodule_search_locations is not None:
-            spec.submodule_search_locations = list(mod.__path__)
-        spec.loader_state = mod
+            spec.submodule_search_locations = list(real.submodule_search_locations)
+        spec.loader_state = {"name": real.name}
         return spec
 
     def create_module(self, spec):
-        return spec.loader_state
+        mod = importlib.import_module(spec.loader_state["name"])
+        spec.loader_state["spec"] = mod.__spec__      # the import machinery sets __spec__ to the alias spec next
+        return mod
 
     def exec_module(self, module):
-        pass
+        module.__spec__ = module.__spec__.loader_state["spec"]     # keep assetkit's own spec (origin, reload, resources)
+
+    def get_code(self, name):
+        """`python -m hdkit.<plain module>`: runpy runs assetkit's code as __main__."""
+        real = importlib.util.find_spec(NEW + name[len(OLD):])
+        return real.loader.get_code(real.name)
 
 
 warnings.warn("the package hdkit is deprecated, use assetkit (hdkit is removed the release after the rename)",
