@@ -147,7 +147,7 @@ def inputs_sha(w) -> str:
 def concept_masks(w) -> dict:
     from assetkit.monster3d import texproj
     out = {}
-    for p in w.sheets():
+    for p in (q for q in w.sheets() if q.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")):   # not the .png.json provenance
         for v in cfg(w)["views"]:
             if v in p.stem.lower().replace("_", "").replace("-", ""):
                 img = Image.open(p).convert("RGB")
