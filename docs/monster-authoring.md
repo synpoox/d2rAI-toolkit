@@ -137,7 +137,7 @@ keyed at fractions of the clip, so any `frames`/`speed` fits; the attack's conta
 0.2..0.9 of the clip for wind-up and follow-through, and a moved one is printed and listed under `moved_events` in
 `--report`; modes sharing a clip must agree on the fraction; `--landmarks` leaves out limbs the mesh has none of). Turns are about rest axes
 (`M^-1 q M`), chain moves are tip totals spread down the chain, and the death fall is grounded on the mesh's lowest
-point. The gait comes from the limb count and the body's posture (biped, quadruped, many-legged, floating). Three
+point. Looping clips (neutral, walk/run) key explicit matched tangents, so the cycle does not slow at the seam; the centre of gravity (`cog`) moves every parentless bone, so legs hanging off a root that is not the axial one follow. The gait comes from the limb count and the body's posture (biped, quadruped, many-legged, floating). Three
 optional numbers in the monster config tune the feel: `"style": {"weight": 1, "speed": 1, "aggression": 1}`, each clamped to 0.5..2 (zero or negative is an error);
 `speed` scales stride and sway, not tempo (tempo is the mode's `frames` and `speed`).
 
