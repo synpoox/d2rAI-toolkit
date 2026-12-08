@@ -2,7 +2,7 @@
 
 run(w) renders, into <work>/qa/<round>/:  look.png (concept | render per view), anim.png (each mode over its clip),
 hdleg.png (`author sheet`), result.json (numbers + failures) and, when the numeric pre-check passed, judge.json.
-Numeric pre-check (no model): silhouette IoU per concept view, speckle and island counts, colour histogram distance
+Numeric pre-check (no model): silhouette IoU per concept view, speckle and island counts, colour difference (texproj.colour_match)
 to the concept, HD vs Legacy silhouette match. A failure there never reaches the judge; it names the phase that owns it.
 
 Vision judge = a contract: judge.json holds the sheet paths and a fixed rubric with `score` null. The running agent
@@ -21,9 +21,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from scipy import ndimage as ndi
 from PIL import Image, ImageDraw
 
-DEFAULTS = {"iou_min": 0.80, "hdleg_min": 0.70, "colour_max": 0.60, "speckle_frac": 0.002, "speckle_max": 20,
+DEFAULTS = {"iou_min": 0.80, "hdleg_min": 0.70, "colour_max": 20.0, "speckle_frac": 0.002, "speckle_max": 20,
             "islands_max": 3, "judge_min": 3, "tri_budget": 52000, "n": 128,
             "views": {"front": [0], "side": [2, 6], "back": [4], "threequarter": [1, 7]}}
 RUBRIC = {  # item -> (question, owner phase)
@@ -43,12 +44,8 @@ def cfg(w) -> dict:
 # ---- numeric measures ---------------------------------------------------------------------------------------------
 
 def silhouette(img: Image.Image) -> np.ndarray:
-    """RGBA: alpha > 8. Otherwise: pixels unlike the corner colour (a flat background)."""
-    a = np.asarray(img)
-    if img.mode == "RGBA" and a[..., 3].min() < 255:
-        return a[..., 3] > 8
-    rgb = a[..., :3].astype(int)
-    return np.abs(rgb - rgb[0, 0]).sum(-1) > 40
+    """A render's figure: alpha > 8 (renders are transparent). Concept sheets use texproj.sheet_mask instead."""
+    return np.asarray(img.convert("RGBA"))[..., 3] > 8
 
 
 def norm(mask: np.ndarray, n: int = 128) -> np.ndarray:
@@ -72,22 +69,8 @@ def iou(a: np.ndarray, b: np.ndarray, n: int = 128) -> float:
 
 def components(mask: np.ndarray) -> list:
     """Sizes of the 4-connected components, largest first."""
-    seen, sizes = ~mask, []
-    h, w = mask.shape
-    for y0, x0 in zip(*np.nonzero(mask)):
-        if seen[y0, x0]:
-            continue
-        seen[y0, x0] = True
-        st, n = [(y0, x0)], 0
-        while st:
-            y, x = st.pop()
-            n += 1
-            for yy, xx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
-                if 0 <= yy < h and 0 <= xx < w and not seen[yy, xx]:
-                    seen[yy, xx] = True
-                    st.append((yy, xx))
-        sizes.append(n)
-    return sorted(sizes, reverse=True)
+    lab, n = ndi.label(mask)
+    return sorted((int(x) for x in np.bincount(lab.ravel())[1:]), reverse=True) if n else []
 
 
 def speckle_islands(mask: np.ndarray, frac: float, n: int = 256) -> tuple:
@@ -99,25 +82,35 @@ def speckle_islands(mask: np.ndarray, frac: float, n: int = 256) -> tuple:
     return sum(s < small for s in sizes[1:]), sum(s >= small for s in sizes[1:])
 
 
-def colour_distance(a: Image.Image, ma: np.ndarray, b: Image.Image, mb: np.ndarray, bins: int = 8) -> float:
-    """Half the L1 distance of the two colour histograms over their masks (0 same .. 1 disjoint)."""
-    def hist(img, m):
-        px = np.asarray(img.convert("RGB"))[m] // (256 // bins)
-        h = np.bincount((px[:, 0] * bins + px[:, 1]) * bins + px[:, 2], minlength=bins ** 3).astype(float)
-        return h / max(h.sum(), 1)
-    return float(0.5 * np.abs(hist(a, ma) - hist(b, mb)).sum())
+def square(img: Image.Image, mask: np.ndarray, n: int = 256) -> np.ndarray:
+    """The figure cropped to its bounding box, centred on a grey square of n x n: two images then compare pixel for pixel."""
+    ys, xs = np.nonzero(mask)
+    out = Image.new("RGB", (n, n), (128, 128, 128))
+    if len(ys):
+        c = Image.fromarray(np.where(mask[..., None], np.asarray(img.convert("RGB")), 128).astype(np.uint8)).crop(
+            (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+        c.thumbnail((n, n))
+        out.paste(c, ((n - c.width) // 2, (n - c.height) // 2))
+    return np.asarray(out)
 
 
-def sheet_match(sheet: Image.Image, tile: int = 180, cols: int = 8) -> list:
+def colour_delta(img: Image.Image, mask: np.ndarray, ref: Image.Image, ref_mask: np.ndarray) -> float:
+    """texproj.colour_match (mean Lab difference, ~10 reads as the same) of two figures after `square`; nan = no overlap."""
+    from assetkit.monster3d import texproj
+    return texproj.colour_match(square(img, mask), square(ref, ref_mask))
+
+
+def sheet_match(sheet: Image.Image, cols: int = 8) -> list:
     """Per (HD row, Legacy row) tile silhouette IoU of an `author sheet` image. Silhouettes only, so the Legacy hover
-    highlight (a colour) is not a defect; the 24px label strip is ignored. HD background is black, Legacy's is grey 60."""
+    highlight (a colour) is not a defect; the label strip is ignored. HD background is black, Legacy's is grey."""
+    from assetkit.monster3d.author import SHEET_LABEL as L, SHEET_LEGACY_BG as G, SHEET_TILE as tile
     a = np.asarray(sheet.convert("RGB")).astype(int)
     out = []
     for r in range(a.shape[0] // tile // 2):
         for c in range(cols):
-            hd = a[2 * r * tile + 24:(2 * r + 1) * tile, c * tile:(c + 1) * tile]
-            lg = a[(2 * r + 1) * tile + 24:(2 * r + 2) * tile, c * tile:(c + 1) * tile]
-            out.append(iou(hd.sum(-1) > 30, np.abs(lg - 60).sum(-1) > 12))
+            hd = a[2 * r * tile + L:(2 * r + 1) * tile, c * tile:(c + 1) * tile]
+            lg = a[(2 * r + 1) * tile + L:(2 * r + 2) * tile, c * tile:(c + 1) * tile]
+            out.append(iou(hd.sum(-1) > 30, np.abs(lg - G).sum(-1) > 12))
     return out
 
 
@@ -129,21 +122,24 @@ def rounds(w) -> list:
 
 
 def inputs_sha(w) -> str:
-    h = hashlib.sha256()
-    for d in ("stage/overlay", "data"):
-        for p in sorted((w.dir / d).rglob("*")):
+    """The round key: stage and data files, the concept sheets and the qa thresholds (any change starts a new round)."""
+    h = hashlib.sha256(json.dumps(cfg(w), sort_keys=True).encode())
+    for d, files in (("stage/overlay", sorted((w.dir / "stage/overlay").rglob("*"))), ("data", sorted((w.dir / "data").rglob("*"))),
+                     ("concept", w.sheets())):
+        for p in files:
             if p.is_file():
                 h.update(p.relative_to(w.dir).as_posix().encode() + hashlib.sha256(p.read_bytes()).digest())
     return h.hexdigest()
 
 
 def concept_masks(w) -> dict:
+    from assetkit.monster3d import texproj
     out = {}
     for p in w.sheets():
         for v in cfg(w)["views"]:
             if v in p.stem.lower().replace("_", "").replace("-", ""):
-                img = Image.open(p)
-                out[v] = (img.convert("RGB"), silhouette(img))
+                img = Image.open(p).convert("RGB")
+                out[v] = (img, texproj.sheet_mask(np.asarray(img)))     # main figure only: insets are dropped
     return out
 
 
@@ -202,11 +198,11 @@ def measure(w, r: Path, spec: dict) -> dict:
         if m is None:
             continue
         num["iou_" + v] = round(best, 3)
-        num["colour_" + v] = round(colour_distance(Image.open(picked[v]), m, *concept[v]), 3)
+        num["colour_" + v] = round(colour_delta(Image.open(picked[v]), m, *concept[v]), 3)
         num["speckles_" + v], num["islands_" + v] = speckle_islands(m, c["speckle_frac"])
         for ok, owner, msg in (
                 (best >= c["iou_min"], "image3d", "silhouette IoU %s %.2f < %.2f" % (v, best, c["iou_min"])),
-                (num["colour_" + v] <= c["colour_max"], "texture", "colour distance %s %.2f > %.2f" % (v, num["colour_" + v], c["colour_max"])),
+                (not num["colour_" + v] > c["colour_max"], "texture", "colour difference %s %.1f > %.1f" % (v, num["colour_" + v], c["colour_max"])),
                 (num["speckles_" + v] <= c["speckle_max"], "texture", "%d speckles, %s view" % (num["speckles_" + v], v)),
                 (num["islands_" + v] <= c["islands_max"], "refine", "%d floating islands, %s view" % (num["islands_" + v], v))):
             if not ok:
@@ -219,22 +215,35 @@ def measure(w, r: Path, spec: dict) -> dict:
     return {"numbers": num, "failures": bad}
 
 
+SHEETS = ("look", "anim", "hdleg")
+
+
+def _sheet_hashes(r: Path) -> dict:
+    return {n: hashlib.sha256((r / (n + ".png")).read_bytes()).hexdigest() for n in SHEETS}
+
+
 def run(w) -> list:
     old = rounds(w)
-    if old and json.loads((old[-1] / "result.json").read_text())["inputs_sha"] == inputs_sha(w):
-        r = old[-1]                                   # same assets: keep the round (and the scores the agent gave it)
+    key = inputs_sha(w)
+    if old and json.loads((old[-1] / "result.json").read_text())["inputs_sha"] == key:
+        r = old[-1]                                   # same inputs: keep the round (and the scores the agent gave it)
     else:
         r = w.dir / "qa" / str(int(old[-1].name) + 1 if old else 1)
         r.mkdir(parents=True)
         res = measure(w, r, render_all(w, r))
-        (r / "result.json").write_text(json.dumps({**res, "inputs_sha": inputs_sha(w)}, indent=1), encoding="utf-8")
+        (r / "result.json").write_text(json.dumps({**res, "inputs_sha": key}, indent=1), encoding="utf-8")
         if not res["failures"]:
-            rel = lambda n: (r / n).relative_to(w.dir).as_posix()  # noqa: E731
             (r / "judge.json").write_text(json.dumps({
-                "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)", "min": cfg(w)["judge_min"],
-                "sheets": {n: rel(n + ".png") for n in ("look", "anim", "hdleg")},
-                "rubric": {k: {"question": q, "owner": o, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
+                "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)",
+                "sheets": {n: (r / (n + ".png")).relative_to(w.dir).as_posix() for n in SHEETS},
+                "sha256": _sheet_hashes(r),           # the sheets these scores are for; the rubric items and `min` come from qa.py / config
+                "rubric": {k: {"question": q, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
     return [p.relative_to(w.dir).as_posix() for p in sorted(r.rglob("*.png")) + [r / "result.json"]]
+
+
+def _ask(r: Path, why: str) -> tuple:
+    return "%s (%s): open %s, look at the sheets in it, fill every `score` (1..5), then run again" % (
+        AWAIT, why, (r / "judge.json").as_posix()), None
 
 
 def evaluate(w) -> tuple:
@@ -246,16 +255,20 @@ def evaluate(w) -> tuple:
     res = json.loads((r / "result.json").read_text())
     if res["failures"]:
         return "qa round %s: %s" % (r.name, "; ".join(x["msg"] for x in res["failures"])), res["failures"][0]["owner"]
-    j = json.loads((r / "judge.json").read_text())
-    s = {k: v.get("score") for k, v in j["rubric"].items()}
+    try:
+        j = json.loads((r / "judge.json").read_text())
+        rub = j["rubric"]
+        if j["round"] != int(r.name) or j["sha256"] != _sheet_hashes(r):
+            return _ask(r, "judge.json is for another round or other sheets")
+    except (OSError, ValueError, KeyError, TypeError):
+        return _ask(r, "judge.json missing or unreadable")
+    s = {k: (rub.get(k) or {}).get("score") for k in RUBRIC}        # the items and the threshold are ours, not the file's
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 5 for v in s.values()):
-        return "%s: open %s, look at %s, fill every `score` (1..5), then run again" % (
-            AWAIT, (r / "judge.json").as_posix(), ", ".join(j["sheets"].values())), None
-    low = {k: v for k, v in s.items() if v < j["min"]}
+        return _ask(r, "scores missing")
+    low = {k: v for k, v in s.items() if v < cfg(w)["judge_min"]}
     if not low:
         return None, None
-    return ("judge round %s: %s" % (r.name, ", ".join("%s=%s" % kv for kv in low.items())),
-            j["rubric"][min(low, key=low.get)]["owner"])
+    return ("judge round %s: %s" % (r.name, ", ".join("%s=%s" % kv for kv in low.items())), RUBRIC[min(low, key=low.get)][1])
 
 
 def gate(w):
@@ -276,11 +289,11 @@ def export_gate(w):
 
 
 def mesh_gate(w):
-    """meshmath.gate (its own PR) on export/lod0.npz; passes while that module is absent."""
-    try:
-        from assetkit.monster3d import meshmath
-    except ImportError:
-        return None
-    z = np.load(w.dir / "export" / "lod0.npz")
-    g = meshmath.gate(z["pos"], z["tris"], cfg(w)["tri_budget"])
+    """meshmath.gate on refine's own output <work>/mesh.npz (`verts`, `faces`, Blender space). No file = failed."""
+    from assetkit.monster3d import meshmath
+    f = w.dir / "mesh.npz"
+    if not f.is_file():
+        return "mesh gate: refine wrote no mesh.npz"
+    z = np.load(f)
+    g = meshmath.gate(z["verts"], z["faces"], cfg(w)["tri_budget"], cfg(w).get("floor", 0.0))
     return None if g["ok"] else "mesh gate: %s" % json.dumps(g)

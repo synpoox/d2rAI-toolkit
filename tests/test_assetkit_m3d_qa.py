@@ -1,18 +1,20 @@
-"""assetkit.monster3d.qa: IoU, colour distance, speckle/islands, HD-vs-Legacy sheet match, judge contract and routing."""
+"""assetkit.monster3d.qa: IoU, colour difference, speckle/islands, HD-vs-Legacy sheet match, judge contract, routing, retries."""
+import hashlib
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 try:
-    import numpy, PIL  # noqa: E401,F401
+    import numpy as np, scipy  # noqa: E401,F401
+    from PIL import Image  # noqa: F401
+    import skimage  # noqa: F401
 except ImportError as _e:
-    raise unittest.SkipTest("assetkit needs numpy and Pillow: %s" % _e)
+    raise unittest.SkipTest("qa needs numpy, Pillow, scipy, scikit-image: %s" % _e)
 
-import numpy as np
-from PIL import Image
-
-from assetkit.monster3d import qa, run
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from assetkit.monster3d import qa, run  # noqa: E402
 
 
 def box(x0, y0, x1, y1, n=64):
@@ -24,50 +26,48 @@ def box(x0, y0, x1, y1, n=64):
 class Measures(unittest.TestCase):
     def test_iou_ignores_scale_and_position_not_shape(self):
         self.assertGreater(qa.iou(box(2, 2, 20, 40), box(30, 10, 39, 30)), 0.85)    # same 9:20 shape, other size
-        self.assertGreater(qa.iou(box(2, 2, 20, 40), box(2, 2, 40, 20)), 0.0)
-        self.assertLess(qa.iou(box(2, 2, 10, 60), box(2, 2, 60, 10)), 0.2)                        # tall vs wide
+        self.assertLess(qa.iou(box(2, 2, 10, 60), box(2, 2, 60, 10)), 0.2)          # tall vs wide
         self.assertEqual(qa.iou(np.zeros((8, 8), bool), box(0, 0, 4, 4, 8)), 0.0)
 
-    def test_colour_distance(self):
-        red, blue = Image.new("RGB", (8, 8), (200, 10, 10)), Image.new("RGB", (8, 8), (10, 10, 200))
-        m = np.ones((8, 8), bool)
-        self.assertEqual(qa.colour_distance(red, m, red, m), 0.0)
-        self.assertEqual(qa.colour_distance(red, m, blue, m), 1.0)
-        half = red.copy()
-        half.paste(blue.crop((0, 0, 8, 4)), (0, 0))
-        self.assertAlmostEqual(qa.colour_distance(red, m, half, m), 0.5)
+    def test_colour_delta_same_vs_other_colours(self):
+        def fig(c):
+            a = np.full((120, 100, 3), 90, np.uint8)
+            a[20:100, 20:80] = c
+            return Image.fromarray(a), (a != 90).any(-1)
+        red, mr = fig((200, 10, 10))
+        blue, mb = fig((10, 10, 200))
+        self.assertLess(qa.colour_delta(red, mr, red, mr), 1.0)
+        self.assertGreater(qa.colour_delta(red, mr, blue, mb), 40.0)
 
     def test_speckle_and_islands(self):
         m = box(40, 40, 200, 200, 256)
         m[5, 5] = m[7, 9] = True                            # two specks
         m[10:30, 220:250] = True                            # one real detached piece
-        self.assertEqual(qa.speckle_islands(m, 0.002, 256)[0], 2)
-        self.assertEqual(qa.speckle_islands(m, 0.002, 256)[1], 1)
+        self.assertEqual(qa.speckle_islands(m, 0.002, 256), (2, 1))
 
-    def test_silhouette_alpha_or_flat_background(self):
+    def test_render_silhouette_is_alpha(self):
         a = np.zeros((10, 10, 4), np.uint8)
         a[2:5, 2:5] = (9, 9, 9, 255)
         self.assertEqual(qa.silhouette(Image.fromarray(a, "RGBA")).sum(), 9)
-        b = np.full((10, 10, 3), 128, np.uint8)
-        b[2:5, 2:5] = (200, 0, 0)
-        self.assertEqual(qa.silhouette(Image.fromarray(b)).sum(), 9)
 
     def test_sheet_match_uses_silhouette_not_colour(self):
-        T = 180
+        from assetkit.monster3d.author import SHEET_LEGACY_BG as G, SHEET_TILE as T
         s = np.zeros((2 * T, 8 * T, 3), np.uint8)
-        s[T:] = 60                                           # Legacy background
+        s[T:] = G
         for c in range(8):
-            s[60:140, c * T + 60:c * T + 100] = (200, 30, 30)                     # HD
+            s[60:140, c * T + 60:c * T + 100] = (200, 30, 30)
             s[T + 60:T + 140, c * T + 60:c * T + 100] = (255, 255, 255) if c == 3 else (30, 90, 200)   # hover highlight
         self.assertTrue(all(x > 0.99 for x in qa.sheet_match(Image.fromarray(s))))
 
 
-class Judge(unittest.TestCase):
+class Rounds(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.TemporaryDirectory()
         self.w = run.Work(Path(self.t.name))
         self.r = self.w.dir / "qa" / "1"
         self.r.mkdir(parents=True)
+        for n in qa.SHEETS:
+            (self.r / (n + ".png")).write_bytes(n.encode())
 
     def tearDown(self):
         self.t.cleanup()
@@ -75,9 +75,14 @@ class Judge(unittest.TestCase):
     def result(self, failures=()):
         (self.r / "result.json").write_text(json.dumps({"numbers": {}, "failures": list(failures), "inputs_sha": "x"}))
 
-    def judge(self, scores):
-        rub = {k: {"question": q, "owner": o, "score": scores.get(k)} for k, (q, o) in qa.RUBRIC.items()}
-        (self.r / "judge.json").write_text(json.dumps({"round": 1, "min": 3, "sheets": {"look": "qa/1/look.png"}, "rubric": rub}))
+    def judge(self, scores, **over):
+        j = {"round": 1, "sheets": {}, "sha256": qa._sheet_hashes(self.r),
+             "rubric": {k: {"question": q, "score": scores.get(k)} for k, (q, o) in qa.RUBRIC.items()}}
+        j.update(over)
+        (self.r / "judge.json").write_text(json.dumps(j))
+
+    def all_(self, v):
+        return {k: v for k in qa.RUBRIC}
 
     def test_numeric_failure_routes_to_owner_and_skips_judge(self):
         self.result([{"owner": "texture", "msg": "colour"}, {"owner": "image3d", "msg": "iou"}])
@@ -85,57 +90,133 @@ class Judge(unittest.TestCase):
         self.assertEqual(own, "texture")
         self.assertIn("colour", msg)
 
-    def test_missing_scores_stop_and_are_not_a_pass(self):
+    def test_missing_file_or_scores_stop_and_are_not_a_pass(self):
         self.result()
-        self.judge({})
-        msg, own = qa.evaluate(self.w)
+        msg, own = qa.evaluate(self.w)                        # no judge.json at all: no crash
         self.assertTrue(msg.startswith(qa.AWAIT))
         self.assertIsNone(own)
-        self.judge({k: 5 for k in list(qa.RUBRIC)[:-1]})     # one still missing
+        self.judge({})
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
+        self.judge({k: 5 for k in list(qa.RUBRIC)[:-1]})      # one still missing
         self.assertIsNotNone(qa.gate(self.w))
-        self.judge({k: 9 for k in qa.RUBRIC})                 # out of range
+        self.judge(self.all_(9))                              # out of range
         self.assertIsNotNone(qa.gate(self.w))
+        (self.r / "judge.json").write_text("{not json")
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
 
     def test_scores_pass_or_route_to_worst_items_owner(self):
         self.result()
-        self.judge({k: 4 for k in qa.RUBRIC})
+        self.judge(self.all_(4))
         self.assertEqual(qa.evaluate(self.w), (None, None))
-        self.judge({**{k: 4 for k in qa.RUBRIC}, "seams": 2, "pose_readability": 1})
+        self.judge({**self.all_(4), "seams": 2, "pose_readability": 1})
         msg, own = qa.evaluate(self.w)
         self.assertEqual(own, "clips")
         self.assertIn("seams=2", msg)
 
-    def test_runner_retries_owner_then_stops_at_cap_and_waits_without_retry(self):
-        calls = []
+    def test_forged_contract_is_rejected(self):
+        self.result()
+        self.judge({**self.all_(4), "seams": 2}, min=1)       # a lowered threshold in the file is ignored
+        self.assertIsNotNone(qa.gate(self.w))
+        self.assertEqual(qa.owner(self.w), "texture")
+        self.judge(self.all_(5), rubric={})                   # emptied rubric: not a pass
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
+        self.judge(self.all_(5), rubric={"seams": {"score": 5}})
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
+        self.judge(self.all_(5), round=2)                     # copied from another round
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
+        self.judge(self.all_(5))
+        self.assertIsNone(qa.gate(self.w))
+        (self.r / "look.png").write_bytes(b"changed sheet")   # scores belong to other sheets now
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
 
-        def ph(name, **kw):
-            def go(w):
-                calls.append(name)
-                (w.dir / (name + ".out")).write_text(str(len(calls)))
-                return [name + ".out"]
-            return run.Phase(name, lambda w: [], go, needs_approval=False, **kw)
-        saved = run.PHASES[:]
-        run.PHASES[:] = [ph("texture"), ph("qa", gate=qa.gate, owner=qa.owner)]
-        try:
-            self.result([{"owner": "texture", "msg": "colour"}])
-            self.assertEqual(run.run(self.w.dir), 1)
-            self.assertEqual(calls.count("texture"), 4)       # first run + 3 rounds
-            calls.clear()
-            self.result()
-            self.judge({})
-            self.assertEqual(run.run(self.w.dir), 1)
-            self.assertEqual(calls, ["qa"])  # qa ran, no owner retry
-        finally:
-            run.PHASES[:] = saved
+    def test_config_min_applies(self):
+        self.result()
+        self.judge(self.all_(3))
+        self.assertIsNone(qa.gate(self.w))
+        self.w.cfg["qa"] = {"judge_min": 4}
+        self.assertIsNotNone(qa.gate(self.w))
+
+    def test_round_key_follows_assets_concept_and_thresholds(self):
+        (self.w.dir / "stage" / "overlay").mkdir(parents=True)
+        (self.w.dir / "concept").mkdir()
+        (self.w.dir / "concept" / "front.png").write_bytes(b"c")
+        k0 = qa.inputs_sha(self.w)
+        self.assertEqual(k0, qa.inputs_sha(self.w))
+        (self.w.dir / "stage" / "overlay" / "m.bin").write_bytes(b"1")
+        k1 = qa.inputs_sha(self.w)
+        (self.w.dir / "concept" / "front.png").write_bytes(b"d")
+        k2 = qa.inputs_sha(self.w)
+        self.w.cfg["qa"] = {"iou_min": 0.5}
+        k3 = qa.inputs_sha(self.w)
+        self.assertEqual(len({k0, k1, k2, k3}), 4)
 
 
-class Wiring(unittest.TestCase):
-    def test_default_phases_have_qa_and_gates_and_pass_check(self):
+class Retry(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.w = Path(self.t.name)
+        self.saved = run.PHASES[:]
+        self.calls = []
+
+    def tearDown(self):
+        run.PHASES[:] = self.saved
+        self.t.cleanup()
+
+    def ph(self, name, **kw):
+        def go(w):
+            self.calls.append(name)
+            (w.dir / (name + ".out")).write_text(str(len(self.calls)))
+            return [name + ".out"]
+        return run.Phase(name, lambda w: [], go, needs_approval=False, **kw)
+
+    def test_failure_reruns_owner_and_every_phase_after_it(self):
+        n = []
+
+        def gate(w):                       # fails twice, then passes: needs the upstream change to be seen
+            n.append(1)
+            return "bad" if len(n) < 3 else None
+        run.PHASES[:] = [self.ph("a"), self.ph("texture"), self.ph("rig"), self.ph("export"), self.ph("qa", gate=gate, owner=lambda w: "texture")]
+        self.assertEqual(run.run(self.w), 0)
+        self.assertEqual(self.calls, ["a", "texture", "rig", "export", "qa"] + ["texture", "rig", "export", "qa"] * 2)
+
+    def test_retry_is_capped_and_waiting_does_not_retry(self):
+        run.PHASES[:] = [self.ph("texture"), self.ph("qa", gate=lambda w: "bad", owner=lambda w: "texture")]
+        self.assertEqual(run.run(self.w), 1)
+        self.assertEqual(self.calls.count("texture"), 4)      # first run + 3 rounds
+        self.calls.clear()
+        run.PHASES[:] = [self.ph("texture"), self.ph("qa", gate=lambda w: "wait", owner=lambda w: None)]
+        (self.w / "state.json").unlink()
+        self.assertEqual(run.run(self.w), 1)
+        self.assertEqual(self.calls, ["texture", "qa"])
+
+    def test_owner_function_must_name_an_earlier_phase(self):
+        for bad in ("qa", "later", "nowhere"):
+            run.PHASES[:] = [self.ph("texture"), self.ph("qa", gate=lambda w: "bad", owner=lambda w, b=bad: b), self.ph("later")]
+            with self.assertRaises(SystemExit):
+                run.run(self.w)
+
+    def test_default_wiring(self):
+        run.PHASES[:] = self.saved
         run.check_phases()
         by = {p.name: p for p in run.PHASES}
         self.assertTrue(callable(by["qa"].owner))
         self.assertEqual(by["export"].owner, "clips")
         self.assertEqual(by["refine"].owner, "image3d")
+
+
+class MeshGate(unittest.TestCase):
+    def test_fails_closed_without_refine_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("no mesh.npz", qa.mesh_gate(run.Work(Path(d))))
+
+    def test_checks_refine_output(self):
+        v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float)
+        f = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])
+        with tempfile.TemporaryDirectory() as d:
+            np.savez(Path(d) / "mesh.npz", verts=v, faces=f)
+            self.assertIsNone(qa.mesh_gate(run.Work(Path(d))))
+            np.savez(Path(d) / "mesh.npz", verts=v, faces=f[:3])           # open tetrahedron
+            self.assertIn("mesh gate", qa.mesh_gate(run.Work(Path(d))))
 
 
 if __name__ == "__main__":

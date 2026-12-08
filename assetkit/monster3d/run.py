@@ -246,9 +246,15 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
         print("%s: skipped (inputs and outputs unchanged)" % p.name)
         return None
     max_rounds, rounds, own = int(w.cfg.get("max_rounds", 3)), 0, None
+    names = list(by_name)
     while True:
-        if rounds and own and (err := _step(w, by_name[own], st, by_name)):
-            return err
+        if rounds and own:                  # the owner and every phase after it, so p sees new inputs
+            chain = names[names.index(own):names.index(p.name)]
+            for n in chain:
+                st[n] = {}
+            for n in chain:
+                if err := _step(w, by_name[n], st, by_name):
+                    return err
         ins = _hashes(p.inputs(w))
         outs = p.run(w)
         bad = p.gate(w)
@@ -257,10 +263,11 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
             print("%s: done" % p.name)
             return None
         own = p.owner(w) if callable(p.owner) else p.owner
+        if own and (own not in names or names.index(own) >= names.index(p.name)):
+            raise SystemExit("phase %s: owner %r must be an earlier phase" % (p.name, own))
         if not own or rounds >= max_rounds:
             return "gate failed after %d round(s): %s" % (rounds, bad)
         rounds += 1
-        st[own] = {}                    # force the owner to run again
 
 
 def check_phases() -> None:

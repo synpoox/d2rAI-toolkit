@@ -418,6 +418,9 @@ def cmd_check(a):
 VIEW_KEY = {0: 1, 1: 3, 2: 5, 3: 7, 4: 0, 5: 2, 6: 4, 7: 6}
 
 
+SHEET_TILE, SHEET_LABEL, SHEET_LEGACY_BG = 180, 24, 60   # `sheet` layout (assetkit.monster3d.qa reads the sheet back): tile px, label strip px, Legacy grey
+
+
 def cmd_sheet(a):
     """HD (assetkit.view) over Legacy (the DCC as built) for each mode at one frame, the 8 directions in classic order."""
     import subprocess
@@ -430,7 +433,7 @@ def cmd_sheet(a):
     modes = [x for x in (a[a.index("--modes") + 1].split(",") if "--modes" in a else m["modes"])]
     pal = palette(L.get("palette", "act1"))
     token, comp, style, wc = m["token"], L.get("comp", "tr"), L.get("style", "lit"), L.get("wclass", "hth")
-    T = 180
+    T = SHEET_TILE
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
         for mode in modes:
@@ -453,7 +456,7 @@ def cmd_sheet(a):
                 ImageDraw.Draw(t).text((3, 3), "HD %s f%d d%d" % (mode, f, k), fill=(255, 255, 0))
                 hd_row.append(np.asarray(t))
                 x, y, w, h, px = d[k][4][min(f, len(d[k][4]) - 1)]
-                im = np.full((T, T, 3), 60, np.uint8)
+                im = np.full((T, T, 3), SHEET_LEGACY_BG, np.uint8)
                 a_ = np.frombuffer(px, np.uint8).reshape(h, w)
                 ox, oy = T // 2 + x, int(T * 0.85) + y
                 ys, xs = np.nonzero(a_)
