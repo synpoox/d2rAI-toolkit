@@ -1,11 +1,9 @@
 """Runs inside TRELLIS.2's venv (not importable from assetkit): argv = repo weights dino image.png out.glb seed pipeline_type.
 
 weights is a local copy of microsoft/TRELLIS.2-4B; dino is a local copy of the DINOv3 ViT-L/16 image encoder that its
-pipeline.json names (facebook/dinov3-vitl16-pretrain-lvd1689m is gated, so it is fetched once by the user and passed
-as a path). The input is RGBA, so the gated background-removal model is never needed and is stubbed out. Writes the
+pipeline.json names (facebook/dinov3-vitl16-pretrain-lvd1689m is gated: get it with your own Hugging Face access and pass the folder). The input is RGBA, so the gated background-removal model is never needed and is stubbed out. Writes the
 shape only (vertices and triangles, z up) as a .glb; textures are not baked.
 """
-import json
 import os
 import sys
 
@@ -14,11 +12,6 @@ sys.path.insert(0, repo)
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 os.environ.setdefault("ATTN_BACKEND", "sdpa")   # no flash-attn or xformers wheel on Windows: dense attention is torch sdpa,
 os.environ["SPARSE_ATTN_BACKEND"] = "xformers"  # sparse (variable-length) attention goes through the stand-in below
-cfg = os.path.join(weights, "pipeline.json")
-j = json.load(open(cfg))
-j["args"]["image_cond_model"]["args"]["model_name"] = dino.replace("\\", "/")
-local = os.path.join(weights, "pipeline.local.json")
-json.dump(j, open(local, "w"))
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import trimesh  # noqa: E402
@@ -27,6 +20,10 @@ from trellis2.pipelines import rembg  # noqa: E402
 from trellis2.pipelines import Trellis2ImageTo3DPipeline  # noqa: E402
 
 rembg.BiRefNet = lambda **kw: None
+from trellis2.modules import image_feature_extractor as fe  # noqa: E402
+
+_init = fe.DinoV3FeatureExtractor.__init__   # point the pipeline's DINOv3 at the local copy; the weights folder stays untouched
+fe.DinoV3FeatureExtractor.__init__ = lambda self, model_name, **kw: _init(self, dino.replace("\\", "/"), **kw)
 
 
 class _Xops:  # the only two xformers calls the sparse attention makes, as a per-sequence torch sdpa loop
@@ -48,7 +45,7 @@ class _Xops:  # the only two xformers calls the sparse attention makes, as a per
 
 sys.modules["xformers"] = type(sys)("xformers")
 sys.modules["xformers.ops"] = sys.modules["xformers"].ops = _Xops   # `import xformers.ops as xops` finds it
-pipe = Trellis2ImageTo3DPipeline.from_pretrained(weights, config_file="pipeline.local.json")
+pipe = Trellis2ImageTo3DPipeline.from_pretrained(weights)
 pipe.cuda()
 mesh = pipe.run(Image.open(img), seed=int(seed), pipeline_type=ptype)[0]
 v = mesh.vertices.detach().float().cpu().numpy()

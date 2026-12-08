@@ -57,10 +57,10 @@ preset_subdir = ""               # if your build moves the mod's own map presets
 # triposg_python = ""            # python of TripoSG's own venv (diffusers==0.32.2, transformers<4.50)
 # triposg_repo = ""              # a TripoSG checkout
 # triposg_weights = ""           # folder for the weights (downloaded on first use)
-# trellis2_python = ""           # python 3.12 venv: torch 2.10+cu128, the CUDA extension wheels, transformers==4.57.1
+# trellis2_python = ""           # NON-COMMERCIAL route (nvdiffrast: research or evaluation only). python 3.12 venv: torch 2.10+cu128, the CUDA extension wheels, transformers==4.57.1
 # trellis2_repo = ""             # a microsoft/TRELLIS.2 checkout
 # trellis2_weights = ""          # local copy of microsoft/TRELLIS.2-4B
-# trellis2_dino = ""             # local copy of the DINOv3 ViT-L/16 encoder its pipeline.json names (gated upstream)
+# trellis2_dino = ""             # local copy of the DINOv3 ViT-L/16 encoder its pipeline.json names (gated upstream: get it with your own Hugging Face access)
 # hunyuan3d_python = ""          # python 3.12 venv: torch 2.10+cu128, diffusers==0.35.2, transformers==4.57.1
 # hunyuan3d_repo = ""            # a Tencent-Hunyuan/Hunyuan3D-2 checkout
 # hunyuan3d_weights = ""         # folder for tencent/Hunyuan3D-2mv (downloaded on first use)

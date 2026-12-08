@@ -33,7 +33,7 @@ overlap is a rough number, good for ranking only. Gate columns are the raw gener
 | Gate, front: triangles / islands / open / non-manifold | 773k / 7 / 0 / 8 | 4.2M / 19 / 88.7k / 177.6k | 480k / 14 / 0 / 4 |
 | Gate, head: triangles / islands | 3.0M / 583 | 12.8M / 81 | 1.5M / 150 |
 | Head close-up (looked at, front render of the raw mesh) | sharp horns and fangs, good | sharpest: nostrils, teeth, scale plates | soft, fangs blurry |
-| Licence | MIT | MIT code and weights; DINOv3 encoder (Meta licence, gated); nvdiffrast own terms | Tencent Community: excludes EU, UK, South Korea |
+| Licence | MIT | MIT code and weights; DINOv3 encoder (Meta DINOv3 licence, gated); **nvdiffrast is non-commercial (research or evaluation only)** | Tencent Community: excludes EU, UK, South Korea |
 
 Reading: TripoSG is the default because it is closed enough to refine, fast, light, MIT, and its overlap is the best on
 the body. TRELLIS.2 gives the most detailed head and surface but its mesh is not watertight, comes out at 4 to 13 million
@@ -41,6 +41,11 @@ triangles (decimate before the mesh gate), takes three to four times as long, an
 when the GPU was shared: use it when a close-up needs the detail and nothing else is on the GPU. Hunyuan3D is softer and
 single-view here (the other views of 2mv were not given), and its licence rules out some users, so it stays an optional
 adapter. Nothing was tuned per model; a different seed or crop changes every number.
+
+**Licence limits of the `trellis2` route.** It needs nvdiffrast, whose NVIDIA Source Code License (1-Way Commercial,
+section 3.3) allows research or evaluation use only, not commercial use: the route inherits that limit, so use it only
+where that is acceptable. The DINOv3 licence has no region exclusion but requires its notice ("Built with DINOv3") and a
+copy of the licence when you distribute, and bars ITAR and trade-controlled uses. Nothing non-commercial is a default.
 
 ## Concept images
 
@@ -74,7 +79,7 @@ Every model runs in its own venv as a subprocess; paths go in `[monster3d.gen]` 
   github.com/microsoft/TRELLIS.2 and download `microsoft/TRELLIS.2-4B`. There is no flash-attn or xformers wheel for
   Windows: the runner sets dense attention to torch sdpa and stands in a per-sequence sdpa loop for the sparse attention.
   The DINOv3 encoder `facebook/dinov3-vitl16-pretrain-lvd1689m` is gated: download it with your own Hugging Face access
-  and set `trellis2_dino` to the folder (this benchmark used a public re-upload of the same weights). The background
+  and set `trellis2_dino` to the folder. The background
   removal model is never needed: the input is RGBA. Shape only; textures are not baked.
 - **Hunyuan3D-2mv** (worked): Python 3.12 venv, torch 2.10+cu128, `diffusers==0.35.2`, `transformers==4.57.1`,
   `scikit-image`, `trimesh`, `einops`, `omegaconf`, `pygltflib`, `xatlas`, `accelerate`; check out
