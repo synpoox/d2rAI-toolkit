@@ -39,7 +39,13 @@ MOD = {
     "hd/missiles/enova.json": unit("enova", ent("e_nova", "p/nova.particles", ""), ent("e_sm", "p/sm.particles", "Attack"),
                                    ent("e_other", "p/o.particles", "Nova")),
     "hd/missiles/enova2.json": unit("enova2", ent("e_nova", "p/nova.particles", ""), ent("e_sm", "p/sm.particles", "Attack")),
+    "hd/missiles/dud.json": unit("dud", ent("e_dud", "p/dud.particles")),           # no renderer: draws nothing
+    "hd/missiles/broken.json": unit("broken", ent("e_bad", "p/bad.particles")),     # not a particle file
+    "hd/missiles/gone.json": unit("gone", ent("e_gone", "p/gone.particles")),       # no root has the file
 }
+MOD["hd/missiles/missiles.json"].update({"dud": "dud", "broken": "broken", "gone": "gone"})
+SYNTH = Path(__file__).resolve().parent / "fixtures/hdfx/hd/vfx/particles/synth"
+EFFECTS = {"dud": "no_renderers", "bad": "bad_magic"}     # every other p/<name>.particles is a drawing billboard
 MOD["hd/missiles/missiles.json"].update({"ringhit": "enova", "basering": "enova2"})
 BASE = {
     "hd/missiles/missiles.json": {"basebolt": "bolt", "basetail": "tail", "basenull": "null"},
@@ -63,7 +69,10 @@ MISSILES = ("Missile\tCelFile\tSkill\tExplosionMissile\n"
             "Orb\tnull\t\tRingHit\n"       # no art; its explosion is the ring
             "RingHit\tenova\t\t\n"         # chained: no skill names it, its definition has an Attack layer
             "Rock2\tnull\t\tBaseRing\n"
-            "BaseRing\tenova2\t\t\n")      # chained too, as the base game does for this model
+            "BaseRing\tenova2\t\t\n"       # chained too, as the base game does for this model
+            "Dud\tdud\t\t\n"
+            "Broken\tbroken\t\t\n"
+            "Gone\tgone\t\t\n")
 SKILLS = ("skill\tsrvdofunc\tcltdofunc\tsrvstfunc\tcltstfunc\tsrvmissilea\tcltmissileb\n"
           "Armageddon\t124\t\t\t\tRock\t\n"
           "MyArmageddon\t124\t\t\t\tRock\t\n"
@@ -94,6 +103,12 @@ class Audit(unittest.TestCase):
         cls._td = tempfile.TemporaryDirectory()
         r = Path(cls._td.name)
         tree(r / "mod", MOD, {"missiles": MISSILES, "skills": SKILLS, "monstats": MONSTATS})
+        (r / "mod/m").mkdir()
+        (r / "mod/m/a_lod0.model").write_bytes(b"x")     # models ship per LOD
+        (r / "mod/p").mkdir()
+        for n in ("bolt", "gen", "arma", "only", "nova", "sm", "o", "dud", "bad"):
+            src = SYNTH / (EFFECTS.get(n, "billboard_blend") + ".particles")
+            (r / "mod/p" / (n + ".particles")).write_bytes(src.read_bytes())
         tree(r / "base", BASE, {"missiles": BASE_MISSILES, "skills": BASE_SKILLS})
         cls.out = r / "out"
         cls.fs = vfs.Layered([("mod", r / "mod")])
@@ -123,9 +138,17 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.codes("Skilled"), ["filtered-out"])
         self.assertEqual(self.recs["Ctrl"]["status"], "intentional")
         self.assertEqual(self.codes("OldPiece"), ["no-key-in-base"])
+        self.assertEqual(self.codes("Dud"), ["effect-empty"])
+        self.assertEqual(self.codes("Broken"), ["effect-unreadable"])
+        self.assertEqual(self.codes("Gone"), ["effect-missing"])
+        self.assertEqual(self.recs["Gone"]["status"], "error")
         self.assertEqual(self.codes("RingHit"), ["chained-attack-filter"])
         self.assertEqual(self.codes("BaseRing"), ["chained-attack-filter-in-base"])
         self.assertEqual(self.recs["Bolt"]["findings"], [])     # skill-named: never chained
+
+    def test_model_per_lod(self):
+        self.assertEqual(A.effect_state(self.fs, C.Binding("model", entity="e", file="data/m/a.model")), "ok")
+        self.assertEqual(A.effect_state(self.fs, C.Binding("model", entity="e", file="data/m/none.model")), "missing")
 
     def test_skill_layer_missing_only_for_clone(self):
         # Boom is Rock's explosion: it inherits Rock's firing skills; only the clone with Armageddon's do-functions is flagged

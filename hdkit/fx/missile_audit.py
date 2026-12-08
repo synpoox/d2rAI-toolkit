@@ -9,6 +9,9 @@ missiles.txt `Skill`, inherited down explosion / sub-missile chains), then repor
   hd-file-missing  error  the key names a definition no root holds
   filtered-out     error  the definition draws, but every drawing entity is skill-filtered away for a skill that fires it
   hd-null          warn   legacy art, the key maps to `null` (info `null-in-base` when the base game does the same for this art)
+  effect-missing   error  an entity names an effect or model file no root holds
+  effect-empty     warn   an entity's .particles file has no enabled renderer (effect-unreadable: not a particle file);
+                         `-in-base` info variants when the definition is the base game's own, unchanged
   hd-empty         warn   the definition has no drawing entity (info `empty-in-base` when a base-game missile with art uses it)
   chained-attack-filter warn  no skill names the missile (another missile makes it) and its definition has a layer
                            filtered on skill 0 (Attack): seen in game to hide the whole definition (ZharNovaOrbHitMissile);
@@ -39,8 +42,11 @@ import sys
 import zlib
 from pathlib import Path
 
+from hdkit.formats import hd_particles as hp
+
 from . import api
 from . import context as C
+from . import coverage
 
 SKILL_MISSILE = re.compile(r"(srv|clt)missile[a-d]?")
 CHILD = re.compile(r"explosionmissile|(clt)?(hit)?submissile\d")
@@ -55,6 +61,32 @@ def has_art(row: dict | None) -> bool:
 
 def drawing(bindings: list) -> list:
     return [b for b in bindings if b.kind in DRAW_KINDS and b.file]
+
+
+_EFFECTS: dict = {}
+
+
+def effect_state(fs, b) -> str:
+    """ok | missing (no root has the file) | empty (a .particles file with no enabled renderer the effect reaches: it
+    draws nothing) | unreadable (not a particle file)."""
+    k = (id(fs), b.kind, b.file.lower())
+    if k not in _EFFECTS or _EFFECTS[k][0] is not fs:
+        if b.kind != "vfx" and not b.file.lower().endswith(".particles"):
+            stem = re.sub(r"\.model$", "", b.file, flags=re.I)    # models ship per LOD (view.scene._model_path)
+            st = "ok" if fs.exists(b.file) or fs.exists(stem + "_lod0.model") else "missing"
+        else:
+            p = C.resolve_particle(fs, b.file)
+            if p is None:
+                st = "missing"
+            else:
+                try:
+                    pf = hp.ParticleFile(fs.read(p))
+                    gone = coverage._orphans(bytes(pf.raw))
+                    st = "ok" if any(r.enabled and r.obj + 1 not in gone for r in pf.renderers()) else "empty"
+                except Exception:  # noqa: BLE001  (any parse failure: the game cannot draw it either)
+                    st = "unreadable"
+        _EFFECTS[k] = (fs, st)
+    return _EFFECTS[k][1]
 
 
 class Index:
@@ -215,6 +247,13 @@ def audit(fs, tables: C.Tables, names: list, base: Base, index: Index) -> list[d
                     add("empty-in-base", "info", "%s draws nothing, as in the base game" % me.model)
                 else:
                     add("hd-empty", "warn", "%s has no drawing entity" % me.model)
+            same_as_base = bool(base.fs and base.fs.exists(me.path) and base.fs.read(me.path) == fs.read(me.path))
+            for b in draw:
+                st = effect_state(fs, b)
+                if st != "ok":
+                    sev = "info" if same_as_base else ("error" if st == "missing" else "warn")
+                    add("effect-%s%s" % (st, "-in-base" if same_as_base else ""), sev,
+                        "%s entity %s: %s is %s" % (me.model, b.entity, b.file, st), entity=b.entity)
             filtered = {b.source_skill for b in draw if b.source_skill}
             for k in rec["skills"]:
                 mine = C.skill_pick([b for b in draw if b.applies(k)], k)
