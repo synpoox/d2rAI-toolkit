@@ -66,6 +66,18 @@ class Measures(unittest.TestCase):
         self.assertTrue(all(x > 0.99 for x in qa.sheet_match(Image.fromarray(s))))
 
 
+class RetiredKey(unittest.TestCase):
+    def test_iou_min_warns_and_names_overlap_min(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as d:
+            w = run.Work(Path(d)); w.cfg["qa"] = {"iou_min": 0.5}
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                c = qa.cfg(w)
+        self.assertIn("overlap_min", err.getvalue())
+        self.assertEqual(c["overlap_min"], 0.85)
+
+
 class Rounds(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.TemporaryDirectory()

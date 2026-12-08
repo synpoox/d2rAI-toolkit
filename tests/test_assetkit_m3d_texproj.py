@@ -29,6 +29,16 @@ def render_mask(verts, tris, dirname, cam, shape):
 
 
 class TexProj(unittest.TestCase):
+    def test_small_sheet_fit_is_tighter_than_the_old_4px_grid(self):
+        v, t = box((-1, -0.5, 0), (1, 0.5, 3))
+        want = {"ppu": 50.0, "cx": 100.0, "feet": 190.0}      # figure 150 px of a 200 px sheet: 1 % is 1.5 px
+        m = render_mask(v, t, "front", want, (200, 200))
+        got = tp.fit_view(v, m, "front", t)
+        self.assertLessEqual(abs(got["cx"] - 100.0), 1.5)
+        self.assertLessEqual(abs(got["feet"] - 190.0), 1.5)
+        shifted = tp.fit_view(v, np.roll(m, 3, axis=1), "front", t)   # 3 px = 2 % of the figure, over the tolerance
+        self.assertAlmostEqual(shifted["cx"], 103.0, delta=1.5)
+
     def test_fit_recovers_camera(self):
         v, t = box((-1, -0.5, 0), (1, 0.5, 3))            # 2 wide, 1 deep, 3 tall
         want = {"ppu": 80.0, "cx": 150.0, "feet": 290.0}

@@ -38,6 +38,8 @@ AWAIT = "judge: scores missing"
 
 
 def cfg(w) -> dict:
+    if "iou_min" in w.cfg.get("qa", {}):
+        print("warning: author.json qa.iou_min is retired and ignored; use qa.overlap_min", file=sys.stderr)
     return {**DEFAULTS, **w.cfg.get("qa", {})}
 
 

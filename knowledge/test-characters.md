@@ -93,7 +93,7 @@ Setup: `debug_mode`, `nogethit 0`, `mongod 0`, `easykill 0`, `god 0`, `stat mind
 
 ## Get-hit (GH) check: what was measured (D2R 3.4, build 95032, loader 1.4.0; observed 2026-12-08)
 
-- `testgh` (unarmed, no items) deals 0-2 damage. `cheat stat mindamage,N` and `cheat stat maxdamage,N` (debug mode) raise it at run time: N=6 gave hits of 8, N=1 gave 1, N=2 gave 2-3. The combat log (Copy to Clipboard) prints `dmg=` and the target's `hp=cur/max`.
+- `testgh` (unarmed, no items) deals 0-2 damage. `cheat stat mindamage,N` and `cheat stat maxdamage,N` (debug mode) raise it at run time: N=6 gave hits of 8, N=1 gave 1, N=2 gave 2-3.
 - Normal Blood Moor zombies have 8-12 max life; Hell zombies about 4700 (50% physical resistance, so 0 damage), Hell fallen about 2121.
 - With `nogethit 0`, `mongod 0`, `easykill 0`: a hit of 8 killed a Normal zombie; hits of 1, 2 and 3 (8%, 17%, 30% of max life) each left the zombie in an unmoving recoil stance for about 0.9 s in a 20 fps burst, where an unhit zombie keeps walking or swinging. Hits of 2 on a 2121 life Hell fallen and on Hell skeletons showed no clear flinch.
-- **Not established:** the claimed rule that GH needs a hit of at least 1/8 of max life. A 1 damage hit on 12 life (8%) still froze the zombie, which argues against it, but the stance was only compared by eye, no unit mode was read, and a `mongod 1` control still took damage, so it is no control. Treat GH as unproven until the unit mode is read on this build.
+- GH is read from the unit mode, not by eye: see [GH read by unit mode](#gh-read-by-unit-mode-d2r-34-build-95032-loader-140-observed-2026-12-08-slot-10-normal-blood-moor-zombies) (#493).
