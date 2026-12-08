@@ -142,6 +142,41 @@ class Gate(unittest.TestCase):
         self.assertTrue(g["pass"], g)
         self.assertFalse(rigfit.weight_gate(MESH, [None] + dom[1:], c, lm, j)["pass"])
 
+    def test_snap_only_weighted_capped_and_reported(self):
+        c = rigfit.classify(WINGED)
+        lm = rigfit.measure_landmarks(MESH, WINGED, c)
+        calls = []
+        def snap(p):
+            calls.append(p)
+            return p + np.array([0, 0, 0.5])   # every snapped joint "moves" 0.5
+        moves = {}
+        rigfit.fit_joints(WINGED, c, lm, MESH, snap, moves)
+        wb = set(rigfit.weighted_bones(c, lm))
+        self.assertEqual(set(moves), wb)           # cloth and chain extras are left where the fit put them
+        self.assertEqual(len(calls), len(wb))
+        self.assertTrue(all(abs(m - 0.5 / lm["height"]) < 1e-9 for m in moves.values()))
+        j = rigfit.fit_joints(WINGED, c, lm, MESH)
+        dom = ["cog"] * len(MESH)
+        g = rigfit.weight_gate(MESH, dom, c, lm, j, moves)
+        self.assertIn("cog", g["snaps_over_cap"])  # a big move fails the gate and is listed
+        self.assertFalse(g["pass"])
+        small = {n: 0.01 for n in wb}
+        self.assertEqual(rigfit.weight_gate(MESH, dom, c, lm, j, small)["snaps_over_cap"], {})
+
+
+class Mouth(unittest.TestCase):
+    def test_jaw_hinge_at_the_snout(self):
+        c = rigfit.classify(BIPED)
+        # a head with a snout: the mesh grows forward (-y) at mouth height
+        snout = capsule((0, -0.05, 1.7), (0, -0.45, 1.7), 0.08)
+        V = np.concatenate([MESH, snout])
+        lm = rigfit.measure_landmarks(V, BIPED, c)
+        hinge = rigfit.mouth_hinge(V, lm, "axial_C")
+        j = rigfit.fit_joints(BIPED, c, lm, V)
+        self.assertLess(hinge[1], -0.05)                      # forward of the head's middle
+        self.assertAlmostEqual(hinge[0], lm["center_x"], delta=0.01)
+        self.assertTrue(np.allclose(j["jaw"]["head"], hinge))  # the jaw bone is at the landmark
+
 
 if __name__ == "__main__":
     unittest.main()

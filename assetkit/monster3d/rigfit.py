@@ -48,7 +48,9 @@ ROLE_WORDS = [   # first match wins; words are the camel/underscore split of the
     ("axial", {"spine", "neck", "head", "pelvis", "cog", "chest", "torso", "hip", "hips"}),
 ]
 WEIGHTED_EXTRA = {"jaw", "tongue"}
-SNAP_EXTRA = {"jaw", "tongue", "eye", "eyeball"}   # extras pulled to the middle of the mesh around them
+SNAP_EXTRA = {"eye", "eyeball"}   # extras pulled to the middle of the mesh around them
+MOUTH_EXTRA = {"jaw", "tongue"}   # extras moved as one to the mouth landmark
+SNAP_CAP = 0.05   # a weighted joint may move at most this share of the body height to get inside the mesh
 
 
 def words(name):
@@ -292,10 +294,12 @@ def measure_landmarks(V, rig, c):
                     if len(near) >= 8:
                         R[j] = near.mean(axis=0)
     legs = [R[j] for j, ch in enumerate(chs) if ch["role"] == "leg" and fresh[j]]
-    for j, ch in enumerate(chs):   # the pelvis sits where the legs start (the donor's height of it is only a first guess)
+    for j, ch in enumerate(chs):   # the pelvis sits above where the legs start, by the donor's offset (between the thighs is air)
         if ch["role"] == "axial" and legs:
             u = (T[j] - R[j]) / max(np.linalg.norm(T[j] - R[j]), 1e-9)
-            R[j] = R[j] + np.clip((np.mean(legs, axis=0) - R[j]) @ u, -np.inf, 0.5 * np.linalg.norm(T[j] - R[j])) * u
+            dl = [G0[i] for i, o in enumerate(chs) if o["role"] == "leg" and fresh[i]]
+            off = float((G0[j] - np.mean(dl, axis=0)) @ ((GT[j] - G0[j]) / max(L0s[j], 1e-9)))                 * np.linalg.norm(T[j] - R[j]) / max(L0s[j], 1e-9)
+            R[j] = R[j] + np.clip((np.mean(legs, axis=0) - R[j]) @ u + max(off, 0.0), -np.inf, 0.5 * np.linalg.norm(T[j] - R[j])) * u
     out = {}
     for i, ch in enumerate(chs):
         g0, gt, L0, r = G0[i], GT[i], L0s[i], R[i]
@@ -303,7 +307,7 @@ def measure_landmarks(V, rig, c):
         tipm = mean_shift(T[i], V, 0.04 * H, 2)
         length = float(np.linalg.norm(tipm - r))
         a = (tipm - r) / max(length, 1e-9)
-        present = fresh[i] and length >= MIN_LEN * L0 and count[i] >= 0.01 * len(V)
+        present = fresh[i] and L0 > 0 and length >= MIN_LEN * L0 and count[i] >= 0.01 * len(V)
         if present and ch["role"] != "axial":   # a "limb" ending on another limb is that limb, not a new one
             for j, o in enumerate(chs):
                 if j != i and o["role"] != "axial" and _seg_dist(tipm[None], R[j], T[j])[0] < 0.12 * H \
@@ -326,11 +330,12 @@ def measure_landmarks(V, rig, c):
 
 # --- fit -------------------------------------------------------------------------------------------------------------
 
-def fit_joints(rig, c, lm, V, snap=None):
+def fit_joints(rig, c, lm, V, snap=None, moves=None):
     """New head and tail for every donor bone. A chain's bones keep their place along the donor axis (fraction) and
     their offset from it, mapped onto the measured root->tip axis and centred in the mesh cross-section; absent chains
     and unclassified bones keep the donor's rest layout (global map); extras follow their chain. `snap(p)`, when given,
-    returns p moved into the mesh (Blender: the middle of the local thickness); it is applied to every fitted joint."""
+    returns p moved just inside the mesh; it is applied to the weighted bones only (cloth, chains and other extras stay
+    where the fit put them) and `moves`, when given, receives each bone's move as a share of the body height."""
     V = np.asarray(V, float)
     bones, gm = rig["bones"], lm["global"]
     P = positions(rig)
@@ -380,10 +385,23 @@ def fit_joints(rig, c, lm, V, snap=None):
         N[k] = N[j] + sc * (R @ (G[k] - G[j]))
         if set(words(b["name"])) & SNAP_EXTRA:
             N[k] = mean_shift(N[k], V, 0.04 * H)
+    for ch in c["chains"]:   # jaw and tongue move as one to the mouth: the jaw hinge sits inside the snout
+        if ch["role"] == "axial" and lm["chains"][ch["id"]]["present"]:
+            mb = [k for k, b in enumerate(bones) if set(words(b["name"])) & MOUTH_EXTRA
+                  and c["bones"][b["name"]]["follows"] == ch["id"]]
+            jaw = [k for k in mb if "jaw" in words(bones[k]["name"])]
+            if jaw:
+                delta = mouth_hinge(V, lm, ch["id"]) - N[jaw[0]]
+                for k in mb:
+                    N[k] = N[k] + delta
     if snap:
+        wb = set(weighted_bones(c, lm))
         for k, b in enumerate(bones):
-            if (c["bones"][b["name"]]["chain"] or c["bones"][b["name"]]["follows"]) in frame:
-                N[k] = snap(N[k])
+            if b["name"] in wb:
+                q = np.asarray(snap(N[k]), float)
+                if moves is not None:
+                    moves[b["name"]] = float(np.linalg.norm(q - N[k])) / H
+                N[k] = q
     kids = _children(bones)
     out = {}
     for k, b in enumerate(bones):
@@ -400,6 +418,26 @@ def fit_joints(rig, c, lm, V, snap=None):
     return out
 
 
+def mouth_hinge(V, lm, cid):
+    """Jaw hinge landmark of the axial chain `cid`: the head is the mesh beyond the neck (less a tenth of the chain, a snout hangs below it); its mouth is the forward-most
+    cluster (the monster faces -y), at that cluster's height along the chain; the hinge sits 40% of the way from the
+    head's centre to the mouth, on the symmetry plane."""
+    V = np.asarray(V, float)
+    e = lm["chains"][cid]
+    r, a = np.array(e["root"]), np.array(e["tip"]) - np.array(e["root"])
+    L = float(np.linalg.norm(a))
+    a = a / L
+    fwd = np.array([0.0, -1.0, 0.0])
+    fwd = fwd - (fwd @ a) * a
+    fwd /= np.linalg.norm(fwd)
+    head = V[((V - r) @ a) > ((e["neck"][1] if "neck" in e else 0.85) - 0.1) * L]
+    s = head @ fwd
+    mouth = head[s >= s.max() - 0.1 * (s.max() - s.min())].mean(axis=0)
+    ctr = head.mean(axis=0)
+    ctr[0] = lm["center_x"]
+    return ctr + 0.4 * ((mouth - ctr) @ fwd) * fwd + ((mouth - ctr) @ a) * a
+
+
 def weighted_bones(c, lm):
     """Bones that take skin weight: members of present chains, plus jaw/tongue that follow a present chain."""
     ok = {i for i, e in lm["chains"].items() if e["present"]}
@@ -414,11 +452,12 @@ def _seg_dist(V, a, b):
     return np.linalg.norm(V - (a + np.outer(t, ab)), axis=1)
 
 
-def weight_gate(V, dominant, c, lm, joints):
+def weight_gate(V, dominant, c, lm, joints, moves=None):
     """`dominant[v]` is the bone with the largest weight on vertex v (None = unweighted). Each vertex is assigned to
     the present chain whose bones are nearest; `agree` is the share of a chain's vertices whose dominant bone is a
     member of the chain (jaw/tongue count for the axial chain). Passes when nothing is unweighted, the overall share is
-    at least 0.85 and every present chain owns vertices with a share of at least 0.5."""
+    at least 0.85, every present chain owns vertices with a share of at least 0.5 and no snap (`moves`, share of the
+    body height each weighted joint moved to get inside the mesh) exceeds SNAP_CAP."""
     V = np.asarray(V, float)
     ids = [i for i, e in lm["chains"].items() if e["present"]]
     dist = np.full((len(V), len(ids)), np.inf)
@@ -437,7 +476,14 @@ def weight_gate(V, dominant, c, lm, joints):
         per[i] = {"vertices": int(m.sum()), "agree": round(a / m.sum(), 3) if m.sum() else None}
     share = hit / max(len(V), 1)
     ok = unweighted == 0 and share >= 0.85 and all(p["agree"] is not None and p["agree"] >= 0.5 for p in per.values())
-    return {"unweighted": unweighted, "agree": round(share, 3), "chains": per, "pass": bool(ok)}
+    out = {"unweighted": unweighted, "agree": round(share, 3), "chains": per}
+    if moves is not None:   # a joint the snap had to move far is a fit error, not something to hide
+        big = {n: round(m, 4) for n, m in moves.items() if m > SNAP_CAP}
+        out.update(snap_cap=SNAP_CAP, snaps={n: round(m, 4) for n, m in sorted(moves.items()) if m > 0},
+                   snap_max=round(max(moves.values(), default=0.0), 4), snaps_over_cap=big)
+        ok = ok and not big
+    out["pass"] = bool(ok)
+    return out
 
 
 # --- images ----------------------------------------------------------------------------------------------------------

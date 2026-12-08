@@ -72,8 +72,9 @@ Step 3 for a generated mesh: `BL -b rig.blend -noaudio --python assetkit/monster
 fits the donor skeleton to the mesh (no hand-placed joints; `mesh.npz` holds `verts` and `faces` in Blender space, z up,
 facing -y) and skins it. The work folder gets `classification.json` (chains by role and side, the schema the clip step
 reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
-weighted, the dominant bone agrees with the nearest chain, joints inside the mesh), `overlay.png`, `stress.png` and
-`fit.blend`. A limb the mesh does not have stays at rest and takes no weight. Limits: the mesh must be roughly
+weighted, the dominant bone agrees with the nearest chain, joints inside the mesh, and every weighted joint the fit had
+to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error), `overlay.png`, `stress.png` and
+`fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Limits: the mesh must be roughly
 upright and symmetric about a plane; two same-side legs of a quadruped can claim each other's vertices.
 
 [examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
