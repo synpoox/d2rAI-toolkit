@@ -90,6 +90,8 @@ into a shell). Central chains (trunk, tail) keep root, tip and joints on the sym
 the mesh must be symmetric about a plane; two same-side legs can still claim each other's vertices; a donor limb whose
 mesh part lies more than 90 degrees from the donor's pose is dropped, not bent; read `overlay.png`.
 
+**Hand-fitting a chain.** Read `refine/` and `rig/` landmark images (`rig/overlay.png`) for every chain. Where the fit puts one wrong (an A-posed arm on a T-posed donor, a leg ending on a robe's hem), give its joint points in `refine.json` `joints`: `{"arm_R": [[x, y, z], ...]}`, root to tip, in the mesh frame of those images (Blender space, z up, facing -y). Refine and the rig phase use them as given (`rig_bl.py --fit refine.json`) and measure the other chains around them; every gate still runs. `props`: `[{"chain": "arm_R", "box": [[x0, y0, z0], [x1, y1, z1]]}]` makes the vertices in the box (a held sword) that chain's part, weighted to its hand bone alone.
+
 [examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
 capsule biped on the `megademon1` profile with keyed clips for every mode. It proves the route before any real art.
 

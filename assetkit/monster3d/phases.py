@@ -91,7 +91,13 @@ def image3d_run(w) -> list:
 # ---- rig ----------------------------------------------------------------------------------------------------------
 
 def rig_inputs(w) -> list:
-    return [w.dir / "monster.json", w.dir / "mesh.npz"]
+    return [w.dir / "monster.json", w.dir / "mesh.npz", *([w.dir / "refine.json"] if _fit(w) else [])]
+
+
+def _fit(w) -> bool:
+    """refine.json hand-fits joints or props: the rig fit reads them too (--fit)."""
+    f = w.dir / "refine.json"
+    return f.is_file() and bool({"joints", "props"} & set(_json(f)))
 
 
 def rig_run(w) -> list:
@@ -102,7 +108,8 @@ def rig_run(w) -> list:
     _blender(None, "author_bl.py", "rig", d / "rig.json", d / "rig.blend")
     absent = _json(w.dir / "monster.json").get("absent")      # spec's anatomy (#507): chain roles the fit leaves at rest
     _blender(d / "rig.blend", "rig_bl.py", d / "rig.json", w.dir / "mesh.npz", d,
-             *(["--absent", ",".join(absent)] if absent else []), ok=(0, 1))   # exit 1 = gate failed
+             *(["--absent", ",".join(absent)] if absent else []),
+             *(["--fit", w.dir / "refine.json"] if _fit(w) else []), ok=(0, 1))   # exit 1 = gate failed
     if not (d / "gate.json").is_file():
         raise RuntimeError("rig_bl.py wrote no gate.json")
     return ["rig/" + n for n in ("rig.json", "fit.blend", "classification.json", "landmarks.json", "joints.json", "gate.json")]

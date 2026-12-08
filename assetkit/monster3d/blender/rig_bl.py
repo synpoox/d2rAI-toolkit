@@ -1,6 +1,6 @@
 """Blender side of the rig fit (numpy side: assetkit/monster3d/rigfit.py, which holds the classification schema).
 
-  blender -b <rig.blend> -noaudio --python rig_bl.py -- <rig.json> <mesh.npz> <work dir> [--tris 40000] [--absent wing,tail]
+  blender -b <rig.blend> -noaudio --python rig_bl.py -- <rig.json> <mesh.npz> <work dir> [--tris 40000] [--absent wing,tail] [--fit refine.json]
 
 rig.blend is made by author_bl.py rig from rig.json (`author rig`). mesh.npz holds `verts` (n, 3) and `faces` (m, 3 or 4)
 in Blender space: z up, the monster facing -y, +x its left, feet at the donor's scale or any (the fit scales to the mesh).
@@ -36,6 +36,7 @@ def main():
     rig_json, mesh_npz, work = a[0], a[1], Path(a[2])
     tris = int(a[a.index("--tris") + 1]) if "--tris" in a else 0
     absent = tuple(a[a.index("--absent") + 1].split(",")) if "--absent" in a else ()
+    fit = json.loads(Path(a[a.index("--fit") + 1]).read_text(encoding="utf-8")) if "--fit" in a else {}
     work.mkdir(parents=True, exist_ok=True)
     rig = json.loads(Path(rig_json).read_text())
     z = np.load(mesh_npz)
@@ -77,7 +78,7 @@ def main():
         return np.array(loc + d * 0.005 * (V[:, 2].max() - V[:, 2].min()))
 
     cls = rigfit.classify(rig)
-    lm = rigfit.measure_landmarks(V, rig, cls, absent)
+    lm = rigfit.measure_landmarks(V, rig, cls, absent, fit.get("joints"), fit.get("props", ()))
     moves = {}
     try:
         joints = rigfit.fit_joints(rig, cls, lm, V, snap, moves)
@@ -129,6 +130,11 @@ def main():
     bpy.context.view_layer.objects.active = body
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+    for box, end in rigfit.prop_bones(cls, lm, joints):   # a held prop follows the hand alone
+        for i in np.nonzero(((V >= box[0]) & (V <= box[1])).all(axis=1))[0].tolist():
+            for g in list(vs[i].groups):
+                body.vertex_groups[g.group].remove([i])
+            (body.vertex_groups.get(end) or body.vertex_groups.new(name=end)).add([i], 1.0, "REPLACE")
     names = {g.index: g.name for g in body.vertex_groups}
     dominant = [names[max(v.groups, key=lambda g: g.weight).group] if v.groups else None for v in vs]
     # a vertex skinned to a limb but outside every limb's part (a shell over the thighs), or to the jaw or tongue but
