@@ -58,12 +58,13 @@ class View:
 
 
 def ref_mask(path, thr=28.0):
-    """Silhouette of a reference image: its alpha when it has any, else the colour distance to the corner colour over `thr`;
-    the largest component, holes filled."""
+    """Silhouette of a reference image: its alpha when it has a transparent pixel (some image generators leave a few
+    half-opaque rows on an opaque sheet), else the colour distance to the corner colour over `thr`; the largest component,
+    holes filled."""
     from PIL import Image
     from scipy import ndimage
     im = Image.open(path)
-    if im.mode in ("RGBA", "LA") and np.asarray(im.getchannel("A")).min() < 250:
+    if im.mode in ("RGBA", "LA") and np.asarray(im.getchannel("A")).min() <= 128:
         m = np.asarray(im.getchannel("A")) > 128
     else:
         a = np.asarray(im.convert("RGB")).astype(float)
