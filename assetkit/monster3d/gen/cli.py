@@ -1,7 +1,7 @@
 """python -m assetkit.monster3d gen mesh|image|crop ... (providers from [monster3d.gen] in assetkit.toml)
 
   gen mesh  IMAGE_RGBA OUT.glb [--seed N] [--quality low|medium|high|6..10] [--adapter NAME]
-  gen image PROMPT OUT.png [--seed N] [--size N] [--init IMAGE] [--adapter NAME]
+  gen image PROMPT OUT.png [--seed N] [--size N] [--init IMAGE] [--ref IMAGE ...] [--adapter NAME]
   gen crop  SRC OUT.png X0 Y0 X1 Y1 [--thr T] [--blue-glow]
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ def main(argv=None) -> int:
     i.add_argument("--seed", type=int, default=42)
     i.add_argument("--size", type=int, default=1024)
     i.add_argument("--init")
+    i.add_argument("--ref", action="append", default=[])
     i.add_argument("--adapter")
     c = sub.add_parser("crop")
     c.add_argument("src")
@@ -39,7 +40,7 @@ def main(argv=None) -> int:
         if a.cmd == "mesh":
             print(gen.generate_mesh(a.image, a.seed, a.quality, a.out, a.adapter))
         elif a.cmd == "image":
-            print(gen.generate_image(a.prompt, a.seed, a.size, a.out, a.init, a.adapter))
+            print(gen.generate_image(a.prompt, a.seed, a.size, a.out, a.init, a.ref, a.adapter))
         else:
             from assetkit.monster3d.gen.crop import crop_rgba
             print(crop_rgba(a.src, a.box, a.out, a.thr, a.blue_glow))

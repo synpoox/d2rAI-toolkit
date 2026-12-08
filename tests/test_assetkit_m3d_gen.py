@@ -56,10 +56,41 @@ class GenTests(unittest.TestCase):
 
     def test_files_adapter(self):
         from PIL import Image
-        out = gen.generate_image("a", size=64, out_png=self.d / "o.png", cfg={"files_dir": str(self.d)})
+        out = gen.generate_image("a", size=64, out_png=self.d / "o.png", adapter="files", cfg={"files_dir": str(self.d)})
         self.assertEqual(Image.open(out).size, (64, 64))
         with self.assertRaises(FileNotFoundError):
-            gen.generate_image("zzz", out_png=self.d / "o.png", cfg={})
+            gen.generate_image("zzz", out_png=self.d / "o.png", adapter="files", cfg={})
+
+    def test_codex_blocker_and_run(self):
+        import json
+        from unittest import mock
+        from assetkit.monster3d.gen import image_codex as ic
+        P = mock.Mock
+        out = self.d / "c.png"
+        with mock.patch.object(ic.shutil, "which", return_value=None):
+            with self.assertRaises(ic.CodexBlocker):
+                gen.generate_image("a", out_png=out, cfg={})
+
+        def fake(args, **kw):
+            if args[1] == "login":
+                return P(returncode=0, stdout="Logged in using ChatGPT", stderr="")
+            if args[1] == "features":
+                return P(returncode=0, stdout="image_generation   stable   true\n", stderr="")
+            self.assertNotIn("OPENAI_API_KEY", kw["env"])
+            self.assertIn("-i", args)
+            if self.made:
+                from PIL import Image
+                Image.new("RGB", (8, 8)).save(out)
+            return P(returncode=0, stderr="", stdout='{"type":"thread.started","thread_id":"T1"}\n')
+        with mock.patch.object(ic, "_run", fake), mock.patch.dict("os.environ", {"OPENAI_API_KEY": "x"}):
+            self.made = False
+            with self.assertRaises(ic.CodexBlocker):   # no image returned
+                gen.generate_image("a", out_png=out, refs=[self.d / "a.png"], cfg={"codex": "codex"})
+            self.made = True
+            gen.generate_image("a", out_png=out, refs=[self.d / "a.png"], cfg={"codex": "codex"})
+        prov = json.loads((self.d / "c.png.json").read_text())
+        self.assertEqual(prov["thread_id"], "T1")
+        self.assertEqual(len(prov["sha256"]), 64)
 
 
 if __name__ == "__main__":

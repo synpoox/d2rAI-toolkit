@@ -48,7 +48,8 @@ preset_subdir = ""               # if your build moves the mod's own map presets
 [monster3d.gen]
 # Providers of the generation steps (python -m assetkit.monster3d gen mesh|image|crop; assetkit/monster3d/gen/).
 # mesh = "triposg"               # image-to-3D adapter
-# image = "files"                # concept-image adapter: "files" takes images you supply
+# image = "codex"               # concept images: a separate Codex worker (ChatGPT login, no API key); or "files" (images you supply)
+# codex = ""                     # codex executable (default: on PATH)
 # triposg_python = ""            # python of TripoSG's own venv (diffusers==0.32.2, transformers<4.50)
 # triposg_repo = ""              # a TripoSG checkout
 # triposg_weights = ""           # folder for the weights (downloaded on first use)

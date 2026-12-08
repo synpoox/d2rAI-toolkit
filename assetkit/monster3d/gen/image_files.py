@@ -2,7 +2,7 @@
 
 The prompt is the name of a picture: an existing file path, or `<name>` / `<name>.png` / .webp / .jpg in the
 `files_dir` setting. The picture is converted to PNG and fitted into size x size (aspect kept, padded with the corner
-colour). seed and init_image are ignored.
+colour). seed, init_image and refs are ignored.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def _find(prompt: str, cfg: dict) -> Path:
     raise FileNotFoundError("files adapter: no image %r (set files_dir in [monster3d.gen] or pass a path)" % prompt)
 
 
-def generate(prompt, seed, size, out_png, init_image, cfg) -> Path:
+def generate(prompt, seed, size, out_png, init_image, cfg, refs=()) -> Path:
     from PIL import Image
     im = Image.open(_find(prompt, cfg)).convert("RGB")
     im.thumbnail((size, size))

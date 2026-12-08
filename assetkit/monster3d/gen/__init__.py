@@ -1,7 +1,7 @@
 """Providers for the two generation steps of the monster pipeline, chosen in assetkit.toml `[monster3d.gen]`.
 
   generate_mesh(image_rgba_path, seed, quality, out_glb)            -> out_glb
-  generate_image(prompt, seed, size, out_png, init_image=None)      -> out_png
+  generate_image(prompt, seed, size, out_png, init_image=None, refs=())  -> out_png
 
 The pipeline never names a model: it calls these two functions, which look the adapter up by name. An adapter is one
 module in this folder with a `generate(...)` taking the arguments below plus the settings dict; a new backend is one
@@ -17,7 +17,7 @@ import importlib
 from pathlib import Path
 
 MESH = {"triposg": "mesh_triposg"}
-IMAGE = {"files": "image_files"}
+IMAGE = {"codex": "image_codex", "files": "image_files"}
 QUALITY = {"low": 7, "medium": 8, "high": 9}     # octree depth; 9 is what the pilot used
 
 
@@ -60,15 +60,16 @@ def generate_mesh(image_rgba_path, seed=42, quality="high", out_glb="mesh.glb", 
     return mod.generate(src, int(seed), depth, out, cfg)
 
 
-def generate_image(prompt, seed=42, size=1024, out_png="image.png", init_image=None, adapter=None, cfg=None) -> Path:
+def generate_image(prompt, seed=42, size=1024, out_png="image.png", init_image=None, refs=(), adapter=None, cfg=None) -> Path:
     cfg = settings() if cfg is None else cfg
     if not str(prompt).strip():
         raise ValueError("prompt is empty")
     if int(size) < 64:
         raise ValueError("size must be at least 64, got %r" % size)
-    if init_image is not None and not Path(init_image).is_file():
-        raise FileNotFoundError("init image not found: %s" % init_image)
+    for f in ([init_image] if init_image else []) + list(refs):
+        if not Path(f).is_file():
+            raise FileNotFoundError("reference image not found: %s" % f)
     mod = _adapter("image", IMAGE, cfg, adapter)
     out = Path(out_png)
     out.parent.mkdir(parents=True, exist_ok=True)
-    return mod.generate(str(prompt), int(seed), int(size), out, init_image, cfg)
+    return mod.generate(str(prompt), int(seed), int(size), out, init_image, cfg, tuple(refs))
