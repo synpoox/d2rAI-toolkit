@@ -72,7 +72,7 @@ Step 3 for a generated mesh: `BL -b rig.blend -noaudio --python assetkit/monster
 fits the donor skeleton to the mesh (no hand-placed joints; `mesh.npz` holds `verts` and `faces` in Blender space, z up,
 facing -y) and skins it. The work folder gets `classification.json` (chains by role and side, the schema the clip step
 reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
-weighted, the dominant bone agrees with the nearest chain, joints inside the mesh, and every weighted joint the fit had
+weighted, the dominant bone belongs to the vertex's body part (below), joints inside the mesh, and every weighted joint the fit had
 to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error; `absent`
 gives each chain left at rest and why), `overlay.png`, `stress.png` and `fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
 with no mesh at the donor's bend (a straighter limb than the donor's) goes onto the measured limb axis. When no donor
@@ -80,7 +80,12 @@ chain is found on the mesh, `gate.json` fails with an `error` and nothing is wei
 of a role in `--absent` (the spec's anatomy) is dropped first; a limb whose measured axis turns more than 90 degrees from
 the donor's (a spider's palp running back over a beetle's shell) is dropped and the others are measured again without
 it; a limb that ends on a limb with more of the mesh (a wing reaching down a hanging arm) is dropped too. A dropped chain stays at rest, takes
-no weight and is listed with its reason. Central chains (trunk, tail) keep root and tip on the symmetry plane. Limits:
+no weight and is listed with its reason; a chain dropped by those two rules fails the gate until the brief confirms the
+role with `absent:` (or the mesh gets the part). A vertex's body part is the nearest present limb whose fitted bones lie
+within twice the limb's radius (its median cross-section) and nearer than the trunk's, else the trunk; a vertex bone
+heat gave to a limb outside every limb's part (a shell over the thighs) is moved to the nearest trunk bone
+(`trunk_filled` counts them), and a limb's joints centre only in mesh near its measured axis. Central chains (trunk,
+tail) keep root and tip on the symmetry plane. Limits:
 the mesh must be symmetric about a plane; two same-side legs can still claim each other's vertices; a donor limb whose
 mesh part lies more than 90 degrees from the donor's pose is dropped, not bent; read `overlay.png`.
 

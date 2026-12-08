@@ -214,7 +214,66 @@ class BodyParts(unittest.TestCase):
         self.assertTrue(lm["chains"]["leg_L"]["present"])
         j = rigfit.fit_joints(rig, c, lm, V)
         dom = [min(rigfit.weighted_bones(c, lm), key=lambda n: np.linalg.norm(np.array(j[n]["head"]) - p)) for p in V]
-        self.assertIn("arm_L", rigfit.weight_gate(V, dom, c, lm, j)["absent"])
+        g = rigfit.weight_gate(V, dom, c, lm, j)
+        self.assertIn("arm_L", g["absent"])
+        self.assertFalse(g["pass"])                                 # a part another limb took fails until confirmed
+        self.assertIn("absent: arm", g["error"])
+        lm = rigfit.measure_landmarks(V, rig, c, ("arm",))          # the spec says there is no arm: it passes
+        j = rigfit.fit_joints(rig, c, lm, V)
+        part, wb = rigfit.regions(V, c, lm, j), rigfit.weighted_bones(c, lm)
+        dom = [min((n for n in wb if c["bones"][n]["chain"] == k), key=lambda n: np.linalg.norm(np.array(j[n]["head"]) - p))
+               for p, k in zip(V, part)]   # each vertex skinned to its own part, as rig_bl.py leaves it
+        self.assertTrue(rigfit.weight_gate(V, dom, c, lm, j)["pass"])
+
+    def test_shell_skinned_to_a_leg_fails(self):
+        # a broad mass behind the left hip: nearer the thigh bone than the spine, but outside the leg: the trunk's
+        rig = make_rig(LEGS_ONLY)
+        shell = capsule((-.15, .45, .85), (.15, .45, .85), .2, 96)
+        V = np.concatenate(TRUNK_LEGS + [capsule((.12, 0, 1.0), (.13, 0, .12), .09),
+                                         capsule((.12, -.05, .06), (.13, -.2, .06), .06), shell])
+        c = rigfit.classify(rig)
+        lm = rigfit.measure_landmarks(V, rig, c)
+        j = rigfit.fit_joints(rig, c, lm, V)
+        n = len(V) - len(shell)
+        self.assertGreater((rigfit.regions(V, c, lm, j)[n:] == "axial_C").mean(), 0.9)
+        dom = [min(rigfit.weighted_bones(c, lm), key=lambda b: np.linalg.norm(np.array(j[b]["head"]) - p)) for p in V[:n]]
+        self.assertFalse(rigfit.weight_gate(V, dom + ["L_Thigh"] * len(shell), c, lm, j)["pass"])
+        self.assertTrue(rigfit.weight_gate(V, dom + ["pelvis"] * len(shell), c, lm, j)["pass"])
+
+    def test_a_few_stray_vertices_do_not_move_a_tip(self):
+        # a T-pose donor arm on a hanging mesh arm with a horn above the shoulder: the horn's 5 vertices are all the
+        # arm owns at first; it must not pull the tip up there, the arm is found later
+        arms = [((.3, 0, 1.3), (.45, 0, .9), .05), ((.45, 0, .9), (.5, -.1, .6), .045)]
+        arms += [((-x, y, z), (-x2, y2, z2), r) for (x, y, z), (x2, y2, z2), r in arms]
+        horn = np.array((.5, 0, 1.75)) + np.random.RandomState(0).normal(0, .003, (5, 3))
+        V = np.concatenate(TRUNK_LEGS[:3] + [capsule(*p) for p in arms] + [
+            capsule((.12, 0, 1.0), (.13, 0, .12), .09), capsule((-.12, 0, 1.0), (-.13, 0, .12), .09),
+            capsule((.12, -.05, .06), (.13, -.2, .06), .06), capsule((-.12, -.05, .06), (-.13, -.2, .06), .06),
+            horn, horn * [-1, 1, 1]])
+        lm = rigfit.measure_landmarks(V, BIPED, rigfit.classify(BIPED))
+        self.assertTrue(lm["chains"]["arm_L"]["present"])
+        self.assertLess(lm["chains"]["arm_L"]["tip"][2], 0.8)     # the hand, not the horn
+
+    def test_limb_root_stays_at_the_donors_root(self):
+        # a hand-like mass by the left hip: the leg roots stay at the hips instead of drifting round by round
+        LO = make_rig(LEGS_ONLY)
+        V = np.concatenate(TRUNK_LEGS + [capsule((.12, 0, 1.0), (.13, 0, .12), .09),
+                                         capsule((.12, -.05, .06), (.13, -.2, .06), .06),
+                                         capsule((.3, 0, .95), (.4, 0, .75), .06)])
+        lm = rigfit.measure_landmarks(V, LO, rigfit.classify(LO))
+        for leg in ("leg_L", "leg_R"):
+            self.assertLess(abs(lm["chains"][leg]["root"][2] - 1.0), 0.1, leg)
+        self.assertLess(lm["chains"]["leg_L"]["root"][0], 0.28)
+
+    def test_central_tip_on_the_symmetry_plane(self):
+        # the head leans off the plane; the trunk's tip stays on it
+        V = np.concatenate(TRUNK_LEGS[:2] + [capsule((.05, 0, 1.78), (.06, -.03, 1.9), .09),
+                                             capsule((.12, 0, 1.0), (.13, 0, .12), .09),
+                                             capsule((-.12, 0, 1.0), (-.13, 0, .12), .09),
+                                             capsule((.12, -.05, .06), (.13, -.2, .06), .06),
+                                             capsule((-.12, -.05, .06), (-.13, -.2, .06), .06)])
+        lm = rigfit.measure_landmarks(V, BIPED, rigfit.classify(BIPED))
+        self.assertAlmostEqual(lm["chains"]["axial_C"]["tip"][0], lm["center_x"], delta=1e-9)
 
     def test_spec_anatomy_drops_a_role(self):
         c = rigfit.classify(WINGED)

@@ -5,7 +5,8 @@
 rig.blend is made by author_bl.py rig from rig.json (`author rig`). mesh.npz holds `verts` (n, 3) and `faces` (m, 3 or 4)
 in Blender space: z up, the monster facing -y, +x its left, feet at the donor's scale or any (the fit scales to the mesh).
 The armature is fitted to the mesh (bones keep their roll via align_roll), the mesh is skinned by bone heat to the fitted
-bones only (islands bone heat skips take their nearest vertex's weights). --absent names the chain roles the monster does
+bones only (islands bone heat skips take their nearest vertex's weights; a vertex it gives to a limb but outside
+every limb's part, rigfit.regions, goes to the nearest trunk bone). --absent names the chain roles the monster does
 not have (the spec's anatomy); those donor chains stay at rest. The work folder gets:
   classification.json, landmarks.json, joints.json (head/tail per bone), gate.json (the weight gate, see rigfit.weight_gate,
   plus the share of joint heads inside the mesh, and each snap: how far a weighted joint moved to get inside, over the body height;
@@ -128,7 +129,21 @@ def main():
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
     names = {g.index: g.name for g in body.vertex_groups}
     dominant = [names[max(v.groups, key=lambda g: g.weight).group] if v.groups else None for v in vs]
+    # a vertex skinned to a limb but outside every limb's part (a shell over the thighs) goes to the nearest trunk bone
+    part = rigfit.regions(V, cls, lm, joints)
+    trunk = next(ch for ch in cls["chains"] if ch["role"] == "axial")
+    tb = [n for n in trunk["bones"] if n in wb]
+    fix = [i for i, d in enumerate(dominant) if d and part[i] == trunk["id"]
+           and cls["bones"][d]["chain"] not in (None, trunk["id"])]
+    if fix and tb:
+        D = np.array([rigfit._seg_dist(V[fix], np.array(joints[n]["head"]), np.array(joints[n]["tail"])) for n in tb])
+        for i, k in zip(fix, D.argmin(axis=0)):
+            for g in list(vs[i].groups):
+                body.vertex_groups[g.group].remove([i])
+            (body.vertex_groups.get(tb[k]) or body.vertex_groups.new(name=tb[k])).add([i], 1.0, "REPLACE")
+            dominant[i] = tb[k]
     gate = rigfit.weight_gate(V, dominant, cls, lm, joints, moves)
+    gate["trunk_filled"] = len(fix) if tb else 0
     gate["islands_filled"] = len(bare) if len(bare) < len(vs) else 0
     if vs and len(bare) == len(vs):
         gate.setdefault("error", "bone heat weighted no vertex (joints outside a thin mesh, or the donor does not match)")

@@ -6,6 +6,7 @@ joint positions or anatomy constants in here. Space is Blender's: z up, the mons
   classify(rig)                    -> classification: the donor skeleton read by topology and names
   measure_landmarks(verts, rig, c, absent) -> landmarks: per chain its root and tip measured on the mesh
   fit_joints(rig, c, lm, verts)    -> {bone: {"head": xyz, "tail": xyz}} for every bone of the donor
+  regions(verts, c, lm, joints)    -> per vertex the chain whose body part it is (a limb, else the trunk)
   weight_gate(verts, dominant, c, joints) -> weight statistics and a pass flag
 
 classification.json (schema 1; the clip lane reads this):
@@ -23,7 +24,8 @@ classification.json (schema 1; the clip lane reads this):
 
 landmarks.json: {"global": {"scale", "origin" (donor pelvis), "target" (its place on the mesh)}, "height": float,
   "chains": {id: {"present": bool, "root": xyz, "tip": xyz, "length": float, "donor_length": float, "neck": [donor f,
-  measured f] (axial only), "reason": why the chain is absent (absent only)}}}.
+  measured f] (axial only), "reason": why the chain is absent (absent only), "dropped": true when the mesh had a part
+  for it that another limb took and the spec does not list the role as absent (the weight gate fails on it)}}}.
 
 Silhouettes from concept views are not used: the landmarks come from the mesh alone.
 """
@@ -279,7 +281,7 @@ def measure_landmarks(V, rig, c, absent=()):
         if not wrong:
             break
         drop.update(wrong)
-    return _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop)
+    return _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, absent)
 
 
 def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
@@ -323,8 +325,6 @@ def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
                     ok = low if low.any() else ok
                 if ok.any() and dist[ok].max() > 0.1 * L0s[j]:
                     T[j] = A[ok][dist[ok] >= 0.97 * dist[ok].max()].mean(axis=0)
-                    if chs[j]["side"] == "C":   # a central tip, like its root, on the symmetry plane
-                        T[j][0] = cx
                     fresh[j] = True
                 if chs[j]["role"] != "axial":   # the limb's base: into its mass near the donor's root (no drift onto a neighbour)
                     near = A[np.linalg.norm(A - G0[j], axis=1) < 0.25 * np.linalg.norm(T[j] - R[j])]
@@ -341,7 +341,7 @@ def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
     return R, T, count, fresh
 
 
-def _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop):
+def _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, absent):
     chs = c["chains"]
     out = {}
     for i, ch in enumerate(chs):
@@ -361,11 +361,15 @@ def _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop):
                 if j != i and o["role"] != "axial" and _seg_dist(tipm[None], R[j], T[j])[0] < 0.12 * H \
                         and np.linalg.norm(T[j] - R[j]) >= MIN_LEN * L0s[j] and count[j] > count[i]:
                     reason = "it ends on %s, which has more of the mesh" % o["id"]
+        # a part the mesh has but the fit gave to another limb, not one the spec says is missing: the gate fails on it
+        dropped = bool(reason) and ch["role"] not in absent and (i in drop or reason.startswith("it ends on"))
         present = not reason
         e = {"present": present, "root": r.tolist(), "tip": tipm.tolist() if present else gt.tolist(),
              "length": length if present else L0, "donor_length": L0}
         if reason:
             e["reason"] = reason
+        if dropped:
+            e["dropped"] = True
         if present and ch["role"] == "axial":   # the neck: the thinnest cross-section near the donor's neck
             idx = {b["name"]: k for k, b in enumerate(rig["bones"])}
             neck = [idx[n] for n in ch["bones"] if "neck" in words(n)]
@@ -408,6 +412,8 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
         R = _rot(d0, a)
         sc = Lm / L0
         frame[ch["id"]] = (R, sc)
+        # a limb's joints centre only in mesh near its measured axis (a high donor knee must not sink into a shell)
+        own = np.ones(len(V), bool) if ch["role"] == "axial" else _seg_dist(V, r, tp) < 0.25 * Lm
         for k in mem:
             rel = G[k] - g0
             f = float(rel @ d0) / L0
@@ -418,11 +424,11 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
             if k != mem[0]:   # centre across the axis: the mean of the mesh in a thin slab around the joint
                 for it in range(2):
                     t = (V - p) @ a
-                    m = (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
+                    m = own & (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
                     if m.sum() < 8 and it == 0:   # no mesh there: the limb is straighter than the donor's, use its axis
                         p = r + f * Lm * a
                         t = (V - p) @ a
-                        m = (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
+                        m = own & (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
                     if m.sum() < 8:
                         break
                     q = V[m].mean(axis=0)
@@ -512,29 +518,55 @@ def _seg_dist(V, a, b):
     return np.linalg.norm(V - (a + np.outer(t, ab)), axis=1)
 
 
+def regions(V, c, lm, joints):
+    """Per vertex the chain whose body part it is: the nearest present limb (arm, leg, wing, tail) whose fitted bones
+    lie within twice the limb's radius (its thinnest cross-section) and nearer than the trunk's,
+    else the trunk (the axial chain).
+    A shell or belly beyond every limb is the trunk's, however near a thigh's bone it is."""
+    V = np.asarray(V, float)
+    trunk = next(ch for ch in c["chains"] if ch["role"] == "axial")
+    out = np.array([trunk["id"]] * len(V), object)
+    best = np.min([_seg_dist(V, np.array(joints[n]["head"]), np.array(joints[n]["tail"])) for n in trunk["bones"]], axis=0)
+    for ch in c["chains"]:
+        e = lm["chains"][ch["id"]]
+        if ch["role"] == "axial" or not e["present"]:
+            continue
+        r, tp = np.array(e["root"]), np.array(e["tip"])
+        L = float(np.linalg.norm(tp - r))
+        a = (tp - r) / max(L, 1e-9)
+        rads = []   # the thinnest cross-section along it: a body wall over the limb's start does not widen it
+        for f in (0.3, 0.5, 0.7, 0.9):
+            t = (V - (r + f * L * a)) @ a
+            perp = np.linalg.norm(V - (r + f * L * a) - np.outer(t, a), axis=1)
+            m = (np.abs(t) < 0.04 * L) & (perp < 0.25 * L)
+            if m.sum() >= 8:
+                rads.append(float(perp[m].mean()))
+        rad = float(np.median(rads)) if rads else 0.1 * L
+        d = np.min([_seg_dist(V, np.array(joints[n]["head"]), np.array(joints[n]["tail"])) for n in ch["bones"]], axis=0)
+        win = (d < 2 * rad) & (d < best)
+        out[win], best[win] = ch["id"], d[win]
+    return out
+
+
 def weight_gate(V, dominant, c, lm, joints, moves=None):
-    """`dominant[v]` is the bone with the largest weight on vertex v (None = unweighted). Each vertex is assigned to
-    the present chain whose bones are nearest; `agree` is the share of a chain's vertices whose dominant bone is a
-    member of the chain (jaw/tongue count for the axial chain); `absent` lists each chain left at rest and why
-    (measure_landmarks). Passes when nothing is unweighted, the overall share is
-    at least 0.85, every present chain owns vertices with a share of at least 0.5 and no snap (`moves`, share of the
-    body height each weighted joint moved to get inside the mesh) exceeds SNAP_CAP."""
+    """`dominant[v]` is the bone with the largest weight on vertex v (None = unweighted). Each vertex belongs to the
+    body part `regions` gives it; `agree` is the share of a part's vertices whose dominant bone is a member of that
+    part's chain (jaw/tongue count for the axial chain), so a shell skinned to the legs fails. `absent` lists each chain
+    left at rest and why (measure_landmarks); a `dropped` one (the mesh had a part for it that another chain took, and
+    the spec does not list its role as absent) fails the gate. Passes when nothing is unweighted, the overall share is
+    at least 0.85, every present chain owns vertices with a share of at least 0.5, nothing is dropped and no snap
+    (`moves`, share of the body height each weighted joint moved to get inside the mesh) exceeds SNAP_CAP."""
     V = np.asarray(V, float)
     ids = [i for i, e in lm["chains"].items() if e["present"]]
     if not ids:
         return {"unweighted": sum(d is None for d in dominant), "agree": 0.0, "chains": {}, "pass": False,
                 "error": "no donor chain was found on the mesh, nothing to weight (check the donor matches the body plan)"}
-    dist = np.full((len(V), len(ids)), np.inf)
-    for j, i in enumerate(ids):
-        for n in next(ch["bones"] for ch in c["chains"] if ch["id"] == i):
-            h, t = np.array(joints[n]["head"]), np.array(joints[n]["tail"])
-            dist[:, j] = np.minimum(dist[:, j], _seg_dist(V, h, t))
-    near = np.argmin(dist, axis=1)
+    part = regions(V, c, lm, joints)
     own = np.array([(c["bones"][d]["chain"] or c["bones"][d]["follows"]) if d else None for d in dominant], object)
     unweighted = int(sum(d is None for d in dominant))
     per, hit = {}, 0
-    for j, i in enumerate(ids):
-        m = near == j
+    for i in ids:
+        m = part == i
         a = int((own[m] == i).sum())
         hit += a
         per[i] = {"vertices": int(m.sum()), "agree": round(a / m.sum(), 3) if m.sum() else None}
@@ -542,6 +574,11 @@ def weight_gate(V, dominant, c, lm, joints, moves=None):
     ok = unweighted == 0 and share >= 0.85 and all(p["agree"] is not None and p["agree"] >= 0.5 for p in per.values())
     out = {"unweighted": unweighted, "agree": round(share, 3), "chains": per,
            "absent": {i: e.get("reason", "") for i, e in lm["chains"].items() if not e["present"]}}
+    role = {ch["id"]: ch["role"] for ch in c["chains"]}
+    dropped = sorted(i for i, e in lm["chains"].items() if e.get("dropped"))
+    if dropped:
+        ok = False
+        out["error"] = "; ".join("%s dropped: %s" % (i, lm["chains"][i]["reason"]) for i in dropped) +             ". If the monster has no such part, add `absent: %s` to the brief (rig_bl.py --absent); otherwise fix the "             "mesh so the part is there" % ", ".join(sorted({role[i] for i in dropped}))
     if moves is not None:   # a joint the snap had to move far is a fit error, not something to hide
         big = {n: round(m, 4) for n, m in moves.items() if m > SNAP_CAP}
         out.update(snap_cap=SNAP_CAP, snaps={n: round(m, 4) for n, m in sorted(moves.items()) if m > 0},
