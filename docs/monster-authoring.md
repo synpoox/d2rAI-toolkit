@@ -85,6 +85,8 @@ capsule biped on the `megademon1` profile with keyed clips for every mode. It pr
 
 ## The runner
 
+An agent drives it from a brief: see [authoring from a brief](#authoring-from-a-brief).
+
 `python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]` runs the phases in order (`spec`,
 `concept`, then the later ones) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
 result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate stops the run with
@@ -163,6 +165,36 @@ optional numbers in the monster config tune the feel: `"style": {"weight": 1, "s
 - The encoder skips cells that did not change since the last frame (the equal-cell stream) and writes every other cell
   whole. A direction whose streams pass the format's 20-bit size limit fails with an error: use fewer or smaller frames.
 - Click-targeting uses the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
+
+## Authoring from a brief
+
+The route the [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill drives:
+
+1. **Brief.** `<work>/brief.md` holds `key: value` lines (`name`, `donor`, `size`, `project`, optional `unit`,
+   `body_material`, `canvas`, `anchor`, `palette`) and a free-text description, saved as UTF-8 without a byte-order
+   mark. The body comes only from the brief: which parts exist, how many, and which side carries what (one horn, one
+   claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each image prompt and the part list
+   of `refine.json`.
+2. **Run** `author run <work>` (see [the runner](#the-runner)). The runner's `image3d`, `texture`, `rig`, `clips`,
+   `export` and `integrate` phases are still stubs (#506): run each by hand from [the steps](#the-steps), then run
+   `author run` again.
+3. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
+   hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
+   `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
+   `<out.png>.json` provenance. `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
+   with Codex's own image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
+   `gen/__init__.py`, not built yet. A Codex blocker (no `codex`, no ChatGPT login, `image_generation` off, no image)
+   is reported to the owner, never answered by switching adapter.
+4. **Concept approval.** The run stops until the owner has looked at `concept/` and run `author approve <work>`.
+5. **Gate reports.** Fix the cause in the owner phase's inputs (brief, prompts, crops, `refine.json`, config) and run
+   again; thresholds are not loosened to pass. After `max_rounds`, report to the owner.
+6. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
+   against the concept, then run again; a low score's notes go into the revision prompt.
+7. **Done.** HD and Legacy output for every mode; `author check` clean; QA gates and judge green; `author manifest`
+   written; the unit mapped (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod; every mode
+   seen in game in HD and Legacy in a test slot ([testing](testing.md#who-runs-the-check), GH with the weak-hitting
+   check character), `blz-log.txt` scanned for missing files; an independent review. Work folders, renders, generated
+   images and meshes stay out of Git.
 
 ## Limits today
 
