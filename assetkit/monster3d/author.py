@@ -66,7 +66,7 @@ def prefetch(donor: str):
         return
     base = "data/hd/character/enemy/%s" % donor
     want = [base + ".json", base + "/%s_state_machine.json" % donor, base + "/animation/combined.animations",
-            base + "/skeleton/%s.skeleton" % donor] + [base + "/torso_lod%d.model" % k for k in range(5)]
+            base + "/skeleton/%s.skeleton" % donor] + [base + "/%s_lod%d.model" % (s, k) for s in ("torso", "base_body") for k in range(5)]
     unit = root.find(base + ".json")
     if unit is not None:
         dep = json.loads(Path(unit).read_text(encoding="utf-8"))["dependencies"]
