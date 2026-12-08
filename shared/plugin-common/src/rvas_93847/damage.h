@@ -49,19 +49,16 @@ inline constexpr uint64_t DealDamage = 0x44a9b0;  // (game, attacker, victim, &d
 // (0x44ce80) raises domeleedamage (5) / domissiledamage (6) on the attacker through 0x44d570 before the damage lands.
 inline constexpr uint64_t EventDispatchSlot = 0x3e2a420;
 // DamageEffects (0x44df10) runs its 12 damage types (1.13c's table, 0x40 bytes each here) through (&ctx, &type, flag),
-// called as jmp [this slot]: D2RCore's resist step (1.13c's 0x6fcfbd00).
-inline constexpr uint64_t DamageTypeStepSlot = 0x3e2aab0;
+// called as jmp [0x3e2aab0]: D2RCore's resist step (1.13c's 0x6fcfbd00).
 inline constexpr int StepGame = 0x00, StepVictim = 0x18;  // ctx: Game*, the difficulty record, attacker, victim
 // type: +0 the int32* damage field; +0x28 int32 non-zero on the 9 types 1.13c flags (physical, fire, lightning, cold,
 // magic, poison and the three leeches; not the cold, freeze and poison lengths)
 inline constexpr int TypeField = 0x00, TypeMirrored = 0x28;
 // (attacker, victim, rate, length, a5, a6, a7): poison, stat 74 (hpregen) at -rate for length frames. Its entry tests
-// the length (test r9d,r9d / jle, relative); a hook sits past it, at PoisonApplyHook, with the arguments still in
+// the length (test r9d,r9d / jle, relative); a hook could sit past it, at 0x4518c9, with the arguments still in
 // place (loader 1.4.0 deletes the function: its callers reach the loader's through a thunk, which the PoisonApply signature
 // resolves by the call site, and nothing hooks it): mov rax,rsp / push rbp / push rsi / push r14 / push r15 / sub rsp,0x68 / mov r14d,r9d
-inline constexpr uint64_t PoisonApply = 0x4518c0, PoisonApplyHook = 0x4518c9;
-inline constexpr uint8_t PoisonApplyHookEntry[] = {0x48, 0x8b, 0xc4, 0x55, 0x56, 0x41, 0x56, 0x41,
-                                                   0x57, 0x48, 0x83, 0xec, 0x68, 0x45, 0x8b, 0xf1};
+inline constexpr uint64_t PoisonApply = 0x4518c0;
 // (unit, amount) -> life added: life + amount up to the max, unless the unit is dead or has state 92. Callers: the life
 // leech 0x450c90 (attacker) and the hit's absorb heal in 0x44ce80 (victim).
 // mov [rsp+0x18],rbx / push rsi / sub rsp,0x20 / mov esi,edx / mov rbx,rcx

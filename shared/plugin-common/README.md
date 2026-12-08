@@ -105,7 +105,7 @@ D2R_SIG(DirectionX, units, Abs, 6, 0, "33 db 42 8b 84 33 ?? ?? ?? ?? 48 8d 54 24
 | `Code` | match + `at` | a function entry or a patch site, by its own bytes |
 | `Rip` | match + `next` + the int32 at match + `at` | anything a call, jump or rip-relative operand points at (`next` = the end of that instruction): data, small functions, hooked entries |
 | `Abs` | the uint32 at match + `at`, + `next` | a disp32 that is the RVA itself: MSVC's image-base-relative table reads (`mov eax, [rbx + r14 + table]`) |
-| pattern `""` | cache only | an address no code points at (D2RLoader's own slots, `DamageTypeStepSlot`): known builds only |
+| pattern `""` | cache only | an address no code points at (D2RLoader's own slots): known builds only |
 
 For `Rip` and `Abs`, `next` also holds a field offset: a table the code only reads as `[table + 0x10]` is found
 through that reference with 0x10 taken off.
