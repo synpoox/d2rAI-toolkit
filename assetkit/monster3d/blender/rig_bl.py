@@ -154,7 +154,21 @@ def main():
                 body.vertex_groups[g.group].remove([i])
             (body.vertex_groups.get(tb[k]) or body.vertex_groups.new(name=tb[k])).add([i], 1.0, "REPLACE")
             dominant[i] = tb[k]
+    # bone heat may give the jaw nothing at the mouth (a small skull under a crown): the mouth front below the hinge
+    # then goes to the jaw, so it can open
+    jaw = next((n for n, cid in mouth.items() if cid == trunk["id"] and "jaw" in rigfit.words(n)), None)
+    jaw_filled = 0
+    if jaw:
+        front = np.flatnonzero(rigfit._mouth(V, lm, trunk["id"])[3] & jawok)
+        if not any(dominant[i] in mouth for i in front):
+            for i in front:
+                for g in list(vs[i].groups):
+                    body.vertex_groups[g.group].remove([i])
+                (body.vertex_groups.get(jaw) or body.vertex_groups.new(name=jaw)).add([int(i)], 1.0, "REPLACE")
+                dominant[i] = jaw
+            jaw_filled = len(front)
     gate = rigfit.weight_gate(V, dominant, cls, lm, joints, moves)
+    gate["jaw_filled"] = jaw_filled
     gate["trunk_filled"] = len(fix) - mouth_fix if tb else 0
     gate["mouth_filled"] = mouth_fix if tb else 0
     gate["islands_filled"] = len(bare) if len(bare) < len(vs) else 0
