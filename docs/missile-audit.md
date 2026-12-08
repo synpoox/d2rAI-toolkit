@@ -85,8 +85,9 @@ for the pixel detector, `blocks`/`block_need` for the block-mean detector, `seen
   results until calibration is clean (below). The sweep's proven use today is the plugin alone: `msweep <row>
   [player|monster]` fires one missile on the client on demand. That makes it a fast harness for bisecting one missile:
   edit a column in the slot's copy of `missiles.txt`, restart, fire the missile, and look at HD.
-- What the sweep did prove: ZharBolts, fired through `ClientCreateMissile`, is invisible in HD for **both** owners. So
-  the PD2R ZharBolts miss comes from its missiles.txt row, not from Zhar as the caster. Its HD definition, release-point
+- What the sweep suggests, not yet confirmed by eye: both detector versions called ZharBolts, fired through
+  `ClientCreateMissile` by the player, missing in HD. If a frame pair confirms that, the PD2R ZharBolts miss comes
+  from its missiles.txt row, not from Zhar as the caster. Its HD definition, release-point
   tracking and the caster's animation clips were all ruled out in game (PD2R `docs/research/hd/zhar-missiles-hd.md`).
 
 - Calibration (Hell Blood Moor, loader 1.4.0, 2026-12-08) is not clean yet. Ground truth: ZharBolts and

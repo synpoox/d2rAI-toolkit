@@ -123,7 +123,7 @@ def judge(baselines: list, posts: list, fixed=None) -> dict:
     bm = np.zeros(means[0].shape, bool) if fixed is None else blocks(fixed.astype(np.int16)[..., None]) > 0
     for a, b in zip(means[:len(baselines) - 1], means[1:len(baselines) - 1]):
         bm |= np.abs(a - b) > MEAN_DELTA
-    bnoise = int((np.abs(means[len(baselines) - 1] - means[len(baselines) - 2]) > MEAN_DELTA & ~bm).sum())
+    bnoise = int(((np.abs(means[len(baselines) - 1] - means[len(baselines) - 2]) > MEAN_DELTA) & ~bm).sum())
     bm |= np.abs(means[len(baselines) - 1] - means[len(baselines) - 2]) > MEAN_DELTA
     bref = means[len(baselines) - 1]
     bscores = [int(((np.abs(m - bref) > MEAN_DELTA) & ~bm).sum()) for m in means[len(baselines):]]

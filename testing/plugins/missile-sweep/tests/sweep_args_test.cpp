@@ -19,6 +19,9 @@ int main() {
 	CHECK(!sweep::Parse("12 player 3 1 extra", &a));
 	CHECK(!sweep::Parse("5 cmonster", &a));
 	CHECK(!sweep::Parse("1234567890", &a));
+	CHECK(!sweep::Parse("65536", &a));            // would wrap to row 0
+	CHECK(sweep::Parse("65535", &a));
+	CHECK(!sweep::Parse("1 player 16384", &a));   // skill past 14 bits
 	CHECK(!sweep::Parse("12x", &a));
 
 	sweep::Args b;

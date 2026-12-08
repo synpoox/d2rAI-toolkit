@@ -77,7 +77,8 @@ inline auto Parse(const char* args, Args* out) noexcept -> bool {
 		}
 		++field;
 	}
-	return field >= 1;
+	// Pack keeps 16 bits of row and 14 of skill: refuse what would wrap to another row or skill
+	return field >= 1 && out->row <= 0xffff && out->skill <= 0x3fff;
 }
 
 // Userdata for the game-thread job: row (bits 0-15), owner (16), skill (18-31), flags + 1 (32-63)
