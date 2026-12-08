@@ -6,7 +6,7 @@ description, and a clip template (blender/clip_templates.json) into keyed poses 
 
   describe(cls, parents, heads)         -> rig: root, spine, neck, jaw, tails, limbs (upper/lower/end joints), posture, gait
   clip_keys(templates, rig, name, ...)  -> [(t, pose, ground)] with pose = {bone: {"rot": [(axis, deg)], "loc": (x, y, z)}}
-  event_fraction(modes, clip, kinds)    -> where the contact / release key goes
+  event_fraction(T, kind, modes, clip) -> where the contact / release key goes (a moved one is noted)
 
 No bone name is read: a chain's order comes from the parents, its tip from the bone farthest from its root, and a
 limb's joints skip a short root segment (a clavicle). A rotation is about a rest axis of the rig (the Blender side
@@ -66,8 +66,8 @@ def _joints(path, heads):
     return {n: path[s + i] for i, n in enumerate(names) if s + i < len(path)}
 
 
-def describe(cls, parents, heads):
-    """cls: classification.json; parents {bone: parent or None}; heads {bone: (x, y, z)} at rest, Blender space (z up,
+def describe(cls, parents, heads, present=None):
+    """cls: classification.json; present: landmarks.json "chains" (a chain it marks absent stays at rest and is left out); parents {bone: parent or None}; heads {bone: (x, y, z)} at rest, Blender space (z up,
     forward -y, +x its left). Returns the rig description the poses are resolved on."""
     if cls.get("schema") != SCHEMA:
         raise ValueError("classification schema %r, expected %d" % (cls.get("schema"), SCHEMA))
@@ -75,6 +75,8 @@ def describe(cls, parents, heads):
     height = (max(h[2] for h in allh) - min(h[2] for h in allh)) or 1.0
     rig = {"height": height, "spine": [], "neck": [], "root": None, "jaw": None, "tails": [], "limbs": []}
     for ch in cls["chains"]:
+        if present is not None and ch["role"] != "axial" and not present.get(ch["id"], {}).get("present", True):
+            continue
         members = set(ch["bones"])
         path = _path(ch["root"], members, parents, heads)
         role = ch["role"]
@@ -252,32 +254,53 @@ def clip_kind(T, name):
     return None
 
 
-def event_fraction(T, kind, modes, clip):
-    """The fraction of the clip the contact / release key goes at: the first event of a matching kind in a mode that
-    plays the clip, as frame / frames; the template's default when no mode names one."""
+def event_fraction(T, kind, modes, clip, notes=None):
+    """The fraction of the clip the contact / release key goes at: the first event kind (in the template's order) that a
+    mode playing the clip has, as frame / frames; the template's default when none does. Modes that share the clip must
+    agree on the fraction (the clip has one key); `notes` collects the events that had to be moved."""
     spec = T["events"].get(kind)
     if not spec:
         return None
     for want in spec["kinds"]:
-        for m in modes.values():
+        found = {}
+        for mode, m in modes.items():
             if m["clip"] == clip:
                 for f, k in m.get("events", {}).items():
                     if int(k) == want:
-                        return event_check(int(f), int(m["frames"]), clip)
+                        found[mode] = event_check(int(f), int(m["frames"]), clip, notes)
+        if found:
+            if max(found.values()) - min(found.values()) > 1e-6:
+                raise ValueError("modes %s share clip %s but put event %d at different fractions %s"
+                                 % (sorted(found), clip, want, {k: round(v, 4) for k, v in found.items()}))
+            return next(iter(found.values()))
     return spec["default"]
 
 
-def event_check(frame, frames, clip=""):
-    """An event frame must be inside the clip; the key sits at frame / frames, kept off the first pose."""
+def event_check(frame, frames, clip="", notes=None):
+    """An event frame must be inside the clip; the key sits at frame / frames, kept inside 0.2..0.9 so there is a wind-up
+    and a follow-through. A moved key is reported (printed by clips_bl.py, in its --report)."""
     if not 0 <= frame < frames:
         raise ValueError("event frame %d outside clip %s (%d frames)" % (frame, clip, frames))
-    return min(max(frame / frames, 0.2), 0.9)
+    t = min(max(frame / frames, 0.2), 0.9)
+    if abs(t - frame / frames) > 1e-9 and notes is not None:
+        notes.append({"clip": clip, "frame": frame, "frames": frames, "wanted": round(frame / frames, 4), "key": t})
+    return t
+
+
+KNOB_RANGE = (0.5, 2.0)
 
 
 def knobs(style=None):
+    """weight, speed (stride/sway amplitude, not tempo: tempo is frames / speed of the mode) and aggression, each in
+    KNOB_RANGE (out-of-range values are clamped; zero, negative or non-numbers are an error); lightness = 1 / weight."""
     s = {"weight": 1.0, "speed": 1.0, "aggression": 1.0}
-    s.update(style or {})
-    s["lightness"] = 1.0 / max(s["weight"], 1e-3)
+    for k, v in (style or {}).items():
+        if k not in s:
+            raise ValueError("unknown style knob %r (weight, speed, aggression)" % k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
+            raise ValueError("style %s must be a positive number, got %r" % (k, v))
+        s[k] = min(max(float(v), KNOB_RANGE[0]), KNOB_RANGE[1])
+    s["lightness"] = 1.0 / s["weight"]
     return s
 
 
@@ -304,9 +327,9 @@ def _named(T, rig, spec, kr, kl, variant, clip_t, bounce=0.0):
     raise KeyError(spec)
 
 
-def clip_keys(T, rig, name, modes=None, style=None):
+def clip_keys(T, rig, name, modes=None, style=None, notes=None):
     """[(t, pose, ground)] for clip `name`; loop clips end on their first pose. The template comes from the name
-    (`match`), else its `fallback` clip, else neutral."""
+    (`match`; knockback and sequence match gethit and neutral), else neutral. `notes` collects moved event keys."""
     modes = modes or {}
     kind = clip_kind(T, name)
     kn = knobs(style)
@@ -324,7 +347,7 @@ def clip_keys(T, rig, name, modes=None, style=None):
         keys = [(p / 8, gait(rig, T, p / 8, kr, kl), False) for p in range(8)]
     else:
         variant = spec.get("variants", {}).get(rig["posture"]) or spec.get("variants", {}).get("upright") or spec
-        c = event_fraction(T, kind, modes, name) if "event" in spec else 0.5
+        c = event_fraction(T, kind, modes, name, notes) if "event" in spec else 0.5
         stance = resolve(rig, spec["stance"], kr, kl) if "stance" in spec else {}
         keys = []
         for k in variant["keys"]:

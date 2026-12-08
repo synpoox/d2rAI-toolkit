@@ -85,6 +85,5 @@
    }
   },
   "dead": {"from": "death"}
- },
- "fallback": {"knockback": "gethit", "blocked": "gethit", "sequence": "neutral", "run": "walk", "walk2": "walk"}
+ }
 }

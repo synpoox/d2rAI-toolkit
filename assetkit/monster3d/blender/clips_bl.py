@@ -1,13 +1,13 @@
 """Blender side of the parametric clip library (assetkit.monster3d.clips): one action per clip of the monster config.
 
-  blender -b master.blend -noaudio --python clips_bl.py -- clips <monster.json> <classification.json> [--report r.json]
+  blender -b master.blend -noaudio --python clips_bl.py -- clips <monster.json> <classification.json> [--report r.json] [--landmarks landmarks.json]
   blender -b master.blend -noaudio --python clips_bl.py -- sheet <monster.json> <out dir> [view yaw degrees]
 
 clips   makes (and saves into the master) an action per clip name in "modes" (and "aliases" values), from
         blender/clip_templates.json on the skeleton the rig fit classified (rigfit.py classification.json, schema 1).
         Poses are keyed at fractions of the clip (action frames 0..100); the export and the classic render stretch the
         action to the mode's length, so the attack's contact key sits at event frame / frames and a cast's release key
-        likewise. An optional "style": {"weight", "speed", "aggression"} (default 1) in the monster config scales
+        likewise (a key moved into the 0.2..0.9 window is printed and in --report "moved_events"). An optional "style": {"weight", "speed", "aggression"} (default 1) in the monster config scales
         the clips; there is no per-monster code. The death fall is grounded: the root is lowered until the posed mesh
         touches z = 0 (the master's LOD0 meshes).
 sheet   renders every mode's frames (3/4 view, frame i at i / frames of the action like the classic render) into
@@ -87,10 +87,10 @@ def key_pose(rig, t, pose, ground, meshes, root):
         pb.keyframe_insert("location", frame=t * 100, group=pb.name)
 
 
-def describe_rig(rig, cls):
+def describe_rig(rig, cls, present=None):
     parents = {b.name: (b.parent.name if b.parent else None) for b in rig.data.bones}
     heads = {b.name: tuple(rig.matrix_world @ b.head_local) for b in rig.data.bones}
-    return clips.describe(cls, parents, heads)
+    return clips.describe(cls, parents, heads, present)
 
 
 def cmd_clips(a):
@@ -98,16 +98,17 @@ def cmd_clips(a):
     cls = json.loads(Path(a[1]).read_text(encoding="utf-8"))
     T = clips.load_templates()
     rig = rig_object()
-    desc = describe_rig(rig, cls)
+    present = json.loads(Path(a[a.index("--landmarks") + 1]).read_text(encoding="utf-8"))["chains"] if "--landmarks" in a else None
+    desc = describe_rig(rig, cls, present)
     meshes = body_meshes()
     names = sorted({m["clip"] for m in mc["modes"].values()} | set(mc.get("aliases", {}).values()))
     for old in list(bpy.data.actions):
         bpy.data.actions.remove(old)
     rig.animation_data_create()
     report = {"posture": desc["posture"], "gait": desc["gait"], "limbs": [(l["role"], l["side"]) for l in desc["limbs"]],
-              "clips": {}}
+              "moved_events": [], "clips": {}}
     for name in names:
-        keys = clips.clip_keys(T, desc, name, mc["modes"], mc.get("style"))
+        keys = clips.clip_keys(T, desc, name, mc["modes"], mc.get("style"), report["moved_events"])
         act = bpy.data.actions.new(name)
         act.use_fake_user = True
         rig.animation_data.action = act
@@ -120,6 +121,8 @@ def cmd_clips(a):
         act.use_frame_range = True
         report["clips"][name] = {"kind": clips.clip_kind(T, name), "keys": [round(k[0], 4) for k in keys]}
         print("clip", name, report["clips"][name], flush=True)
+    for n in report["moved_events"]:
+        print("EVENT MOVED clip %(clip)s: frame %(frame)d of %(frames)d is t=%(wanted)s, key placed at %(key)s" % n, flush=True)
     for mode, m in mc["modes"].items():          # every event frame lies inside its clip
         for f in m.get("events", {}):
             clips.event_check(int(f), int(m["frames"]), m["clip"])

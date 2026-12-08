@@ -116,6 +116,38 @@ class ClipsTest(unittest.TestCase):
         a, b = (clips.gait(self.rig, self.T, 0.0)[l["joints"]["upper"]]["rot"][0][1] for l in legs)
         self.assertAlmostEqual(a, -b)
 
+    def test_style_knobs_are_clamped_and_validated(self):
+        self.assertEqual(clips.knobs({"weight": 9})["weight"], 2.0)
+        self.assertEqual(clips.knobs({"speed": 0.01})["speed"], 0.5)
+        self.assertAlmostEqual(clips.knobs({"weight": 2})["lightness"], 0.5)
+        for bad in ({"weight": 0}, {"speed": -1}, {"aggression": "high"}, {"mood": 1}, {"weight": True}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                clips.knobs(bad)
+
+    def test_moved_event_key_is_reported(self):
+        notes = []
+        modes = {"A1": {"clip": "attack1", "frames": 10, "speed": 200, "events": {"1": 1}}}
+        keys = clips.clip_keys(self.T, self.rig, "attack1", modes, None, notes)
+        self.assertIn(0.2, [round(k[0], 6) for k in keys])
+        self.assertEqual([(n["clip"], n["wanted"], n["key"]) for n in notes], [("attack1", 0.1, 0.2)])
+        notes.clear()
+        clips.clip_keys(self.T, self.rig, "attack1", MODES, None, notes)
+        self.assertEqual(notes, [])
+
+    def test_modes_sharing_a_clip_must_agree_on_the_event(self):
+        modes = {"A1": {"clip": "attack1", "frames": 14, "speed": 200, "events": {"7": 1}},
+                 "A2": {"clip": "attack1", "frames": 10, "speed": 200, "events": {"5": 1}}}
+        self.assertEqual(clips.event_fraction(self.T, "attack", modes, "attack1"), 0.5)
+        modes["A2"]["events"] = {"6": 1}
+        with self.assertRaises(ValueError):
+            clips.event_fraction(self.T, "attack", modes, "attack1")
+
+    def test_absent_chains_are_left_out(self):
+        cls, par, heads = skeleton()
+        rig = clips.describe(cls, par, heads, {"arm_L": {"present": False}, "tail_C": {"present": False}})
+        self.assertEqual([(l["role"], l["side"]) for l in rig["limbs"] if l["role"] == "arm"], [("arm", "R")])
+        self.assertEqual(rig["tails"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
