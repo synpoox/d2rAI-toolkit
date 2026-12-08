@@ -44,3 +44,15 @@ preset_subdir = ""               # if your build moves the mod's own map presets
 # d2r_data = ""                  # D2R's own data folder holding hd/character/enemy/<donor>/... (default <d2r_extract>/data)
 # blender = ""                   # Blender 4.5 LTS (default `blender` on PATH); GPL, run as a separate process only
 # realesrgan = ""                # realesrgan-ncnn-vulkan, only for `s1_frames up` (optional)
+
+[monster3d.gen]
+# Providers of the generation steps (python -m assetkit.monster3d gen mesh|image|crop; assetkit/monster3d/gen/).
+# mesh = "triposg"               # image-to-3D adapter
+# image = "codex"               # concept images: a separate Codex worker (ChatGPT login, no API key); or "files" (images you supply)
+# codex = ""                     # codex executable (default: on PATH)
+# codex_timeout = 900            # seconds; a timeout is a blocker
+# triposg_python = ""            # python of TripoSG's own venv (diffusers==0.32.2, transformers<4.50)
+# triposg_repo = ""              # a TripoSG checkout
+# triposg_weights = ""           # folder for the weights (downloaded on first use)
+# triposg_retries = 3            # retries on CUDA out-of-memory (the GPU may be shared)
+# files_dir = ""                 # the `files` adapter looks up image names here
