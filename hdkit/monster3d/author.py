@@ -6,6 +6,7 @@
   python -m hdkit.monster3d author legacy --monster <monster.json> <render dir> <data dir>
   python -m hdkit.monster3d author check  --monster <monster.json> <stage dir> <data dir>
   python -m hdkit.monster3d author sheet  --monster <monster.json> <stage dir> <data dir> <out.png> [--modes A1,DT] [--no-gate]
+  python -m hdkit.monster3d author manifest --monster <monster.json> <master.blend> <export dir> <stage dir> <data dir> <out.json>
 
 Unlike the sprite-fitting route (docs/monster-sprite-to-3d.md) nothing is fitted to an old sprite: the mesh, rig and
 clips are authored in Blender (hdkit/monster3d/blender/author_bl.py: rig, export, render) on a donor skeleton, and both
@@ -30,6 +31,8 @@ legacy  turns author_bl.py render's frames into <data>/global/monsters/<token>/<
         <data>/global/monsters/<token>/cof/<token><mode><wclass>.cof and an identity palshift.dat; the palette's
         indices 1..224 (the same in every act), alpha cut, 4 codes per cell.
 sheet   HD (hdkit.view) above Legacy for every mode at its event frame (else the middle one), classic direction order.
+manifest records how the files were made: the toolkit commit, Blender's version, the sha256 of the monster config, the
+        master and the export, and the path, size and sha256 of every file under <stage>/overlay and <data>.
 check   cross-checks the two: clip lengths against COF frames and speed, events, directions, COF boxes against frames.
 """
 import json
@@ -464,9 +467,53 @@ def cmd_sheet(a):
     print("sheet:", out)
 
 
+def _sha(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _toolkit_commit() -> dict:
+    import subprocess
+    root = Path(__file__).resolve().parents[2]
+    try:
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "hdkit"], capture_output=True,
+                               text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None}
+    return {"commit": head.stdout.strip(), "dirty": bool(dirty.stdout.strip())}
+
+
+def cmd_manifest(a):
+    """The build's provenance: inputs and tools by hash, every output file by path, size and hash."""
+    if len(a) != 5:
+        raise SystemExit(__doc__)
+    master, exp, stage, data, out = (Path(p) for p in a)
+    monster = Path(common.MONSTER_FILE) if common.MONSTER_FILE else None
+    export = json.loads((exp / "export.json").read_text(encoding="utf-8"))
+    files = []
+    for label, root in (("overlay", stage / "overlay"), ("data", data)):
+        for f in sorted(p for p in root.rglob("*") if p.is_file() and p.resolve() != out.resolve()):
+            files.append({"path": f.relative_to(root).as_posix(), "root": label,
+                          "bytes": f.stat().st_size, "sha256": _sha(f)})
+    man = {"monster": common.NAME, "unit": common.UNIT, "token": common.TOKEN, "donor": common.MONSTER["donor"],
+           "toolkit": _toolkit_commit(), "blender": export.get("blender"),
+           "inputs": {"monster.json": _sha(monster) if monster else None, "master.blend": _sha(master),
+                      "export.json": _sha(exp / "export.json")},
+           "outputs": files}
+    out.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    print("manifest: %d files, toolkit %s%s" % (len(files), (man["toolkit"]["commit"] or "?")[:10],
+                                                  " (dirty)" if man["toolkit"]["dirty"] else ""))
+
+
 def main():
     a = sys.argv[1:]
-    cmds = {"rig": cmd_rig, "hd": cmd_hd, "index": cmd_index, "legacy": cmd_legacy, "check": cmd_check, "sheet": cmd_sheet}
+    cmds = {"rig": cmd_rig, "hd": cmd_hd, "index": cmd_index, "legacy": cmd_legacy, "check": cmd_check, "sheet": cmd_sheet,
+            "manifest": cmd_manifest}
     if not a or a[0] not in cmds:
         raise SystemExit(__doc__)
     cmds[a[0]](a[1:])

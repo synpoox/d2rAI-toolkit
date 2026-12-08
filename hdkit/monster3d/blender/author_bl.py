@@ -279,6 +279,7 @@ def cmd_export(a):
             Pp.append([list(m.translation) for m in loc])
         np.savez(out / ("clip_%s.npz" % act.name), times=ts, quat=np.array(Q), pos=np.array(Pp))
         report["clips"][act.name] = {"frames": [f0, f1], "samples": n}
+    report["blender"] = bpy.app.version_string
     (out / "export.json").write_text(json.dumps(report, indent=1))
     print("export:", json.dumps({k: v for k, v in report.items() if k != "lods"}))
 

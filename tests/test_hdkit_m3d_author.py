@@ -80,6 +80,26 @@ class AuthorTest(unittest.TestCase):
         self.assertTrue(1 <= idx[0, 0] <= 224)
         self.assertAlmostEqual(int(pal[idx[0, 1], 0]), 128, delta=3)
 
+    def test_manifest_hashes_inputs_and_every_output(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            for rel, body in (("master.blend", b"blend"), ("m.json", b"{}"), ("exp/export.json", b'{"blender": "4.5.17"}'),
+                              ("stage/overlay/hd/a.model", b"model"), ("data/global/x.dcc", b"dcc")):
+                (t / rel).parent.mkdir(parents=True, exist_ok=True)
+                (t / rel).write_bytes(body)
+            out = t / "data" / "manifest.json"
+            with mock.patch.object(common, "MONSTER_FILE", str(t / "m.json")):
+                author.cmd_manifest([str(t / "master.blend"), str(t / "exp"), str(t / "stage"), str(t / "data"), str(out)])
+            man = json.loads(out.read_text())
+        sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+        self.assertEqual(man["blender"], "4.5.17")
+        self.assertEqual(man["inputs"]["master.blend"], sha(b"blend"))
+        self.assertEqual(man["inputs"]["monster.json"], sha(b"{}"))
+        self.assertEqual([(f["root"], f["path"], f["sha256"]) for f in man["outputs"]],
+                         [("overlay", "hd/a.model", sha(b"model")), ("data", "global/x.dcc", sha(b"dcc"))])
+        self.assertIn("commit", man["toolkit"])
+
     def test_legacy_writes_cof_and_dcc_that_check_out(self):
         modes = {"NU": {"clip": "neutral", "frames": 3, "speed": 128},
                  "A1": {"clip": "attack1", "frames": 4, "speed": 200, "events": {"2": 1}}}
