@@ -104,6 +104,27 @@ class TexProj(unittest.TestCase):
         self.assertGreater(alb[0, 0, 0], 0.9)
         self.assertLess(alb[0, 0, 1], 0.1)
 
+    def test_overlap_rejects_misregistration_but_not_a_curled_tail(self):
+        from PIL import ImageDraw
+
+        def fig(tail_dx=0, dx=0, scale=1.0):
+            """An A-pose figure (diagonal arms and legs, a tail) 340 px tall, scaled about its feet and shifted."""
+            im = Image.new("L", (300, 400)); d = ImageDraw.Draw(im)
+            T = lambda pts: [(150 + dx + (x - 150) * scale, 360 - (360 - y) * scale) for x, y in pts]   # noqa: E731
+            d.ellipse([T([(135, 20)])[0], T([(165, 60)])[0]], fill=255)                              # head
+            d.polygon(T([(120, 60), (180, 60), (170, 190), (130, 190)]), fill=255)                   # torso
+            d.polygon(T([(120, 62), (180, 62), (255, 170), (235, 180)]), fill=255)                   # arms, out and down
+            d.polygon(T([(120, 62), (180, 62), (45, 170), (65, 180)]), fill=255)
+            d.polygon(T([(130, 185), (150, 185), (110, 358), (80, 358)]), fill=255)                  # legs, apart
+            d.polygon(T([(150, 185), (170, 185), (220, 358), (190, 358)]), fill=255)
+            d.polygon(T([(150, 185), (165, 185), (170 + tail_dx, 300), (160 + tail_dx, 300)]), fill=255)   # tail
+            return np.asarray(im) > 0
+        ref = fig()
+        self.assertGreater(tp.overlap(fig(), ref), 0.99)
+        self.assertGreater(tp.overlap(fig(tail_dx=-10), ref), 0.85)                 # tail curled differently, within tolerance
+        self.assertLess(tp.overlap(fig(dx=17), ref), 0.85)                          # 5 % of the height sideways
+        self.assertLess(tp.overlap(fig(scale=1.10), ref), 0.85)                     # 10 % scale error
+
     def test_depth_test(self):
         big, bt = box((-1, -1, 0), (1, 1, 2))
         small, st = box((-0.3, -1.6, 0.5), (0.3, -1.1, 1.0))      # a block in front of the big box's -y face

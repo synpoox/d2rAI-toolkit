@@ -14,11 +14,11 @@ spec.json (paths relative to the spec's folder):
   {"object": "<LOD0 mesh>", "high": "<HIGH mesh>",
    "views": [{"name": "front", "file": "ref/front.webp", "dir": "front"}, ...],     dir: front|back|left|right (+ "flip")
         "yaw": 35 turns the camera that many degrees about the vertical axis (a three-quarter sheet; the sign is fitted),
-        "crop": [x0, y0, x1, y1] uses that part of the sheet (a close-up; keep some background in the corners) and
+        "crop": [x0, y0, x1, y1] uses that part of the sheet (a close-up; keep some background in the corners; a marks sheet for it must match the cropped size) and
         "part": {"z": [6, 9]} (class box syntax) limits the mesh the camera is fitted to,
         "mark": true is a marks sheet (RGBA, alpha = where a mark is) painted over the result with the camera of "like": "<view>",
    "warp": 0.15,                           per-view too: how far the fitted camera may stretch / lean to match a different pose
-   "min_overlap": 0.85, "overlap_tol": 0.02,   a view whose fitted overlap (the share of both silhouettes within overlap_tol x
+   "min_overlap": 0.85, "overlap_tol": 0.01,   a view whose fitted overlap (the share of both silhouettes within overlap_tol x
         figure height of the other) stays below min_overlap is reported and not projected; the strict IoU is reported too
    "exclude": [{"h": [[0, 9], [160, 180]], "s": [70, 255], "v": [50, 255]}],        OpenCV HSV (h 0-179), optional
    "classes": {"glow": {"hsv": {"h": [[95, 125]], "s": [90, 255], "v": [160, 255]}, "rough": 0.3, "metal": 0},
@@ -86,8 +86,19 @@ def surface_points(verts: np.ndarray, tris: np.ndarray, spacing: float) -> np.nd
     return np.vstack(out)
 
 
+def overlap(a: np.ndarray, b: np.ndarray, tol: float = 0.01) -> float:
+    """Share of both silhouettes (bool masks, same shape; b is the target) that lies within `tol` x b's height of the other.
+    The one overlap metric: texproj gates views with it and qa.py gates concept views with it. A differently curled tail
+    or splayed arm costs little; a shifted or mis-scaled camera costs a lot (1 % tolerance, 5 % offset fails)."""
+    if not a.any() or not b.any():
+        return 0.0
+    it = max(int(round(tol * (np.ptp(np.nonzero(b)[0]) + 1))), 1)
+    near_a, near_b = ndi.binary_dilation(a, iterations=it), ndi.binary_dilation(b, iterations=it)
+    return float(((a & near_b).sum() + (b & near_a).sum()) / (a.sum() + b.sum()))
+
+
 def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray = None, yaw: float = 0.0,
-             yaw_search: float = None, warp: float = 0.0, tol: float = 0.02) -> dict:
+             yaw_search: float = None, warp: float = 0.0, tol: float = 0.01) -> dict:
     """Orthographic camera (ppu, cx, feet[, yaw]) that lays the mesh's silhouette over the sheet's. Several starts (scale
     from the silhouette's height, width and bounding area; offset from its bounding box and its centroid; both signs of
     a given yaw) each run a pattern search on scale and shift (and yaw, within +-yaw_search degrees, default 15 when a
@@ -134,7 +145,8 @@ def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray
                     continue
                 for sgn in (-1, 1):
                     n = c.copy(); n[i] += sgn * step[i]
-                    if (i == 3 and abs(n[3] - c0[3]) > yaw_search) or (i == 4 and abs(n[4] - 1) > warp)                             or (i == 5 and abs(n[5]) > warp):
+                    if (i == 3 and abs(n[3] - c0[3]) > yaw_search) or (i == 4 and abs(n[4] - 1) > warp) \
+                            or (i == 5 and abs(n[5]) > warp):
                         continue
                     s = score(n)
                     if s > sc + 1e-6:
@@ -146,11 +158,9 @@ def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray
     _, r, u = camera(dirname, cam[3]); x, z = pts @ r, pts @ u
     m = _splat(x * cam[4] + z * cam[5], z, cam, mask.shape, k)[:tgt.shape[0], :tgt.shape[1]]
     t = tgt[:m.shape[0], :m.shape[1]]; m = m[:t.shape[0], :t.shape[1]]
-    it = max(int(round(tol * (np.ptp(np.nonzero(t)[0]) + 1))), 1)
-    near_m, near_t = ndi.binary_dilation(m, iterations=it), ndi.binary_dilation(t, iterations=it)
-    overlap = ((m & near_t).sum() + (t & near_m).sum()) / max(m.sum() + t.sum(), 1)
+    ov = overlap(m, t, tol)
     return {"ppu": float(cam[0]), "cx": float(cam[1]), "feet": float(cam[2]), "yaw": float(cam[3]), "aspect": float(cam[4]),
-            "lean": float(cam[5]), "iou": float(best), "overlap": float(overlap)}
+            "lean": float(cam[5]), "iou": float(best), "overlap": ov}
 
 
 def pixels(pts: np.ndarray, dirname: str, cam: dict):
@@ -247,7 +257,7 @@ def _sees(P, N, v, cam, D, mask):
     return px, py, np.clip(-(N @ d), 0, 1) ** 2 * vis, vis
 
 
-def project(prep: dict, views: list, exclude=(), on_view=None, min_overlap=0.85, warp=0.0, tol=0.02):
+def project(prep: dict, views: list, exclude=(), on_view=None, min_overlap=0.85, warp=0.0, tol=0.01):
     """prep: pos (S,S,3), nrm (S,S,3), cov (S,S) bool, verts (n,3), tris (m,3). views: [{name, file, dir, flip?, yaw?, crop?,
     part?, mark?, like?}]. Returns (albedo weighted by visibility, weight sum, per-view report). Texels with weight 0 are
     for the fallback. A view fitted below `min_overlap` is reported ("used": false) and left out; a marks view is painted over."""
@@ -385,7 +395,7 @@ def cmd_project(prep_npz, spec_path, out):
             continue
         prep[k] = prep[k][::-1]                                     # Blender image rows run bottom-up
     proj, ws, rep = project(prep, spec["views"], spec.get("exclude", []), lambda r: print("view", r),
-                           float(spec.get("min_overlap", 0.85)), float(spec.get("warp", 0.0)), float(spec.get("overlap_tol", 0.02)))
+                           float(spec.get("min_overlap", 0.85)), float(spec.get("warp", 0.0)), float(spec.get("overlap_tol", 0.01)))
     cov = prep["cov"].astype(bool)
     alb = blend_fallback(proj, ws, cov)
     masks = class_masks(spec, alb, prep["pos"], cov, prep.get("thick"))

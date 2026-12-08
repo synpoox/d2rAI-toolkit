@@ -18,6 +18,7 @@ look   renders the master (EEVEE, flat light) for the colour match against the c
 LOD0 is the mesh in collection LOD0 (or --object), HIGH the mesh in collection HIGH (or --high).
 """
 import sys
+import time
 from pathlib import Path
 
 import bpy
@@ -131,12 +132,15 @@ def cmd_prep(out):
     height = float(np.ptp(verts[:, 2])); cap = 0.1 * height
     bvh = BVHTree.FromPolygons([tuple(v) for v in verts.tolist()], [tuple(t) for t in tris.tolist()])
     thick = np.full(cov.shape, cap, np.float32)
-    P, Nn = maps["pos"], maps["nrm"]
-    for y, x in zip(*np.nonzero(cov)):
-        n = Vector(Nn[y, x]).normalized()
-        hit = bvh.ray_cast(Vector(P[y, x]) - n * (1e-4 * height), -n, cap)
+    t0 = time.time()
+    ys, xs = np.nonzero(cov)
+    P, Nn = maps["pos"][ys, xs].tolist(), (maps["nrm"][ys, xs] / np.linalg.norm(maps["nrm"][ys, xs], axis=1, keepdims=True)).tolist()
+    off = 1e-4 * height
+    for i, (p, n) in enumerate(zip(P, Nn)):                  # one ray per texel (the BVH is native; the loop is the cost)
+        hit = bvh.ray_cast((p[0] - n[0] * off, p[1] - n[1] * off, p[2] - n[2] * off), (-n[0], -n[1], -n[2]), cap)
         if hit[0] is not None:
-            thick[y, x] = hit[3]
+            thick[ys[i], xs[i]] = hit[3]
+    print("thickness bake %.1f s for %d texels" % (time.time() - t0, len(P)))
     np.savez_compressed(out, pos=maps["pos"], nrm=maps["nrm"], cov=cov, verts=verts, tris=tris, thick=thick)
     print("PREP", out, int(cov.sum()), "texels", len(tris), "tris")
 
