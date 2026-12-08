@@ -1,0 +1,189 @@
+"""The monster-author runner's phases after `refine`, as glue over the merged tools (no pipeline logic of their own):
+
+  image3d    gen.generate_mesh (after gen.crop.crop_rgba when a box is given) per entry of <work>/image3d.json
+  rig        `author rig` (donor rig.json), author_bl.py rig, rig_bl.py on refine's mesh.npz (with monster.json `absent` as --absent) -> rig/fit.blend
+  texture    rig/fit.blend + refine's UVs (texture_bl.py uv) -> texproj texture with <work>/texture.json -> texture/master.blend
+  clips      texture/master.blend -> clips_bl.py clips -> <work>/master.blend (the master every later step reads)
+  export     author_bl.py export and render, `author hd` and `author legacy` -> export/, stage/overlay, render/, data/
+  integrate  stage/overlay and data/ copied into the project's data folder, the unit in its hd/character/monsters.json,
+             `author index` on its hd/model_lod_desc.bin, `author manifest` -> manifest.json; gated by `author check`
+
+Each phase writes its own files (a later phase copies a .blend before changing it), so the runner's hashes skip a phase
+whose inputs are unchanged. A failing tool raises RuntimeError; the runner stops with a line naming the phase.
+
+<work>/image3d.json: {"meshes": [{"image": "concept/front.png", "out": "image3d/body.glb", "box": [x0, y0, x1, y1],
+  "seed": 42, "quality": "high", "thr": 28, "blue_glow": false}]}: without "box" the image must already be RGBA.
+<work>/texture.json: the texproj spec (texproj.py docstring), paths relative to the work folder.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+BL = Path(__file__).with_name("blender")
+
+
+def _sh(cmd: list, ok=(0,)) -> subprocess.CompletedProcess:
+    from assetkit.monster3d import common
+    cmd = [str(c) for c in cmd]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=common.child_env())
+    if r.returncode not in ok:
+        raise RuntimeError("exit %d from %s\n%s" % (r.returncode, " ".join(cmd), ((r.stderr or "") + (r.stdout or ""))[-1500:]))
+    return r
+
+
+def _blender(blend, script: str, *args, ok=(0,)):
+    from assetkit.monster3d import common
+    head = [common.BLENDER, "-b", "--factory-startup"] if blend is None else [common.BLENDER, "-b", blend]
+    return _sh([*head, "-noaudio", "--python-exit-code", "1", "--python", BL / script, "--", *args], ok)  # a traceback fails
+
+
+def _author(w, cmd: str, *args):
+    return _sh([sys.executable, "-m", "assetkit.monster3d", "author", cmd, "--monster", w.dir / "monster.json", *args])
+
+
+def _json(path: Path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _files(w, *dirs) -> list:
+    return [p.relative_to(w.dir).as_posix() for d in dirs for p in sorted((w.dir / d).rglob("*")) if p.is_file()]
+
+
+# ---- image3d ------------------------------------------------------------------------------------------------------
+
+def image3d_inputs(w) -> list:
+    return [w.dir / "image3d.json", *(w.dir / m["image"] for m in _json(w.dir / "image3d.json")["meshes"])]
+
+
+def image3d_run(w) -> list:
+    from assetkit.monster3d import gen
+    outs = []
+    for m in _json(w.dir / "image3d.json")["meshes"]:
+        src, out = w.dir / m["image"], w.dir / m["out"]
+        if m.get("box"):
+            from assetkit.monster3d.gen.crop import crop_rgba
+            src = crop_rgba(src, m["box"], out.with_name(out.stem + "_rgba.png"), m.get("thr", 28.0), m.get("blue_glow", False))
+            outs.append(Path(src).relative_to(w.dir).as_posix())
+        gen.generate_mesh(src, m.get("seed", 42), m.get("quality", "high"), out)
+        outs.append(out.relative_to(w.dir).as_posix())
+    return outs
+
+
+# ---- rig ----------------------------------------------------------------------------------------------------------
+
+def rig_inputs(w) -> list:
+    return [w.dir / "monster.json", w.dir / "mesh.npz"]
+
+
+def rig_run(w) -> list:
+    d = w.dir / "rig"
+    d.mkdir(exist_ok=True)
+    (d / "gate.json").unlink(missing_ok=True)
+    _author(w, "rig", d / "rig.json")
+    _blender(None, "author_bl.py", "rig", d / "rig.json", d / "rig.blend")
+    absent = _json(w.dir / "monster.json").get("absent")      # spec's anatomy (#507): chain roles the fit leaves at rest
+    _blender(d / "rig.blend", "rig_bl.py", d / "rig.json", w.dir / "mesh.npz", d,
+             *(["--absent", ",".join(absent)] if absent else []), ok=(0, 1))   # exit 1 = gate failed
+    if not (d / "gate.json").is_file():
+        raise RuntimeError("rig_bl.py wrote no gate.json")
+    return ["rig/" + n for n in ("rig.json", "fit.blend", "classification.json", "landmarks.json", "joints.json", "gate.json")]
+
+
+def rig_gate(w):
+    g = _json(w.dir / "rig" / "gate.json")
+    if g.get("pass"):
+        return None
+    return "rig gate: %s (see rig/overlay.png)" % (g.get("error") or ", ".join(
+        "%s %s" % (k, g[k]) for k in ("joints_outside", "snaps") if g.get(k)) or "failed")
+
+
+# ---- texture ------------------------------------------------------------------------------------------------------
+
+def texture_inputs(w) -> list:
+    views = [w.dir / v["file"] for v in _json(w.dir / "texture.json")["views"]]
+    return [w.dir / "texture.json", *views, w.dir / "rig" / "fit.blend", w.dir / "refine" / "body.npz"]
+
+
+def texture_run(w) -> list:
+    from assetkit.monster3d import texproj
+    d = w.dir / "texture"
+    d.mkdir(exist_ok=True)
+    master = d / "master.blend"
+    shutil.copyfile(w.dir / "rig" / "fit.blend", master)
+    _blender(master, "texture_bl.py", "uv", w.dir / "refine" / "body.npz")
+    try:
+        texproj.main(["texture", str(master), str(w.dir / "texture.json"), str(d)])
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError("texproj: Blender failed (exit %d)" % e.returncode) from e
+    return ["texture/master.blend", "texture/albedo.png", "texture/texture.json"]
+
+
+def texture_gate(w):
+    bad = ["view %s overlap %.2f < %.2f" % (r["view"], r.get("overlap", 0), r.get("min_overlap", 0))
+           for r in _json(w.dir / "texture" / "texture.json")["views"] if not r.get("used")]
+    return "texture: %s, not projected" % "; ".join(bad) if bad else None
+
+
+# ---- clips --------------------------------------------------------------------------------------------------------
+
+def clips_inputs(w) -> list:
+    return [w.dir / "monster.json", w.dir / "texture" / "master.blend", w.dir / "rig" / "classification.json",
+            w.dir / "rig" / "landmarks.json"]
+
+
+def clips_run(w) -> list:
+    (w.dir / "clips").mkdir(exist_ok=True)
+    shutil.copyfile(w.dir / "texture" / "master.blend", w.dir / "master.blend")
+    _blender(w.dir / "master.blend", "clips_bl.py", "clips", w.dir / "monster.json",
+             w.dir / "rig" / "classification.json", "--report", w.dir / "clips" / "report.json",
+             "--landmarks", w.dir / "rig" / "landmarks.json")
+    return ["master.blend", "clips/report.json"]
+
+
+# ---- export -------------------------------------------------------------------------------------------------------
+
+def export_inputs(w) -> list:
+    return [w.dir / "monster.json", w.dir / "master.blend"]
+
+
+def export_run(w) -> list:
+    for n in ("export", "stage", "render", "data"):
+        shutil.rmtree(w.dir / n, ignore_errors=True)       # phase-owned folders: no stale file reaches qa or the project
+    m, mj = w.dir / "master.blend", w.dir / "monster.json"
+    _blender(m, "author_bl.py", "export", w.dir / "export")
+    _author(w, "hd", w.dir / "export", w.dir / "stage")
+    _blender(m, "author_bl.py", "render", mj, w.dir / "render")
+    _author(w, "legacy", w.dir / "render", w.dir / "data")
+    return ["export/export.json", *_files(w, "stage/overlay", "data")]
+
+
+# ---- integrate ----------------------------------------------------------------------------------------------------
+
+def integrate_inputs(w) -> list:
+    return [w.dir / "monster.json", w.dir / "master.blend", w.dir / "export" / "export.json",
+            *(w.dir / f for f in _files(w, "stage/overlay", "data"))]
+
+
+def integrate_run(w) -> list:
+    from assetkit.monster3d import run as R
+    dest = R.project_data(R._project(w))
+    idx, table = dest / "hd" / "model_lod_desc.bin", dest / "hd" / "character" / "monsters.json"
+    for f in (idx, table):
+        if not f.is_file():
+            raise RuntimeError("the project has no %s (build the mod once, then run again)" % f)
+    for src in (w.dir / "stage" / "overlay", w.dir / "data"):
+        for sub in (p for p in src.iterdir() if p.is_dir()):      # folders only: data/legacy_*.json is a build note
+            shutil.copytree(sub, dest / sub.name, dirs_exist_ok=True)
+    m = _json(w.dir / "monster.json")
+    mid = next(iter(R.table_row(dest / "global" / "excel" / "monstats.txt", m["name"]).values()))   # the exact Id
+    t = _json(table)
+    t[mid] = m["unit"]
+    table.write_text(json.dumps(t, indent=4), encoding="utf-8")
+    _author(w, "index", w.dir / "stage", idx)
+    _author(w, "manifest", w.dir / "master.blend", w.dir / "export", w.dir / "stage", w.dir / "data",
+            w.dir / "manifest.json")
+    return ["manifest.json", str(idx), str(table)]

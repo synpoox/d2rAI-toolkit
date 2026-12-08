@@ -4,6 +4,10 @@ projected maps put back into it.
   blender -b <master.blend> -noaudio --python texture_bl.py -- prep  <prep.npz> [--size 2048] [--object NAME]
   blender -b <master.blend> -noaudio --python texture_bl.py -- apply <dir with albedo.png, roughness.png, metal.png> [--size 2048] [--object NAME] [--high NAME]
   blender -b <master.blend> -noaudio --python texture_bl.py -- look  <look.png> [--object NAME] [--dirs front:0:1,back:0:-1,...]
+  blender -b <master.blend> -noaudio --python texture_bl.py -- uv    <body.npz> [--object NAME]
+
+uv     puts refine's UVs (body.npz `uv`, per face corner in face order) on LOD0, which must hold the same faces (rig_bl.py's
+       skinned mesh.npz), adds a material when it has none, and saves the master: what prep and apply need.
 
 prep   writes pos, nrm, cov (the rest-pose surface position and normal of every texel of LOD0's UVs, baked with Cycles)
        and verts, tris (LOD0 in rest pose) for the numpy depth test, and thick: how far an inward ray from each texel
@@ -239,4 +243,16 @@ def cmd_look(out):
         print("LOOK", path)       # not saved: the master keeps its Principled material
 
 
-{"prep": cmd_prep, "apply": cmd_apply, "look": cmd_look}[A[0]](A[1])
+def cmd_uv(npz):
+    uv = np.load(npz)["uv"].reshape(-1, 2).astype(np.float32)
+    me = lo.data
+    if len(me.loops) != len(uv):
+        raise SystemExit("uv: %s has %d face corners, %s %d" % (lo.name, len(me.loops), npz, len(uv)))
+    (me.uv_layers.active or me.uv_layers.new(name="UVMap")).data.foreach_set("uv", uv.ravel())
+    if not me.materials:
+        mat = bpy.data.materials.new("body"); mat.use_nodes = True; me.materials.append(mat)
+    bpy.ops.wm.save_mainfile()
+    print("UV", lo.name, len(uv), "corners")
+
+
+{"prep": cmd_prep, "apply": cmd_apply, "look": cmd_look, "uv": cmd_uv}[A[0]](A[1])
