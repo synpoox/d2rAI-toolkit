@@ -1,0 +1,100 @@
+# Authored monster: one Blender master to HD and Legacy art
+
+This guide makes an original monster for both of D2R's renderers from one Blender file: the native HD unit (models,
+textures, clips, state machine) and the classic (Legacy) DCC/COF sprites. Nothing is fitted to or traced from an old
+sprite; the existing monster sets only the technical contract (modes, frame counts, speeds, events, directions). For the
+route that rebuilds a monster from its classic sprite, see [monster-sprite-to-3d.md](monster-sprite-to-3d.md).
+
+> This repository stores no Blizzard or mod art. The donor skeleton and clips are read from your own game copy (CASC
+> cache or extract). Masters, renders and the generated files belong in your work folder or project, not in this repo.
+
+## What you need
+
+- Blender 4.5 LTS (headless is enough), `HDKIT_CONFIG` pointing at an `hdkit.toml` whose `[monster3d]` names the work
+  folder and the D2R data (an extract, or the CASC cache folder `hdkit.view` fills).
+- The monster's runtime contract from its tables: `monstats` (code, AI, skills and their modes), `monstats2` (base
+  weapon class, directions, modes used) and its COF timing (frames, speed, events per mode). Keep the frame counts and
+  speeds: then `animdata.d2` and every gameplay timing stay as they are.
+- A donor: a vanilla HD monster whose skeleton suits the body (`megademon1` for a winged demon biped). The donor's clip
+  slots and state machine are reused; its art is not.
+
+## The monster config
+
+`monster.json` (keys of [monster-sprite-to-3d.md section 21](monster-sprite-to-3d.md#21-the-monster-config) plus three):
+
+```json
+{
+ "name": "mymonster", "unit": "my_unit", "folder": "hd/character/enemy/my_unit", "donor": "megademon1",
+ "token": "xx", "body_material": "megademon_body1", "scale": 0.9,
+ "modes": {
+  "NU": {"clip": "neutral", "frames": 8, "speed": 168},
+  "A1": {"clip": "attack1", "frames": 14, "speed": 200, "events": {"7": 1}},
+  "DD": {"clip": "dead", "frames": 1, "speed": 256}
+ },
+ "aliases": {"walk2": "walk", "run": "walk", "knockback": "gethit", "sequence": "neutral"},
+ "legacy": {"comp": "tr", "style": "lit", "wclass": "hth", "dirs": 8, "canvas": [240, 200], "anchor": [120, 165],
+            "palette": "act1"}
+}
+```
+
+- `modes`: per classic mode the Blender action (named like the donor clip slot it fills), the classic frame count, the
+  COF speed and the COF frame events (1 attack, 2 missile, 3 sound, 4 skill). A mode lasts `frames / (25 x speed / 256)`
+  seconds in both renderers.
+- `aliases`: donor clip slots filled with another action. A slot named nowhere gets `neutral` held still.
+- `legacy`: the classic output: component, style, weapon class, directions, the render canvas and the anchor pixel (the
+  ground point), the act palette. Optional `alpha` (cut, default 0.5) and `light`.
+- `body_material`: the donor material whose mesh is replaced (default: the largest mesh). `scale`: game units per
+  Blender unit.
+
+## The steps
+
+Run from the toolkit root with `PYTHONPATH=.` and `HDKIT_CONFIG` set. `BL` is the Blender executable; the Blender script
+is `hdkit/monster3d/blender/author_bl.py`.
+
+| Step | Command | Output |
+|-|-|-|
+| 1 donor rig | `python -m hdkit.monster3d author rig --monster m.json rig.json` | the donor's bones and bind matrices |
+| 2 rig in Blender | `BL -b --factory-startup -noaudio --python author_bl.py -- rig rig.json rig.blend` | armature `rig`, collections `LOD0`..`LOD4` |
+| 3 model | your own work in `rig.blend` (or a script, see the example) | `master.blend`: mesh, weights, maps, one action per clip |
+| 4 export | `BL -b master.blend -noaudio --python author_bl.py -- export export/` | LOD meshes, bind, clips, maps |
+| 5 HD unit | `python -m hdkit.monster3d author hd --monster m.json export/ stage/` | `stage/overlay`: models, textures, clips, skeleton, unit JSON |
+| 6 model index | `python -m hdkit.monster3d author index --monster m.json stage/ <mod>/data/hd/model_lod_desc.bin` | the new model path's LOD records |
+| 7 classic frames | `BL -b master.blend -noaudio --python author_bl.py -- render m.json render/ [--ss 2]` | `render/<MODE>/d<dir>_f<frame>.png` |
+| 8 classic files | `python -m hdkit.monster3d author legacy --monster m.json render/ data/` | DCC per mode, COF per mode, palshift.dat |
+| 9 cross-check | `python -m hdkit.monster3d author check --monster m.json stage/ data/` | clip lengths vs COF, events, directions, boxes |
+| 10 compare | `python -m hdkit.monster3d author sheet --monster m.json stage/ data/ sheet.png` | HD row above Legacy row per mode, classic direction order |
+
+Then copy `stage/overlay` and `data/` into the mod, point the monster's HD entry at the new unit (`monsters.json`
+`"<Id>": "<unit>"`; keys are case-sensitive) and check every mode in game.
+
+[examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
+capsule biped on the `megademon1` profile with keyed clips for every mode. It proves the route before any real art.
+
+## The master in Blender
+
+- Bones keep the donor's names and parents. Their D2R bind is stored per bone as `d2r_offset`, so you may move bones in
+  edit mode to change proportions: `author hd` writes the moved bind into the unit's own skeleton. Binds must stay
+  rigid (no scale or shear).
+- Meshes in `LOD0`..`LOD4`, skinned by vertex groups named after bones (4 weights kept per vertex). A missing lower LOD
+  is decimated from LOD0. One material: image textures on Base Color, optional Normal Map and Roughness.
+- One action per clip, its frame range stretched over the mode's length. Put a strike or cast at the event frame:
+  frame `e` of `n` is at `e / n` of the action.
+- Axes: D2R is y-up facing +z; Blender is z-up facing -y.
+
+## Classic output facts
+
+- Camera: orthographic, 30 degrees down, 11.314 classic pixels per world unit (a sub-tile is 2 units, 32 px across its
+  diagonal).
+- Directions in D2's order: 0 SW, 1 NW, 2 NE, 3 SE, 4 S, 5 W, 6 N, 7 E. `hdkit.view` facing `k` (0 = screen bottom,
+  clockwise) shows classic direction `VIEW_KEY[k]` in `author.py`.
+- Colours: palette indices 1..224 only (the same in every act palette; 0 is transparent), nearest in CIELAB. A DCC cell
+  holds at most 4 codes, so busy 4x4 cells are reduced to their best 4 colours.
+- The encoder skips cells that did not change since the last frame (the equal-cell stream) and writes every other cell
+  whole. A direction whose streams pass the format's 20-bit size limit fails with an error: use fewer or smaller frames.
+- Click-targeting uses the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
+
+## Limits today
+
+- One mesh material. No effect authoring: whatever effects the donor's unit files reference are not changed.
+- Donor clip slots only: a mode needs a clip slot the donor's state machine already has.
+- A generated DCC can trip the public-content scan with byte runs that look like addresses; allow-list its path.
