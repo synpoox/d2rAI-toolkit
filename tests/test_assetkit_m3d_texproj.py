@@ -1,0 +1,108 @@
+"""assetkit.monster3d.texproj on a synthetic cube: camera auto-alignment, the z-buffer depth test, the per-texel projection
+and the paint-out. Numpy only; no game files, no Blender."""
+import sys
+import unittest
+from pathlib import Path
+
+try:
+    import numpy as np, scipy  # noqa: E401,F401
+    from PIL import Image  # noqa: F401
+    import skimage  # noqa: F401
+except ImportError as _e:
+    raise unittest.SkipTest("texproj needs numpy, Pillow, scipy, scikit-image: %s" % _e)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from assetkit.monster3d import texproj as tp  # noqa: E402
+
+
+def box(lo, hi):
+    """Vertices and triangles of an axis-aligned box."""
+    x0, y0, z0 = lo
+    x1, y1, z1 = hi
+    v = np.array([[x, y, z] for z in (z0, z1) for y in (y0, y1) for x in (x0, x1)], float)
+    f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return v, np.array([t for q in f for t in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))])
+
+
+def render_mask(verts, tris, dirname, cam, shape):
+    return np.isfinite(tp.zbuffer(verts, tris, dirname, cam, shape))
+
+
+class TexProj(unittest.TestCase):
+    def test_fit_recovers_camera(self):
+        v, t = box((-1, -0.5, 0), (1, 0.5, 3))            # 2 wide, 1 deep, 3 tall
+        want = {"ppu": 80.0, "cx": 150.0, "feet": 290.0}
+        m = render_mask(v, t, "front", want, (300, 300))
+        got = tp.fit_view(v, m, "front", t)
+        self.assertAlmostEqual(got["ppu"], want["ppu"], delta=1.5)
+        self.assertAlmostEqual(got["cx"], want["cx"], delta=2)
+        self.assertAlmostEqual(got["feet"], want["feet"], delta=2)
+        self.assertGreater(got["iou"], 0.9)
+
+    def test_fit_side_view_ignores_inset(self):
+        v, t = box((-1, -0.5, 0), (1, 0.5, 3))
+        cam = {"ppu": 60.0, "cx": 120.0, "feet": 250.0}
+        m = render_mask(v, t, "left", cam, (300, 300))
+        m[5:30, 200:230] = True                            # a stray inset on the sheet
+        im = np.where(m[..., None], 200, 40).astype(np.uint8).repeat(3, 2)
+        got = tp.fit_view(v, tp.sheet_mask(im), "left", t)
+        self.assertAlmostEqual(got["ppu"], 60.0, delta=1.5)
+        self.assertAlmostEqual(got["cx"], 120.0, delta=2)
+
+    def test_depth_test(self):
+        big, bt = box((-1, -1, 0), (1, 1, 2))
+        small, st = box((-0.3, -1.6, 0.5), (0.3, -1.1, 1.0))      # a block in front of the big box's -y face
+        verts = np.vstack([big, small])
+        tris = np.vstack([bt, st + len(big)])
+        cam = {"ppu": 50.0, "cx": 100.0, "feet": 150.0}
+        D = tp.zbuffer(verts, tris, "front", cam, (160, 200))
+        x, y, z = tp.pixels(np.array([[0.0, -1.0, 0.75], [0.0, -1.6, 0.75], [0.7, -1.0, 0.75]]), "front", cam)
+        ix, iy = np.round(x).astype(int), np.round(y).astype(int)
+        self.assertLess(D[iy[0], ix[0]], z[0] - 0.4)              # the big face behind the block is hidden by it
+        self.assertAlmostEqual(float(D[iy[1], ix[1]]), float(z[1]), delta=0.03)   # the block's own face is the front
+        self.assertAlmostEqual(float(D[iy[2], ix[2]]), float(z[2]), delta=0.03)   # unoccluded big face is visible
+
+    def test_projection_picks_the_seeing_view(self):
+        v, t = box((-1, -1, 0), (1, 1, 2))
+        cam = {"ppu": 50.0, "cx": 100.0, "feet": 150.0}
+        cols = {"front": (255, 0, 0), "back": (0, 255, 0)}
+        views = []
+        for name in ("front", "back"):
+            m = render_mask(v, t, name, cam, (160, 200))
+            im = np.full((160, 200, 3), 30, np.uint8)
+            im[m] = cols[name]
+            views.append({"name": name, "dir": name, "image": (im, m)})
+        pos = np.array([[[0, -1, 1], [0, 1, 1], [0, 0, 2]]], float)     # -y face, +y face, top (neither view sees it)
+        nrm = np.array([[[0, -1, 0], [0, 1, 0], [0, 0, 1]]], float)
+        alb, ws, _ = tp.project({"pos": pos, "nrm": nrm, "cov": np.ones((1, 3), bool), "verts": v, "tris": t}, views)
+        self.assertGreater(ws[0, 0], 0.5)
+        self.assertGreater(ws[0, 1], 0.5)
+        self.assertLess(ws[0, 2], 0.02)
+        # the front view looks along +y and sees the -y face (red); the back view sees the +y face (green)
+        self.assertGreater(alb[0, 0, 0], 0.9)
+        self.assertLess(alb[0, 0, 1], 0.1)
+        self.assertGreater(alb[0, 1, 1], 0.9)
+        self.assertLess(alb[0, 1, 0], 0.1)
+
+    def test_paint_out_and_classes(self):
+        im = np.full((40, 40, 3), (40, 60, 160), np.uint8)
+        im[10:14, 10:14] = (230, 20, 20)                         # a red mark on blue
+        out = tp.paint_out(im, [{"h": [[0, 9], [160, 179]], "s": [70, 255], "v": [50, 255]}])
+        self.assertLess(abs(int(out[12, 12, 0]) - 40), 25)
+        self.assertEqual(tuple(out[30, 30]), (40, 60, 160))
+        alb = np.zeros((2, 2, 3), np.float32)
+        alb[0] = (0.2, 0.2, 0.9)
+        alb[1] = (0.9, 0.2, 0.2)
+        pos = np.zeros((2, 2, 3))
+        pos[:, 1, 2] = 9
+        spec = {"rough": 0.6, "classes": {"glow": {"hsv": {"h": [[100, 130]], "s": [90, 255], "v": [160, 255]},
+                                                    "box": {"z": [-1, 5]}, "rough": 0.3}}}
+        m = tp.class_masks(spec, alb, pos, np.ones((2, 2), bool))["glow"]
+        self.assertGreater(m[0, 0], m[1, 0])                     # blue, and low
+        self.assertGreater(m[0, 0], m[0, 1])
+        rough, _ = tp.rough_metal(spec, {"glow": np.ones((2, 2), np.float32)}, (2, 2))
+        self.assertAlmostEqual(float(rough[0, 0]), 0.3, places=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
