@@ -63,6 +63,7 @@ is `hdkit/monster3d/blender/author_bl.py`.
 | 8 classic files | `python -m hdkit.monster3d author legacy --monster m.json render/ data/` | DCC per mode, COF per mode, palshift.dat |
 | 9 cross-check | `python -m hdkit.monster3d author check --monster m.json stage/ data/` | clip lengths vs COF, events, directions, boxes |
 | 10 compare | `python -m hdkit.monster3d author sheet --monster m.json stage/ data/ sheet.png` | HD row above Legacy row per mode, classic direction order |
+| 11 provenance | `python -m hdkit.monster3d author manifest --monster m.json master.blend export/ stage/ data/ manifest.json` | toolkit commit, Blender version, input hashes, every output file's size and sha256 |
 
 Then copy `stage/overlay` and `data/` into the mod, point the monster's HD entry at the new unit (`monsters.json`
 `"<Id>": "<unit>"`; keys are case-sensitive) and check every mode in game.
