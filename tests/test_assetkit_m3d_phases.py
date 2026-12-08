@@ -24,14 +24,14 @@ class Wiring(unittest.TestCase):
         for n in ("image3d", "rig", "texture", "clips", "export", "integrate"):
             self.assertEqual(getattr(by[n].run, "__module__", ""), "assetkit.monster3d.phases", n)
         self.assertEqual((by["refine"].owner, by["export"].owner), ("image3d", "clips"))   # gate failures retry these
-        self.assertEqual((by["rig"].owner, by["texture"].owner), ("refine", "refine"))
+        self.assertEqual((by["rig"].owner, by["texture"].owner), (None, None))     # these gates stop
         run.check_phases()
 
     def test_image3d_inputs_hold_the_provider_settings(self):
         with tempfile.TemporaryDirectory() as t:
             w = run.Work(Path(t))
             (w.dir / "image3d.json").write_text('{"meshes": []}')
-            with mock.patch.object(gen, "settings", return_value={"mesh": "triposg", "triposg_repo": "a", "codex_timeout": 1}):
+            with mock.patch.object(gen, "settings", return_value={"mesh": "triposg", "triposg_repo": "a", "codex_timeout": 1, "image": "x"}):
                 phases.image3d_inputs(w)
                 a = run.sha(w.dir / "image3d.gen.json")
             with mock.patch.object(gen, "settings", return_value={"mesh": "triposg", "triposg_repo": "b", "codex_timeout": 2}):
@@ -39,6 +39,21 @@ class Wiring(unittest.TestCase):
                 b = run.sha(w.dir / "image3d.gen.json")
             self.assertNotEqual(a, b)
             self.assertNotIn("codex_timeout", (w.dir / "image3d.gen.json").read_text())
+            self.assertNotIn('"image"', (w.dir / "image3d.gen.json").read_text())
+
+    def test_retry_round_changes_the_seed_and_is_recorded(self):
+        with tempfile.TemporaryDirectory() as t:
+            w = run.Work(Path(t))
+            (w.dir / "in.png").write_bytes(b"a")
+            (w.dir / "image3d.json").write_text('{"meshes": [{"image": "in.png", "out": "image3d/b.glb", "seed": 5}]}')
+            seen = []
+            for rnd in (0, 2):
+                w.round = rnd
+                with mock.patch.object(gen, "generate_mesh", lambda src, seed, q, out: seen.append(seed)):
+                    outs = phases.image3d_run(w)
+                self.assertEqual(json.loads((w.dir / "image3d/seeds.json").read_text()), {"image3d/b.glb": seen[-1]})
+            self.assertEqual(seen, [5, 7])
+            self.assertIn("image3d/seeds.json", outs)
 
     def test_inputs_are_the_files_read(self):
         with tempfile.TemporaryDirectory() as t:
@@ -86,7 +101,7 @@ class Runs(unittest.TestCase):
             run.run(self.w)
         self.assertEqual(len(self.calls), 2)
         st = json.loads((self.w / "state.json").read_text())
-        self.assertEqual(list(st["image3d"]["outputs"]), ["image3d/body.glb"])
+        self.assertEqual(list(st["image3d"]["outputs"]), ["image3d/body.glb", "image3d/seeds.json"])
 
     def test_tool_failure_stops_naming_the_phase(self):
         def boom(*a):
@@ -110,7 +125,7 @@ class Gates(unittest.TestCase):
             (w.dir / "texture").mkdir()
             rep = {"views": [{"view": "front", "used": True}, {"view": "back", "used": False, "overlap": 0.6, "min_overlap": 0.85}]}
             (w.dir / "texture" / "texture.json").write_text(json.dumps(rep))
-            self.assertEqual(phases.texture_gate(w), "texture: view back overlap 0.60 < 0.85, not projected")
+            self.assertTrue(phases.texture_gate(w).startswith("texture: view back overlap 0.60 < 0.85, not projected"))
 
 
 class RigArgs(unittest.TestCase):

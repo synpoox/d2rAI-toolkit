@@ -189,12 +189,12 @@ def spec_inputs(w: Work) -> list:
 
 from assetkit.monster3d import phases as _ph, refine as _refine   # noqa: E402
 
-# retry owners: rig fits refine's mesh; texture overlap compares the (approved) views with that mesh, so both retry refine
+# rig and texture gates have no retry owner: they STOP, naming the file the author edits
 # rig comes before texture: the rig fit makes the master (armature + LOD0) the projection textures
 _REAL = {"image3d": Phase("image3d", _ph.image3d_inputs, _ph.image3d_run),
          "refine": Phase("refine", _refine.inputs, _refine.run, _refine.gate),
-         "rig": Phase("rig", _ph.rig_inputs, _ph.rig_run, _ph.rig_gate, "refine"),
-         "texture": Phase("texture", _ph.texture_inputs, _ph.texture_run, _ph.texture_gate, "refine"),
+         "rig": Phase("rig", _ph.rig_inputs, _ph.rig_run, _ph.rig_gate),
+         "texture": Phase("texture", _ph.texture_inputs, _ph.texture_run, _ph.texture_gate),
          "clips": Phase("clips", _ph.clips_inputs, _ph.clips_run),
          "export": Phase("export", _ph.export_inputs, _ph.export_run),
          "integrate": Phase("integrate", _ph.integrate_inputs, _ph.integrate_run)}
@@ -254,6 +254,7 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
     max_rounds, rounds, own = int(w.cfg.get("max_rounds", 3)), 0, None
     names = list(by_name)
     while True:
+        w.round = rounds                    # image3d adds it to its seed, so a retry makes a different mesh
         if rounds and own:                  # the owner and every phase after it, so p sees new inputs
             chain = names[names.index(own):names.index(p.name)]
             for n in chain:

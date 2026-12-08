@@ -55,13 +55,13 @@ def _files(w, *dirs) -> list:
 
 # ---- image3d ------------------------------------------------------------------------------------------------------
 
-GEN_KEYS = ("mesh", "image", "triposg", "files_dir")     # provider settings (prefixes) that change what image3d makes
+GEN_KEYS = ("mesh", "triposg_python", "triposg_repo", "triposg_weights")     # the settings that pick and run the mesh provider
 
 
 def image3d_inputs(w) -> list:
     from assetkit.monster3d import gen
     f = w.dir / "image3d.gen.json"      # a file, so the runner's hashes see the provider settings change
-    s = json.dumps({k: v for k, v in sorted(gen.settings().items()) if k.startswith(GEN_KEYS)}, indent=1)
+    s = json.dumps({k: v for k, v in sorted(gen.settings().items()) if k in GEN_KEYS}, indent=1)
     if not f.is_file() or f.read_text(encoding="utf-8") != s:
         f.write_text(s, encoding="utf-8")
     return [w.dir / "image3d.json", f, *(w.dir / m["image"] for m in _json(w.dir / "image3d.json")["meshes"])]
@@ -69,16 +69,20 @@ def image3d_inputs(w) -> list:
 
 def image3d_run(w) -> list:
     from assetkit.monster3d import gen
-    outs = []
+    outs, seeds = [], {}
     for m in _json(w.dir / "image3d.json")["meshes"]:
         src, out = w.dir / m["image"], w.dir / m["out"]
         if m.get("box"):
             from assetkit.monster3d.gen.crop import crop_rgba
             src = crop_rgba(src, m["box"], out.with_name(out.stem + "_rgba.png"), m.get("thr", 28.0), m.get("blue_glow", False))
             outs.append(Path(src).relative_to(w.dir).as_posix())
-        gen.generate_mesh(src, m.get("seed", 42), m.get("quality", "high"), out)
+        seed = int(m.get("seed", 42)) + getattr(w, "round", 0)      # a retry (refine's mesh gate) makes a different mesh
+        gen.generate_mesh(src, seed, m.get("quality", "high"), out)
         outs.append(out.relative_to(w.dir).as_posix())
-    return outs
+        seeds[m["out"]] = seed
+    (w.dir / "image3d").mkdir(exist_ok=True)
+    (w.dir / "image3d" / "seeds.json").write_text(json.dumps(seeds, indent=1), encoding="utf-8")    # provenance
+    return [*outs, "image3d/seeds.json"]
 
 
 # ---- rig ----------------------------------------------------------------------------------------------------------
@@ -105,8 +109,9 @@ def rig_gate(w):
     g = _json(w.dir / "rig" / "gate.json")
     if g.get("pass"):
         return None
-    return "rig gate: %s (see rig/overlay.png)" % (g.get("error") or ", ".join(
-        "%s %s" % (k, g[k]) for k in ("joints_outside", "snaps") if g.get(k)) or "failed")
+    why = g.get("error") or ", ".join("%s %s" % (k, g[k]) for k in ("joints_outside", "snaps") if g.get(k)) or "failed"
+    return ("rig gate: %s (see rig/overlay.png); edit refine.json (the mesh), monster.json `absent` (chains the body lacks) "
+            "or the donor rig, then run again" % why)
 
 
 # ---- texture ------------------------------------------------------------------------------------------------------
@@ -133,7 +138,8 @@ def texture_run(w) -> list:
 def texture_gate(w):
     bad = ["view %s overlap %.2f < %.2f" % (r["view"], r.get("overlap", 0), r.get("min_overlap", 0))
            for r in _json(w.dir / "texture" / "texture.json")["views"] if not r.get("used")]
-    return "texture: %s, not projected" % "; ".join(bad) if bad else None
+    return ("texture: %s, not projected; edit the texture.json views (a better silhouette match) or lower `min_overlap`, "
+            "then run again" % "; ".join(bad)) if bad else None
 
 
 # ---- clips --------------------------------------------------------------------------------------------------------
