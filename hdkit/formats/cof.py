@@ -26,3 +26,31 @@ def parse_cof(b: bytes) -> dict:
             raise ValueError(f"COF layer {i}: composite {comp}")
         layers.append((COMPS[comp], b[o + 5:o + 9].split(b"\0")[0].decode("latin-1").lower()))
     return {"frames": frames, "dirs": dirs, "layers": layers}
+
+
+EVENTS = {"attack": 1, "missile": 2, "sound": 3, "skill": 4}
+
+
+def write_cof(frames: int, dirs: int, speed: int, box, layers, events=None, order=None) -> bytes:
+    """A COF. box (x_min, x_max, y_min, y_max) in pixels from the anchor (y down): the hover and click box. layers:
+    [(composite, weapon class, {"shadow": 1, "selectable": 1, "overlay": 0, "effect": 5})]; events: {frame: kind or
+    code}; order: [dir][frame] -> composites front to back (default: the layer order everywhere)."""
+    import struct
+    head = struct.pack("<BBBBBBBBiiiiI", len(layers), frames, dirs, 0x14, 0, 0, 0, 0, *box, speed)
+    body = bytearray()
+    for comp, wclass, *opt in layers:
+        o = {"shadow": 1, "selectable": 1, "overlay": 0, "effect": 5, **(opt[0] if opt else {})}
+        body += bytes([COMPS.index(comp), o["shadow"], o["selectable"], o["overlay"], o["effect"]])
+        body += wclass.encode("latin-1")[:3].ljust(4, b"\0")
+    ev = bytearray(frames)
+    for f, kind in (events or {}).items():
+        ev[int(f)] = EVENTS.get(kind, kind) if isinstance(kind, str) else int(kind)
+    body += ev
+    names = [comp for comp, *_ in layers]
+    for d in range(dirs):
+        for f in range(frames):
+            seq = order[d][f] if order else names
+            body += bytes(COMPS.index(c) for c in seq)
+    out = head + bytes(body)
+    parse_cof(out)
+    return out
