@@ -187,6 +187,24 @@ class Audit(unittest.TestCase):
         self.assertEqual([r["missile"] for r in recs], ["Bolt", "Rock", "Boom"])
         self.assertIn("skill-layer-missing", (self.out / "cli/missile_audit.md").read_text())
 
+    def test_live(self):
+        sweep = {"results": [
+            {"missile": "Bolt", "row": 1, "owner": "monster", "status": "missing-hd", "reason": "legacy draws"},
+            {"missile": "Bolt", "row": 1, "owner": "player", "status": "visible", "reason": ""},
+            {"missile": "Ghost", "row": 9, "owner": "player", "status": "inconclusive", "reason": "never seen"}]}
+        path = self.root / "sweep.json"
+        path.write_text(json.dumps(sweep))
+        rc = A.main(["--root", "mod=%s" % (self.root / "mod"), "--tables", str(self.root / "mod/global/excel"),
+                     "--base", "base=%s" % (self.root / "base"), "--monster", "Zed", "--out", str(self.out / "live"),
+                     "--live", str(path)])
+        self.assertEqual(rc, 0)
+        recs = {r["missile"]: r for r in json.loads((self.out / "live/missile_audit.json").read_text())}
+        live = [f for f in recs["Bolt"]["findings"] if f["code"].startswith("live-")]
+        self.assertEqual([(f["code"], f["severity"], f["owner"]) for f in live], [("live-missing-hd", "error", "monster")])
+        self.assertEqual(recs["Bolt"]["status"], "error")
+        self.assertEqual([f["code"] for f in recs["Ghost"]["findings"]], ["live-inconclusive"])
+        self.assertIn("live sweep", (self.out / "live/missile_audit.md").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

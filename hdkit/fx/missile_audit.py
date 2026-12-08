@@ -21,14 +21,17 @@ missiles.txt `Skill`, inherited down explosion / sub-missile chains), then repor
                            base game) with the template's srv/clt st/do functions and a name built on it; when a base
                            skill names it better (Meteor for RadamentBossMeteor) it is that skill's clone instead
 
+  live-missing-hd    error  in game, legacy drew it and HD did not (--live: testing/missile_sweep.py's result, per owner)
+  live-inconclusive  info   the live sweep could not tell (not created, never on the client, noisy frames, a crash)
+
 A missile without legacy art (CelFile empty or `null`) is intentionally invisible and is not reported; a stand-in model
-(any drawing definition) is accepted. Only static data is read: an engine path that drops a missile's visual is out of
-scope, and effects driven by events (timelines) count as drawing. `--fixes` writes proposals for review under
-<out>/fixes (never into the mod): copied filtered entities for `skill-layer-missing`, and `missiles.json` additions that
-point a missing or null key at the base game's model for the same CelFile.
+(any drawing definition) is accepted. Only static data is read (an engine path that drops a missile's visual is out
+of scope until --live merges the game sweep), and effects driven by events (timelines) count as drawing. `--fixes` writes
+proposals for review under <out>/fixes (never into the mod): copied filtered entities for `skill-layer-missing`, and
+`missiles.json` additions that point a missing or null key at the base game's model for the same CelFile.
 
   python -m hdkit.fx.missile_audit --root mod=<mod data> --root casc --tables <mod excel> [--base casc]
-         [--monster ID ...] [--skill NAME ...] [--missile NAME ...] --out <dir> [--fixes]
+         [--monster ID ...] [--skill NAME ...] [--missile NAME ...] --out <dir> [--fixes] [--live <sweep.json>]
 
 Writes <out>/missile_audit.json (every audited missile) and <out>/missile_audit.md (the findings).
 """
@@ -353,10 +356,37 @@ def write_fixes(fs, recs: list, out: Path) -> list[str]:
     return written
 
 
-def report_md(recs: list, fixes: list) -> str:
+LIVE_CODES = {"missing-hd": ("live-missing-hd", "error"), "inconclusive": ("live-inconclusive", "info")}
+
+
+def merge_live(recs: list, sweep: dict) -> int:
+    """Adds testing/missile_sweep.py's results (its missile_sweep.json) to the audit: live-missing-hd (error) where
+    legacy drew the missile in game and HD did not, live-inconclusive (info) where the sweep could not tell. A swept
+    missile the audit did not list gets its own record. Returns the findings added."""
+    by_name = {r["missile"].lower(): r for r in recs}
+    added = 0
+    for res in sweep.get("results", []):
+        code = LIVE_CODES.get(res.get("status"))
+        if code is None:
+            continue
+        rec = by_name.get(res["missile"].lower())
+        if rec is None:
+            rec = {"missile": res["missile"], "key": None, "model": None, "path": None,
+                   "celfile": res.get("celfile", ""), "skills": res.get("skills", []), "findings": []}
+            recs.append(rec)
+            by_name[res["missile"].lower()] = rec
+        msg = "in game, owner %s: %s" % (res["owner"], res.get("reason") or res["status"])
+        rec["findings"].append(dict(code=code[0], severity=code[1], message=msg, owner=res["owner"], row=res.get("row")))
+        rec["status"] = max((f["severity"] for f in rec["findings"]), key=["info", "warn", "error"].index)
+        added += 1
+    return added
+
+
+def report_md(recs: list, fixes: list, live: bool = False) -> str:
     n = {s: sum(r["status"] == s for r in recs) for s in ("error", "warn", "info", "ok", "intentional")}
     lines = ["# Missile HD audit", "", "%d missiles: %s." % (len(recs), ", ".join("%d %s" % (v, k) for k, v in n.items())),
-             "", "Static data only: an engine path that drops a visual is not seen here.", ""]
+             "", "Static data and a live sweep (live-* codes: testing/missile_sweep.py)." if live else
+             "Static data only: an engine path that drops a visual is not seen here (--live adds the game sweep).", ""]
     for sev in ("error", "warn", "info"):
         rows = [(r, f) for r in recs for f in r["findings"] if f["severity"] == sev]
         if rows:
@@ -389,6 +419,8 @@ def main(argv=None) -> int:
     ap.add_argument("--missile", action="append", default=[])
     ap.add_argument("--out", required=True)
     ap.add_argument("--fixes", action="store_true", help="write proposed fixes under <out>/fixes")
+    ap.add_argument("--live", help="testing/missile_sweep.py's missile_sweep.json: adds live-missing-hd and "
+                    "live-inconclusive findings")
     a = ap.parse_args(argv)
     fs = api.make_fs(a.root)
     tables = C.Tables.from_dir(a.tables)
@@ -405,12 +437,15 @@ def main(argv=None) -> int:
         seeds += index.of_monster(m)
     names = index.chain(seeds) if (a.missile or a.skill or a.monster) else [r["missile"] for r in tables.rows("missiles")]
     recs = audit(fs, tables, names, base, index)
+    if a.live:
+        merge_live(recs, json.loads(Path(a.live).read_text(encoding="utf-8")))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     fixes = write_fixes(fs, recs, out) if a.fixes else []
     (out / "missile_audit.json").write_text(json.dumps(recs, indent=1) + "\n", encoding="utf-8")
-    (out / "missile_audit.md").write_text(report_md(recs, fixes), encoding="utf-8")
-    print(report_md(recs, fixes).split("\n")[2])
+    md = report_md(recs, fixes, bool(a.live))
+    (out / "missile_audit.md").write_text(md, encoding="utf-8")
+    print(md.split("\n")[2])
     return 0
 
 

@@ -56,6 +56,11 @@ class UnitLayout:
 
 DEFAULT_LAYOUT = UnitLayout(IMAGE_STAMP, CLIENT_UNITS, CLIENT_MISSILES,
                             (UNIT_TYPE, UNIT_CLASS, UNIT_ID, UNIT_MODE), UNIT_NEXT)
+# The loader 1.4.0 image (PE timestamp 0x69a774a9) is the same compile as 93847 (signatures.h, Cache69a774a9): the
+# same table RVAs, checked live by testing/missile_sweep.py's probe on a Blood Moor sweep
+LOADER140_LAYOUT = UnitLayout(0x69a774a9, CLIENT_UNITS, CLIENT_MISSILES,
+                              (UNIT_TYPE, UNIT_CLASS, UNIT_ID, UNIT_MODE), UNIT_NEXT)
+LAYOUTS = {layout.image_stamp: layout for layout in (DEFAULT_LAYOUT, LOADER140_LAYOUT)}
 
 Reader = Callable[[int, int], bytes]  # read(address, n) -> n bytes, OSError when unreadable
 

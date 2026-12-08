@@ -22,6 +22,7 @@ Windows is needed to run the game; everything else (locks, config, checks, relea
 | `slot_install.py` | Installs a built mod project into a slot (`modkit install`), keeping the slot's own savepath. |
 | `force_ds1.py` | Test-only: pins a level to one DS1 variant in a slot's installed `lvlprest.txt`, so a warp lands on the preset under test. |
 | `unit_probe.py` | Reads the client's units (monsters, missiles) from a running game, read-only, using the build 93847 layout by default or a verified consumer layout. |
+| `missile_sweep.py` | Live layer of `hdkit.fx.missile_audit`: fires every missile with legacy art next to the player (owner player and monster) through the test-only `plugins/missile-sweep` plugin, compares HD and legacy frames and writes `missile_sweep.json` (`visible`, `missing-hd`, `no-legacy`, `inconclusive`); `missile_audit --live` merges it. The plugin is never shipped: copy it into a locked slot and remove it after. |
 | `release_install.py` | Installs the PUBLISHED release into a slot, as a player would get it. |
 | `stats.py` | Rate checks for random outcomes (drop, proc, block): `count`, `tolerance_for`, `assert_rate`. |
 | `lod_checks.py` | Checks and helpers for a Lord of Destruction character: plugin loaded, save read, save and exit, create, reload, delete. |
