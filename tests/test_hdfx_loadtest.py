@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from assetkit.fx.calib import loadtest as lt  # noqa: E402
 
 try:
-    import mcp  # noqa: F401
+    import mcp.server  # noqa: F401  (the repo's own mcp/ folder also imports as "mcp")
     HAVE_MCP = True
 except ImportError:
     HAVE_MCP = False

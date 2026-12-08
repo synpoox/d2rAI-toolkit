@@ -22,7 +22,7 @@ from assetkit import store  # noqa: E402
 from assetkit.view import assets, camera, cli, compare, vfs  # noqa: E402
 
 try:
-    import mcp  # noqa: F401
+    import mcp.server  # noqa: F401  (the repo's own mcp/ folder also imports as "mcp")
     HAVE_MCP = True
 except ImportError:
     HAVE_MCP = False

@@ -5,6 +5,7 @@ import os
 import json
 import sys
 import tempfile
+import time
 import types
 import unittest
 try:
@@ -256,11 +257,14 @@ class LinuxRun(unittest.TestCase):
                 (run / "signoff_index.json").write_text("[]")
                 (run / "big.bin").write_bytes(b"x")
                 (d / "state" / "last-restore.json").write_text(json.dumps({"verified": "all", "changed_by_run": [1, 2]}))
+                later = time.time() + 5  # Windows file times can read a tick before time.time()
+                for f in (run / "signoff_index.json", run / "big.bin", d / "state" / "last-restore.json"):
+                    os.utime(f, (later, later))
                 return types.SimpleNamespace(returncode=0)
             fw = self._fw(d)
             import assetkit.formats
             with mock.patch.dict(sys.modules, vars(fw)), mock.patch.object(R, "cpu_load", return_value=5), \
-                    mock.patch.object(assetkit.formats, "model_lod_desc", fw.model_lod_desc), \
+                    mock.patch.object(assetkit.formats, "model_lod_desc", fw.model_lod_desc, create=True), \
                     mock.patch.dict(sys.modules, {"assetkit.formats.model_lod_desc": fw.model_lod_desc}), \
                     mock.patch.object(R.subprocess, "run", side_effect=fake_run):
                 rc = R.run_linux(s, "t3", 5, "t(", "unit1", over, d / "ev", {"ASSETKIT_SIGNOFF_AREA": "2"}, dll=str(dll),

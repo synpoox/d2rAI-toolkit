@@ -32,7 +32,7 @@ import test_hdfx_synth as thp  # noqa: E402  (the synthetic renderer objects)
 from assetkit.fx import api  # noqa: E402
 
 try:
-    import mcp  # noqa: F401
+    import mcp.server  # noqa: F401  (the repo's own mcp/ folder also imports as "mcp")
     HAVE_MCP = True
 except ImportError:
     HAVE_MCP = False
