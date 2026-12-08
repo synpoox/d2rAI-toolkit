@@ -70,6 +70,9 @@ def main(argv=None) -> int:
     for k in range(5):
         src = common.D2R / donor_dir / ("%s_lod%d.model" % (stem, k))
         g, tree = d2r_mesh.load_model(src)
+        if stem != "torso":     # its model skeleton is the base body's few bones: the unit's full skeleton instead
+            tree["Skeletons"][0]["Bones"] = d2r_mesh.load_model(
+                common.D2R / donor_dir / "skeleton" / ("%s.skeleton" % donor))[1]["Skeletons"][0]["Bones"]
         for mesh in tree["Meshes"]:
             maps = mesh["MaterialBindings"][0]["Material"]["Maps"] if mesh["MaterialBindings"] else []
             ren = {}
