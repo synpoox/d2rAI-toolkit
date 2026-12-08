@@ -55,8 +55,16 @@ def _files(w, *dirs) -> list:
 
 # ---- image3d ------------------------------------------------------------------------------------------------------
 
+GEN_KEYS = ("mesh", "image", "triposg", "files_dir")     # provider settings (prefixes) that change what image3d makes
+
+
 def image3d_inputs(w) -> list:
-    return [w.dir / "image3d.json", *(w.dir / m["image"] for m in _json(w.dir / "image3d.json")["meshes"])]
+    from assetkit.monster3d import gen
+    f = w.dir / "image3d.gen.json"      # a file, so the runner's hashes see the provider settings change
+    s = json.dumps({k: v for k, v in sorted(gen.settings().items()) if k.startswith(GEN_KEYS)}, indent=1)
+    if not f.is_file() or f.read_text(encoding="utf-8") != s:
+        f.write_text(s, encoding="utf-8")
+    return [w.dir / "image3d.json", f, *(w.dir / m["image"] for m in _json(w.dir / "image3d.json")["meshes"])]
 
 
 def image3d_run(w) -> list:
@@ -175,15 +183,20 @@ def integrate_run(w) -> list:
     for f in (idx, table):
         if not f.is_file():
             raise RuntimeError("the project has no %s (build the mod once, then run again)" % f)
+    copied = []
     for src in (w.dir / "stage" / "overlay", w.dir / "data"):
         for sub in (p for p in src.iterdir() if p.is_dir()):      # folders only: data/legacy_*.json is a build note
             shutil.copytree(sub, dest / sub.name, dirs_exist_ok=True)
+            copied += [str(dest / sub.name / f.relative_to(sub)) for f in sub.rglob("*") if f.is_file()]
     m = _json(w.dir / "monster.json")
-    mid = next(iter(R.table_row(dest / "global" / "excel" / "monstats.txt", m["name"]).values()))   # the exact Id
+    try:
+        mid = next(iter(R.table_row(dest / "global" / "excel" / "monstats.txt", m["name"]).values()))   # the exact Id
+    except SystemExit as e:                                       # a missing row must stop with a phase line
+        raise RuntimeError(str(e)) from e
     t = _json(table)
     t[mid] = m["unit"]
     table.write_text(json.dumps(t, indent=4), encoding="utf-8")
     _author(w, "index", w.dir / "stage", idx)
     _author(w, "manifest", w.dir / "master.blend", w.dir / "export", w.dir / "stage", w.dir / "data",
             w.dir / "manifest.json")
-    return ["manifest.json", str(idx), str(table)]
+    return ["manifest.json", str(idx), str(table), *copied]   # copied files are outputs: delete one and integrate re-runs

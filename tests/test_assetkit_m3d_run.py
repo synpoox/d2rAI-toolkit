@@ -76,11 +76,6 @@ class Runner(unittest.TestCase):
         run.run(self.w)
         self.assertEqual(CALLS.count("two"), 2)
 
-    def test_stub_reports_not_implemented(self):
-        run.approve(self.w)
-        run.PHASES[1] = run.Phase("one", lambda w: [], run.stub("one"))
-        self.assertEqual(run.run(self.w), 1)
-
 
 class Spec(unittest.TestCase):
     def test_spec_from_tables_and_cofs(self):

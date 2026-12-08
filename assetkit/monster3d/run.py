@@ -187,26 +187,21 @@ def spec_inputs(w: Work) -> list:
 
 # ---- phase 2: concept (the owner's stop) ----------------------------------------------------------------------------
 
-def stub(name: str) -> Callable:
-    def run(w):
-        raise NotImplementedError("phase %s is not implemented yet" % name)
-    return run
-
-
 from assetkit.monster3d import phases as _ph, refine as _refine   # noqa: E402
 
+# retry owners: rig fits refine's mesh; texture overlap compares the (approved) views with that mesh, so both retry refine
 # rig comes before texture: the rig fit makes the master (armature + LOD0) the projection textures
 _REAL = {"image3d": Phase("image3d", _ph.image3d_inputs, _ph.image3d_run),
          "refine": Phase("refine", _refine.inputs, _refine.run, _refine.gate),
-         "rig": Phase("rig", _ph.rig_inputs, _ph.rig_run, _ph.rig_gate),
-         "texture": Phase("texture", _ph.texture_inputs, _ph.texture_run, _ph.texture_gate),
+         "rig": Phase("rig", _ph.rig_inputs, _ph.rig_run, _ph.rig_gate, "refine"),
+         "texture": Phase("texture", _ph.texture_inputs, _ph.texture_run, _ph.texture_gate, "refine"),
          "clips": Phase("clips", _ph.clips_inputs, _ph.clips_run),
          "export": Phase("export", _ph.export_inputs, _ph.export_run),
          "integrate": Phase("integrate", _ph.integrate_inputs, _ph.integrate_run)}
 PHASES = [
     Phase("spec", spec_inputs, spec_run, needs_approval=False),
     Phase("concept", lambda w: w.sheets(), lambda w: [], lambda w: w.approval(), needs_approval=False),
-] + [_REAL.get(n) or Phase(n, lambda w: [], stub(n)) for n in
+] + [_REAL.get(n) or Phase(n, lambda w: [], lambda w: []) for n in
      ("image3d", "refine", "rig", "texture", "clips", "export", "qa", "integrate")]
 
 

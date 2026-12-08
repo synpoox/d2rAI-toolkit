@@ -24,7 +24,21 @@ class Wiring(unittest.TestCase):
         for n in ("image3d", "rig", "texture", "clips", "export", "integrate"):
             self.assertEqual(getattr(by[n].run, "__module__", ""), "assetkit.monster3d.phases", n)
         self.assertEqual((by["refine"].owner, by["export"].owner), ("image3d", "clips"))   # gate failures retry these
+        self.assertEqual((by["rig"].owner, by["texture"].owner), ("refine", "refine"))
         run.check_phases()
+
+    def test_image3d_inputs_hold_the_provider_settings(self):
+        with tempfile.TemporaryDirectory() as t:
+            w = run.Work(Path(t))
+            (w.dir / "image3d.json").write_text('{"meshes": []}')
+            with mock.patch.object(gen, "settings", return_value={"mesh": "triposg", "triposg_repo": "a", "codex_timeout": 1}):
+                phases.image3d_inputs(w)
+                a = run.sha(w.dir / "image3d.gen.json")
+            with mock.patch.object(gen, "settings", return_value={"mesh": "triposg", "triposg_repo": "b", "codex_timeout": 2}):
+                phases.image3d_inputs(w)
+                b = run.sha(w.dir / "image3d.gen.json")
+            self.assertNotEqual(a, b)
+            self.assertNotIn("codex_timeout", (w.dir / "image3d.gen.json").read_text())
 
     def test_inputs_are_the_files_read(self):
         with tempfile.TemporaryDirectory() as t:
@@ -32,7 +46,7 @@ class Wiring(unittest.TestCase):
             (w.dir / "image3d.json").write_text('{"meshes": [{"image": "c/front.png", "out": "image3d/body.glb"}]}')
             (w.dir / "texture.json").write_text('{"views": [{"name": "f", "file": "concept/f.png", "dir": "front"}]}')
             rel = lambda fs: {Path(f).relative_to(w.dir).as_posix() for f in fs}  # noqa: E731
-            self.assertEqual(rel(phases.image3d_inputs(w)), {"image3d.json", "c/front.png"})
+            self.assertEqual(rel(phases.image3d_inputs(w)), {"image3d.json", "image3d.gen.json", "c/front.png"})
             self.assertEqual(rel(phases.rig_inputs(w)), {"monster.json", "mesh.npz"})
             self.assertEqual(rel(phases.texture_inputs(w)), {"texture.json", "concept/f.png", "rig/fit.blend", "refine/body.npz"})
             self.assertIn("texture/master.blend", rel(phases.clips_inputs(w)))
@@ -143,6 +157,24 @@ class Integrate(unittest.TestCase):
             self.assertFalse((data / "legacy_iskatu.json").exists())
             self.assertEqual(json.loads((data / "hd/character/monsters.json").read_text()), {"Other": "x", "Iskatu": "u"})
             self.assertIn(str(data / "hd" / "model_lod_desc.bin"), outs)
+            self.assertIn(str(data / "hd/character/enemy/u/u.json"), outs)     # copied files are outputs (a deleted one re-runs)
+            self.assertIn(str(data / "global/monsters/zz/cof/zznuhth.cof"), outs)
+
+    def test_missing_monstats_row_stops_with_the_phase(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            data = t / "proj/files/data"
+            (data / "global/excel").mkdir(parents=True)
+            (data / "hd/character").mkdir(parents=True)
+            (data / "global/excel/monstats.txt").write_text("Id\tCode\nOther\tzz\n")
+            (data / "hd/character/monsters.json").write_text("{}")
+            (data / "hd/model_lod_desc.bin").write_bytes(b"idx")
+            w = run.Work(t / "w", {"project": str(t / "proj")})
+            (w.dir / "stage/overlay").mkdir(parents=True)
+            (w.dir / "data").mkdir()
+            (w.dir / "monster.json").write_text('{"name": "iskatu", "unit": "u"}')
+            with self.assertRaises(RuntimeError):
+                phases.integrate_run(w)
 
 
 class Brief(unittest.TestCase):
