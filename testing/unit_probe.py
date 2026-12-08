@@ -130,7 +130,7 @@ class UnitProbe:
         return cls._attach(pid, layout)
 
     @classmethod
-    def _attach(cls, pid: int, layout: UnitLayout) -> "UnitProbe":
+    def _attach(cls, pid: int, layout: UnitLayout | None) -> "UnitProbe":
         """UNSAFE: attaches to any process id with no slot check. Only for_slot (and tests) may call it."""
         self = object.__new__(cls)
         self.layout = layout
@@ -168,6 +168,9 @@ class UnitProbe:
                 raise OSError(f"EnumProcessModulesEx failed: {ctypes.get_last_error()}")
             self.base = mods[0]
             stamp = struct.unpack("<I", self.read(self.base + self.u32(self.base + 0x3c) + 8, 4))[0]
+            self.layout = self.layout or LAYOUTS.get(stamp)  # None: pick the layout of the running image
+            if self.layout is None:
+                raise RuntimeError(f"image stamp {stamp:#x} is not one of {[hex(k) for k in LAYOUTS]}")
             self.layout.check_stamp(stamp)
         except BaseException:
             self.close()
@@ -187,9 +190,9 @@ class UnitProbe:
         """unit id -> class row of every client unit of this type alive now (dead monsters left out)."""
         return walk(self.read, self.base, kind, self.layout)
 
-    def positions(self, kind: int = MISSILE) -> dict[int, tuple[int, int, int]]:
-        """unit id -> (class row, x, y) in subtiles: the dynamic path's position (unit +0x38, x +0x2, y +0x6) of every
-        client unit of this type alive now, for the moving types (players, monsters, missiles)."""
+    def modes(self, kind: int = MONSTER) -> dict[int, tuple[int, int, int, int]]:
+        """unit id -> (class row, mode, x, y) of every client unit of this type with a path, dead and dying included
+        (mode is unit +0x0c: monmode DT 0, NU 1, WL 2, GH 3, A1 4 ...; x, y in subtiles). Players: `modes(PLAYER)`."""
         out = {}
         unit_size = max(max(self.layout.unit_fields) + 4, self.layout.unit_next + 8)
         table = self.read(table_address(self.base, kind, self.layout), BUCKETS * 8)
@@ -199,15 +202,20 @@ class UnitProbe:
                     break
                 try:
                     head = self.read(unit, unit_size)
-                    found, row, uid, _mode = (struct.unpack_from("<I", head, o)[0] for o in self.layout.unit_fields)
+                    found, row, uid, mode = (struct.unpack_from("<I", head, o)[0] for o in self.layout.unit_fields)
                     path = struct.unpack_from("<Q", self.read(unit + UNIT_PATH, 8))[0]
                     if found == kind and path:
                         p = self.read(path, 8)
-                        out[uid] = (row, struct.unpack_from("<H", p, 2)[0], struct.unpack_from("<H", p, 6)[0])
+                        out[uid] = (row, mode, struct.unpack_from("<H", p, 2)[0], struct.unpack_from("<H", p, 6)[0])
                 except OSError:
                     break
                 unit = struct.unpack_from("<Q", head, self.layout.unit_next)[0]
         return out
+
+    def positions(self, kind: int = MISSILE) -> dict[int, tuple[int, int, int]]:
+        """unit id -> (class row, x, y) in subtiles (the dynamic path: unit +0x38, x +0x2, y +0x6) of every client
+        unit of this type alive now, for the moving types (players, monsters, missiles)."""
+        return {uid: (row, x, y) for uid, (row, _mode, x, y) in self.modes(kind).items()}
 
     def missiles(self) -> dict[int, int]:
         """unit id -> missiles.txt row of every client missile alive now."""
@@ -232,3 +240,68 @@ def bursts(probe, row: int, seconds: float, gap: float = 0.25, clock: Callable[[
                 seen[uid] = now
         sleep(0.005)
     return burst_sizes(seen, gap)
+
+
+MODE_NAMES = {0: "DT", 1: "NU", 2: "WL", 3: "GH", 4: "A1", 5: "A2", 6: "BL", 7: "SC", 8: "S1", 9: "S2", 10: "S3", 11: "S4",
+              12: "DD", 13: "KB", 14: "SQ", 15: "RN"}  # monmode.txt order
+
+
+def aim(me: tuple[int, int], mon: tuple[int, int], size: tuple[int, int] = (1920, 1080)) -> tuple[float, float]:
+    """Window fractions to click on a monster at subtiles `mon` when the player is at `me`. Measured on a 1920x1080
+    window (D2R 3.4, build 95032, 2026-12-08): the player stands near (0.5, 0.43); one subtile is 28 px across and
+    14 px down the iso axes; the click aims 20 px above the monster's feet."""
+    dx, dy = mon[0] - me[0], mon[1] - me[1]
+    return (960 + (dx - dy) * 28) / size[0], (465 + (dx + dy) * 14 - 20) / size[1]
+
+
+def mode_changes(probe, seconds: float, radius: int = 30, kind: int = MONSTER, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep, emit: Callable[[str], None] = print,
+                 hit: Callable[[float, float], None] | None = None, hit_every: float = 0.8) -> list[tuple]:
+    """Poll for `seconds`; log every mode change (and first sight) of the units within `radius` subtiles of the first
+    player, as `t=0.12 id=5 row=3 NU->GH (x,y)`. Returns the (t, uid, row, old, new) list.
+    `hit(fx, fy)`, when given, is called every `hit_every` seconds with the click point of the nearest living unit."""
+    log, last, t0, next_hit = [], {}, clock(), 0.0
+    while clock() - t0 < seconds:
+        me = next((v for v in probe.modes(PLAYER).values() if v[2] or v[3]), None)  # stale rows sit at 0,0
+        units = probe.modes(kind)
+        if hit and me and clock() - t0 >= next_hit:
+            alive = [(max(abs(x - me[2]), abs(y - me[3])), x, y) for _r, m, x, y in units.values() if m not in MONSTER_GONE]
+            if alive:
+                _d, x, y = min(alive)
+                hit(*aim(me[2:], (x, y)))
+                next_hit = clock() - t0 + hit_every
+        for uid, (row, mode, x, y) in units.items():
+            if me and max(abs(x - me[2]), abs(y - me[3])) > radius:
+                continue
+            old = last.get(uid)
+            if old != mode:
+                last[uid] = mode
+                t = clock() - t0
+                log.append((t, uid, row, old, mode))
+                emit(f"t={t:.2f} id={uid} row={row} {MODE_NAMES.get(old, old if old is not None else 'new')}->"
+                     f"{MODE_NAMES.get(mode, mode)} ({x},{y})")
+        sleep(0.005)
+    return log
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import testing_config as tc
+    ap = argparse.ArgumentParser(description="Log mode changes of units near the player in a locked slot (read-only).")
+    ap.add_argument("--slot", type=int, default=tc.env_slot())
+    ap.add_argument("--seconds", type=float, default=30)
+    ap.add_argument("--radius", type=int, default=30, help="subtiles around the player")
+    ap.add_argument("--hit", action="store_true", help="also shift-click the nearest living monster every 0.8 s")
+    a = ap.parse_args(argv)
+    cfg, hit = tc.load(), None
+    if a.hit:
+        import game_ctl
+        g = game_ctl.Game(cfg, a.slot, log=lambda *_: None)
+        hit = lambda fx, fy: g.click(fx, fy, "left", mods=("shift",))  # noqa: E731
+    with UnitProbe.for_slot(cfg, a.slot) as probe:
+        mode_changes(probe, a.seconds, a.radius, hit=hit)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

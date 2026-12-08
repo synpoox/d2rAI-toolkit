@@ -49,6 +49,44 @@ class Memory:
         raise OSError(f"unreadable {addr:#x}")
 
 
+class ModeLog(unittest.TestCase):
+    def test_logs_changes_of_near_units_only(self):
+        frames = [
+            {up.PLAYER: {1: (0, 1, 100, 100)}, up.MONSTER: {5: (3, 1, 105, 100), 6: (3, 1, 900, 900)}},
+            {up.PLAYER: {1: (0, 1, 100, 100)}, up.MONSTER: {5: (3, 3, 105, 100), 6: (3, 3, 900, 900)}},
+            {up.PLAYER: {1: (0, 1, 100, 100)}, up.MONSTER: {5: (3, 3, 105, 100)}},
+            {up.PLAYER: {1: (0, 1, 100, 100)}, up.MONSTER: {5: (3, 1, 105, 100)}},
+        ]
+        cur, polls = {}, [0]
+
+        class Probe:
+            def modes(self, kind):
+                if kind == up.PLAYER:
+                    cur.update(frames[min(polls[0], len(frames) - 1)])
+                    polls[0] += 1
+                return cur[kind]
+        ticks = iter(range(100))
+        log = up.mode_changes(Probe(), 3.5, clock=lambda: next(ticks) * 0.1, sleep=lambda _s: None, emit=lambda _l: None)
+        self.assertEqual([(u, o, n) for _t, u, _r, o, n in log], [(5, None, 1), (5, 1, 3), (5, 3, 1)])
+
+
+class Aim(unittest.TestCase):
+    def test_aim_and_hit_calls(self):
+        self.assertEqual(up.aim((10, 10), (10, 10)), (0.5, 445 / 1080))
+        fx, fy = up.aim((5705, 4703), (5702, 4703))   # 3 subtiles up-left: measured zombie spot (0.456, 0.39)
+        self.assertAlmostEqual(fx, 0.456, 2)
+        self.assertAlmostEqual(fy, 0.39, 1)
+
+        class Probe:
+            def modes(self, kind):
+                return {1: (0, 1, 100, 100)} if kind == up.PLAYER else {5: (3, 1, 103, 100), 6: (3, 12, 101, 100)}
+        clicks, ticks = [], iter(range(100))
+        up.mode_changes(Probe(), 2, clock=lambda: next(ticks) * 0.1, sleep=lambda _s: None, emit=lambda _l: None,
+                        hit=lambda fx, fy: clicks.append((fx, fy)), hit_every=1.0)
+        self.assertTrue(clicks)
+        self.assertEqual(set(clicks), {up.aim((100, 100), (103, 100))})  # the dead one (mode 12) is never aimed at
+
+
 class Walk(unittest.TestCase):
     def test_table_addresses(self):
         self.assertEqual(up.table_address(BASE, up.PLAYER), BASE + up.CLIENT_UNITS)
