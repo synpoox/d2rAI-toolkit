@@ -1,0 +1,210 @@
+"""Pure-numpy parts of the monster mesh refine step (assetkit/monster3d/blender/mesh_bl.py): reading a glb, normalising a
+generated body, measuring landmarks, the polar outline/ratio grid a part is morphed with, islands and the mesh gate.
+
+No scipy and no bpy, so Blender's own Python can import it (mesh_bl.py loads it by path). Meshes are (verts (n,3) float,
+faces (m,3) int). Blender axes: z up, the monster faces -y, feet at z = 0. Nothing here is tuned to one monster: heights are
+fractions of the body height or measured landmarks, and every constant is a parameter.
+"""
+import json
+import struct
+
+import numpy as np
+
+_GLTF_FWD = {"+z": (0, -1), "-z": (0, 1), "+x": (1, 0), "-x": (-1, 0)}   # glTF forward axis -> (x, y) in Blender axes
+_COMP = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+_NCOMP = {"SCALAR": 1, "VEC3": 3}
+
+
+def read_glb(path):
+    """Positions and triangles of every primitive of a .glb, joined. Node transforms are ignored (image-to-3D tools write none)."""
+    raw = open(path, "rb").read()
+    n = struct.unpack_from("<I", raw, 12)[0]
+    js = json.loads(raw[20:20 + n])
+    off = 20 + n + 8
+    blob = raw[off:off + struct.unpack_from("<I", raw, 20 + n)[0]]
+
+    def acc(i):
+        a = js["accessors"][i]; bv = js["bufferViews"][a["bufferView"]]
+        k, dt = _NCOMP[a["type"]], _COMP[a["componentType"]]
+        arr = np.frombuffer(blob, dt, a["count"] * k, bv.get("byteOffset", 0) + a.get("byteOffset", 0))
+        return arr.reshape(-1, k) if k > 1 else arr
+    vs, fs, base = [], [], 0
+    for m in js["meshes"]:
+        for p in m["primitives"]:
+            v = acc(p["attributes"]["POSITION"]).astype(np.float64)
+            fs.append(acc(p["indices"]).astype(np.int64).reshape(-1, 3) + base); vs.append(v); base += len(v)
+    return np.concatenate(vs), np.concatenate(fs).astype(np.int32)
+
+
+def trunk_centre(v, z, tol, win):
+    """(x, y) of the trunk at height z: the median of the slice, refined to the points within win of it, so a lone arm or tail
+    in the slice does not pull the centre."""
+    s = v[np.abs(v[:, 2] - z) < tol][:, :2]
+    c = np.median(s, 0)
+    for _ in range(3):
+        near = s[np.hypot(*(s - c).T) < win]
+        if len(near):
+            c = np.median(near, 0)
+    return c
+
+
+def normalise(v, height, forward="+z", offset=(0.0, 0.0), trunk=0.62):
+    """glTF (y up) vertices -> Blender axes: facing -y, feet at z = 0, top at `height`, the trunk (a chest slice at `trunk` of the
+    height, not the bounding box: a tail or a raised weapon would shift that) centred on x = y = 0 plus `offset`."""
+    v = np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1).astype(np.float64)
+    fx, fy = _GLTF_FWD[forward]
+    t = np.arctan2(-1, 0) - np.arctan2(fy, fx)
+    c, s = np.cos(t), np.sin(t)
+    v[:, :2] = v[:, :2] @ np.array([[c, s], [-s, c]])
+    v[:, 2] -= v[:, 2].min()
+    v *= height / v[:, 2].max()
+    v[:, :2] -= trunk_centre(v, trunk * height, 0.005 * height, 0.1 * height)
+    v[:, :2] += offset
+    return v
+
+
+def find_neck(v, lo=0.7, hi=0.85, band=0.15, dz=0.004):
+    """The slimmest central slice (x extent times y extent) between lo and hi of the body height: (z, radius, (x, y) centre).
+    `band` is the half-width (fraction of the height) of the central strip measured, which leaves out arms at that height;
+    lo/hi bracket the neck (above hi the head's own top is slimmer), a spec gives them or `neck_z` outright."""
+    H = v[:, 2].max()
+    s = v[(np.abs(v[:, 0]) < band * H) & (v[:, 2] > lo * H) & (v[:, 2] < hi * H)]
+    k = ((s[:, 2] - lo * H) / (dz * H)).astype(int)
+    best = None
+    for i in np.unique(k):
+        b = s[k == i]
+        if len(b) < 20:
+            continue
+        wx = np.percentile(b[:, 0], 99) - np.percentile(b[:, 0], 1)
+        wy = np.percentile(b[:, 1], 99) - np.percentile(b[:, 1], 1)
+        if best is None or wx * wy < best[0]:
+            best = (wx * wy, lo * H + (i + 0.5) * dz * H, (wx + wy) / 4, b[:, :2].mean(0))
+    if best is None:
+        raise ValueError("no slice between %.2f and %.2f of the height" % (lo, hi))
+    return best[1], best[2], best[3]
+
+
+def default_region(body, spec=None, **neck):
+    """A graft region at the body's neck: axis, origin and the heights (relative to the origin, along the axis) of the morph and
+    cuts. The defaults are fractions of the body height from the measured neck; any key of `spec` overrides one."""
+    H = body[:, 2].max()
+    z, r, xy = find_neck(body, **neck)
+    reg = dict(origin=[xy[0], xy[1], z], axis=[0, 0, 1], h_full=0.0, h_end=0.031 * H, body_cut=-0.005 * H,
+               part_cut=-0.026 * H, h_start=-0.057 * H, dz=0.004 * H, na=72, inset=0.97, sigma=(1.0, 1.5),
+               reach_body=1.7 * r, reach_part=3.9 * r)
+    reg["seam"] = (reg["part_cut"] - 0.01 * H, reg["h_end"] - 0.005 * H)
+    reg["seam_fade"] = 0.01 * H
+    reg.update(spec or {})
+    return reg
+
+
+def frame(origin, axis):
+    """Rotation matrix R with R @ axis = +z: local = (v - origin) @ R.T, back = local @ R + origin."""
+    a = np.asarray(axis, float); a /= np.linalg.norm(a)
+    v = np.cross(a, [0, 0, 1]); c = a[2]
+    if np.linalg.norm(v) < 1e-9:
+        return np.eye(3) if c > 0 else np.diag([1.0, -1, -1])
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K / (1 + c)
+
+
+def outline(p, h0, dz, nz, na, reach):
+    """Max radius per (height bin, angle bin) of local points p around the z axis, points within `reach` of it only; angle gaps
+    are filled from the neighbouring angles."""
+    R = np.zeros((nz, na))
+    r = np.hypot(p[:, 0], p[:, 1])
+    zi = np.rint((p[:, 2] - h0) / dz).astype(int)
+    ok = (r < reach) & (zi >= 0) & (zi < nz)
+    ai = ((np.arctan2(p[ok, 1], p[ok, 0]) + np.pi) / (2 * np.pi) * na).astype(int) % na
+    np.maximum.at(R, (zi[ok], ai), r[ok])
+    for _ in range(na):
+        part = (R > 0).any(1) & ~(R > 0).all(1)
+        if not part.any():
+            break
+        R[part] = np.where(R[part] > 0, R[part], np.maximum(np.roll(R[part], 1, 1), np.roll(R[part], -1, 1)))
+    return R
+
+
+def gauss(a, sigma):
+    """gaussian_filter of a 2-D grid: nearest at the first axis' ends, wrapped on the second (the angle), 4 sigma wide."""
+    for ax, s, mode in ((0, sigma[0], "edge"), (1, sigma[1], "wrap")):
+        if s <= 0:
+            continue
+        w = int(4 * s + 0.5)
+        k = np.exp(-0.5 * (np.arange(-w, w + 1) / s) ** 2); k /= k.sum()
+        pad = [(0, 0), (0, 0)]; pad[ax] = (w, w)
+        b = np.pad(a, pad, mode=mode)
+        a = sum(kv * np.take(b, range(i, i + a.shape[ax]), axis=ax) for i, kv in enumerate(k))
+    return a
+
+
+def ratio_grid(Rb, Rp, hold_from, inset=0.97, sigma=(1.0, 1.5)):
+    """Per (height, angle) factor that takes the part's radius to the body's: body outline / part outline (1 where either is
+    missing). Rows from `hold_from` up repeat that row of the body outline (above the cut the body is its old head, whose
+    outline is not wanted); `inset` keeps the part just inside the body so the cut leaves no lip. Smoothed, then sampled
+    bilinearly by morph_part: a nearest-bin lookup terraces."""
+    Rb = Rb.copy(); Rb[hold_from:] = Rb[hold_from]; Rb *= inset
+    ratio = np.where((Rb > 0) & (Rp > 0), Rb / np.maximum(Rp, 1e-9), 1.0)
+    return gauss(ratio, sigma)
+
+
+def morph_part(p, ratio, h0, dz, h_full, h_end):
+    """Scale local points p (below h_end) about the z axis by the ratio grid: full strength below h_full, none above h_end
+    (smoothstep between), bilinear in height and angle."""
+    out = p.copy()
+    sel = p[:, 2] < h_end
+    q = p[sel]
+    nz, na = ratio.shape
+    g = np.concatenate([ratio, ratio[:, :1]], 1)
+    zi = np.clip((q[:, 2] - h0) / dz, 0, nz - 1)
+    ai = np.mod((np.arctan2(q[:, 1], q[:, 0]) + np.pi) / (2 * np.pi) * na - 0.5, na)
+    z0 = np.minimum(zi.astype(int), nz - 2) if nz > 1 else np.zeros(len(q), int)
+    a0 = ai.astype(int); fz = zi - z0; fa = ai - a0
+    z1 = np.minimum(z0 + 1, nz - 1)
+    rr = (g[z0, a0] * (1 - fz) * (1 - fa) + g[z1, a0] * fz * (1 - fa) + g[z0, a0 + 1] * (1 - fz) * fa + g[z1, a0 + 1] * fz * fa)
+    w = np.clip((h_end - q[:, 2]) / max(h_end - h_full, 1e-9), 0, 1); w = w * w * (3 - 2 * w)
+    out[sel, :2] = q[:, :2] * (1 - w + w * rr)[:, None]
+    return out
+
+
+def join(a, b):
+    return np.concatenate([a[0], b[0]]), np.concatenate([a[1], b[1] + len(a[0])]).astype(np.int32)
+
+
+def islands(f, n):
+    """Component label of each vertex (min-label propagation with pointer jumping), and the triangle count per label."""
+    lab = np.arange(n)
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]]])
+    while True:
+        m = np.minimum(lab[e[:, 0]], lab[e[:, 1]])
+        new = lab.copy()
+        np.minimum.at(new, e[:, 0], m); np.minimum.at(new, e[:, 1], m)
+        new = new[new]
+        if (new == lab).all():
+            break
+        lab = new
+    return lab, np.bincount(lab[f[:, 0]], minlength=n)
+
+
+def drop_islands(v, f, min_tris=None):
+    """Keep the largest island (and, with min_tris, every island of at least that many triangles); vertices renumbered."""
+    lab, cnt = islands(f, len(v))
+    keep = f[cnt[lab[f[:, 0]]] >= (cnt.max() if min_tris is None else min(min_tris, cnt.max()))]
+    used = np.unique(keep); remap = -np.ones(len(v), np.int64); remap[used] = np.arange(len(used))
+    return v[used], remap[keep].astype(np.int32)
+
+
+def gate(v, f, budget, floor=0.0, tol=None):
+    """The mesh gate: closed (every edge shared by exactly two triangles), one main island, triangles within budget, nothing
+    under the floor. Returns the numbers and `ok`."""
+    tol = 1e-3 * (v[:, 2].max() - v[:, 2].min()) if tol is None else tol
+    e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1)
+    _, c = np.unique(e[:, 0].astype(np.int64) * len(v) + e[:, 1], return_counts=True)
+    lab, cnt = islands(f, len(v))
+    isl = cnt[cnt > 0]
+    g = dict(open_edges=int((c == 1).sum()), nonmanifold_edges=int((c > 2).sum()), islands=int(len(isl)),
+             main_island_share=float(isl.max() / isl.sum()), triangles=int(len(f)), budget=int(budget),
+             min_z=float(v[:, 2].min()), floor=float(floor))
+    g["closed"] = g["open_edges"] == 0 and g["nonmanifold_edges"] == 0
+    g["ok"] = bool(g["closed"] and g["islands"] == 1 and g["triangles"] <= budget and g["min_z"] >= floor - tol)
+    return g
