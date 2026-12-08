@@ -270,6 +270,9 @@ def measure_landmarks(V, rig, c, absent=(), joints=None, props=()):
     if bad:
         raise ValueError("joints: %s not a donor chain with at least 2 points (chains: %s)"
                          % (", ".join(bad), ", ".join(ch["id"] for ch in c["chains"])))
+    bad = [str(q.get("chain")) for q in props if q.get("chain") not in {ch["id"] for ch in c["chains"]}]
+    if bad:
+        raise ValueError("props: %s not a donor chain" % ", ".join(bad))
     gm = _global_map(rig, c, V)
     H = float(V[:, 2].max() - V[:, 2].min())
     cx = float((c["center_x"] - gm["origin"][0]) * gm["scale"] + gm["target"][0])
@@ -423,7 +426,7 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
     P = positions(rig)
     G = np.array([_g(p, gm) for p in P])
     N = G.copy()
-    frame, bent = {}, []
+    frame, bent, fixed = {}, [], set()
     H = lm["height"]
     for i, ch in enumerate(c["chains"]):
         info = lm["chains"][ch["id"]]
@@ -446,6 +449,7 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
             for k in mem:
                 f = min(max(float((G[k] - g0) @ d0) / L0, 0.0), 1.0) * cum[-1]
                 N[k] = [np.interp(f, cum, pts[:, x]) for x in range(3)]
+            fixed.update(mem)
             continue
         for k in mem:
             rel = G[k] - g0
@@ -496,7 +500,7 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
     if snap:
         wb = set(weighted_bones(c, lm))
         for k, b in enumerate(bones):
-            if b["name"] in wb:
+            if b["name"] in wb and k not in fixed:   # hand-fitted joints stay where they were given
                 q = np.asarray(snap(N[k]), float)
                 if moves is not None:
                     moves[b["name"]] = float(np.linalg.norm(q - N[k])) / H

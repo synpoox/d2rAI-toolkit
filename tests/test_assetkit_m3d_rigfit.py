@@ -393,6 +393,12 @@ class BodyParts(unittest.TestCase):
         self.assertEqual(c["bones"][end]["chain"], "arm_R")
         with self.assertRaises(ValueError):
             rigfit.measure_landmarks(V, BIPED, c, joints={"arm_X": arm})
+        with self.assertRaises(ValueError):
+            rigfit.measure_landmarks(V, BIPED, c, props=[{"chain": "arm_X", "box": box}])
+        moves = {}   # a snap never moves a hand-fitted joint
+        js = rigfit.fit_joints(BIPED, c, lm, V, snap=lambda p: np.asarray(p) + 1.0, moves=moves)
+        self.assertEqual(js["R_Wrist"]["head"], j["R_Wrist"]["head"])
+        self.assertNotIn("R_Wrist", moves)
 
     def test_mouth_hinge_without_a_head_is_a_clear_error(self):
         lm = {"center_x": 0.0, "chains": {"axial_C": {"root": [0, 0, 0], "tip": [0, 0, 5.0]}}}
