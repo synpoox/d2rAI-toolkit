@@ -261,8 +261,20 @@ class ForSlot(unittest.TestCase):
         self.assertTrue(gs.acquire(self.cfg, 2, "lane-a")[0])
         self.attach.side_effect = lambda pid, layout: ("attached", pid, layout)
         with mock.patch.object(gs, "slot_processes", return_value=[(7, "loader.exe"), (42, "D2R.exe")]) as sp:
-            self.assertEqual(up.UnitProbe.for_slot(self.cfg, 2), ("attached", 42, up.DEFAULT_LAYOUT))
+            self.assertEqual(up.UnitProbe.for_slot(self.cfg, 2), ("attached", 42, None))
         sp.assert_called_once_with(self.cfg, 2)
+
+    def test_the_layout_is_picked_by_the_image_stamp(self):
+        for stamp, layout in ((0x69a774a9, up.LOADER140_LAYOUT), (0x6ab3782c, up.DEFAULT_LAYOUT)):
+            probe = object.__new__(up.UnitProbe)
+            probe.layout = None
+            probe._pick_layout(stamp)
+            self.assertIs(probe.layout, layout)
+        for stamp in (0, 0x12345678):
+            probe = object.__new__(up.UnitProbe)
+            probe.layout = None
+            with self.assertRaises(RuntimeError):
+                probe._pick_layout(stamp)
 
     def test_a_bare_pid_cannot_construct_one(self):
         with self.assertRaises(TypeError):

@@ -110,7 +110,7 @@ class UnitProbe:
         raise TypeError("use UnitProbe.for_slot(cfg, n): attaching to a bare pid could read the user's own game")
 
     @classmethod
-    def for_slot(cls, cfg, n: int, owner: str | None = None, *, layout: UnitLayout = DEFAULT_LAYOUT) -> "UnitProbe":
+    def for_slot(cls, cfg, n: int, owner: str | None = None, *, layout: UnitLayout | None = None) -> "UnitProbe":
         """Attach to the game running in test slot `n`. Refuses slot 1, a slot the lock of which is not held by
         `owner` (default: MODKIT_RUN), and a slot without a running game; the pid comes from the slot's own processes."""
         import game_slots
@@ -143,6 +143,12 @@ class UnitProbe:
     def __exit__(self, *_exc) -> None:
         self.close()
 
+    def _pick_layout(self, stamp: int) -> None:
+        self.layout = self.layout or LAYOUTS.get(stamp)  # None: pick the layout of the running image
+        if self.layout is None:
+            raise RuntimeError(f"image stamp {stamp:#x} is not one of {[hex(k) for k in LAYOUTS]}")
+        self.layout.check_stamp(stamp)
+
     def _open(self, pid: int) -> None:
         import ctypes
         import ctypes.wintypes as wt
@@ -168,10 +174,7 @@ class UnitProbe:
                 raise OSError(f"EnumProcessModulesEx failed: {ctypes.get_last_error()}")
             self.base = mods[0]
             stamp = struct.unpack("<I", self.read(self.base + self.u32(self.base + 0x3c) + 8, 4))[0]
-            self.layout = self.layout or LAYOUTS.get(stamp)  # None: pick the layout of the running image
-            if self.layout is None:
-                raise RuntimeError(f"image stamp {stamp:#x} is not one of {[hex(k) for k in LAYOUTS]}")
-            self.layout.check_stamp(stamp)
+            self._pick_layout(stamp)
         except BaseException:
             self.close()
             raise
