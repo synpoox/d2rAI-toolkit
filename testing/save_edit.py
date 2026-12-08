@@ -13,6 +13,7 @@ Hell: 0x80 = this difficulty is the active one, low bits = act - 1; 0 = not acti
 from __future__ import annotations
 
 import os
+import struct
 import sys
 from pathlib import Path
 
@@ -57,3 +58,36 @@ def unlock_difficulties(path: str | Path, current: str = "hell", act: int = 1) -
     if not path.is_file():
         raise SaveEditError(f"no save at {path}")
     finalize(path, bytearray(unlocked(path.read_bytes(), current, act)))
+
+
+NAME = slice(0x12B, 0x13B)  # 16-byte character name (knowledge/saves.md)
+DIED = 0x08  # status bit at 0x14: the character has a corpse
+
+
+def clone_character(src: str | Path, name: str, bare: bool = False) -> Path:
+    """Copy the save `src` (and its .d2rl) to `<name>.d2s` beside it, renamed to `name`, with a correct size, checksum
+    and sidecar. `bare` also removes every item (worn, corpse) from a retail 0x69 save. Refuses to replace a file. The
+    game must be closed. Returns the new path."""
+    src = Path(src)
+    dest = src.with_name(name + ".d2s")
+    if dest.exists() or dest.with_suffix(".d2rl").exists():
+        raise SaveEditError(f"{dest} or its .d2rl already exists")
+    if not src.is_file() or not (name.isascii() and name.isalpha()) or not 2 <= len(name) <= 15:
+        raise SaveEditError(f"need an existing save and a 2-15 letter name, got {src}, {name!r}")
+    data = bytearray(src.read_bytes())
+    data[NAME] = name.encode("ascii").ljust(16, b"\0")
+    if bare:
+        # layout: gf stats, if skills, JM <n> items, corpse JM <n> (12 bytes + items each), jf (merc), kf (golem)
+        if_ = data.find(b"if", data.find(b"gf", 0x2FD))
+        jm, jf = data.find(b"JM", if_), data.rfind(b"jf")
+        if struct.unpack_from("<I", data, 4)[0] != 0x69 or jm < 0 or jf < jm:
+            raise SaveEditError("bare needs a retail (0x69) save with the item list before 'jf'")
+        if data[jf + 2:jf + 4] != b"kf":
+            raise SaveEditError("bare needs a save without a hired mercenary")
+        data[jm:jf] = b"JM\0\0JM\0\0"  # no items, no corpse
+        data[0x14] &= ~DIED
+    side = src.with_suffix(".d2rl")
+    if side.is_file():
+        dest.with_suffix(".d2rl").write_bytes(side.read_bytes())
+    finalize(dest, data)
+    return dest
