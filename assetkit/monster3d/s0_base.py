@@ -65,9 +65,14 @@ def main(argv=None) -> int:
     report = {"unit": unit_name, "donor": donor, "from": "donor", "lods": [], "files": {}}
     textures = {}           # usage -> donor logical path
     bounds = None
+    # a composite donor (skeleton1: a part per slot, lit/med/hvy) has no torso: its always-shown base body is the template
+    stem = "torso" if (common.D2R / donor_dir / "torso_lod0.model").is_file() else "base_body"
     for k in range(5):
-        src = common.D2R / donor_dir / ("torso_lod%d.model" % k)
+        src = common.D2R / donor_dir / ("%s_lod%d.model" % (stem, k))
         g, tree = d2r_mesh.load_model(src)
+        if stem != "torso":     # its model skeleton is the base body's few bones: the unit's full skeleton instead
+            tree["Skeletons"][0]["Bones"] = d2r_mesh.load_model(
+                common.D2R / donor_dir / "skeleton" / ("%s.skeleton" % donor))[1]["Skeletons"][0]["Bones"]
         for mesh in tree["Meshes"]:
             maps = mesh["MaterialBindings"][0]["Material"]["Maps"] if mesh["MaterialBindings"] else []
             ren = {}
@@ -117,8 +122,9 @@ def main(argv=None) -> int:
     unit = json.loads((common.D2R / (donor_dir + ".json")).read_text(encoding="utf-8"))
     model = "data/" + folder + "/torso.model"
     unit["name"] = unit_name
-    unit["entities"] = [e for e in unit["entities"] if e["name"] in ("entity_root", "entity_torso")]
+    unit["entities"] = [e for e in unit["entities"] if e["name"] in ("entity_root", "entity_" + stem)]
     root, torso = unit["entities"]
+    torso["name"] = "entity_torso"
     for c in torso["components"]:
         if c["type"] == "ModelDefinitionComponent":
             c["filename"] = model
