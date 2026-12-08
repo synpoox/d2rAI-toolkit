@@ -4,7 +4,7 @@
         every mode: frame PNGs at 1x on the mode's common canvas + frames.json (each mode's box with the unit's ground point
         as origin, directions, frames, COF speed), in <stages>/1-frames/classic/<mode>/d<D>_f<NN>.png
   python -m hdkit.monster3d.s1_frames --monster <monster.json> up MODE:FRAME [...]
-        the directions of those frames 4x (de-dither + Real-ESRGAN x4plus, alpha by Lanczos + threshold), GPU gate first.
+        the directions of those frames 4x (de-dither + Real-ESRGAN x4plus, alpha by Lanczos + threshold).
         Optional: needs realesrgan-ncnn-vulkan (HDKIT_M3D_REALESRGAN, an outside program; its model weights are
         BSD-3-Clause and never shipped here). The hand-built route needs only `classic`.
 
@@ -48,8 +48,6 @@ def classic():
 
 def up(picks, method="dedither+esrgan:realesrgan-x4plus"):
     from hdkit.sprite3d import upscale
-    if not common.gpu_gate(240):
-        return 1
     data = monster_sheet.load(need_token())
     pal = monster_sheet.act_palette(int(common.MONSTER.get("act") or 1))
     work = common.EV / "tmp"

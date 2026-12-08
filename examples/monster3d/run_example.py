@@ -11,8 +11,7 @@ none):
   HDKIT_CLASSIC       a folder holding data/global/monsters/mm and data/global/excel (D2R's own classic files)
   HDKIT_PALETTE_ROOT  a folder holding data/global/palette/act1/pal.dat (or [game] dir for a CASC read)
 Every output goes to --work (default <hdkit work>/monster3d-example). Nothing is written anywhere else and no game is
-started. The GPU steps (viewer sheets) and the Blender bake wait for nothing: run them when the machine is free
-(`python -m hdkit.gpugate`).
+started.
 
 Steps: classic frames -> a base stage from the donor -> a procedural body -> its viewer sheet; with --blender also the
 designed body of the guide (design graph, Blender model, displacement and paint, Cycles bake, weights, build) with the

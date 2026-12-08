@@ -6,8 +6,7 @@ mod's built data first, then the game's CASC storage through a capped cache). Wo
 map in the viewer, and run the game only for the final sign-off. Target: D2R 3.3 build 93847.
 
 Code: `hdkit/view/` (CLI `python -m hdkit.view`, browser page in `hdkit/view/web/`, the CASC cache `casc.py`, the MCP
-server `mcp_server.py`), the map viewer `hdkit/view/mapview/`, the sign-off `hdkit/signoff/`, the GPU gate
-`hdkit/gpugate.py`, the art store `hdkit/store.py`. Config: `hdkit/site.py`, read from `hdkit.toml`
+server `mcp_server.py`), the map viewer `hdkit/view/mapview/`, the sign-off `hdkit/signoff/`, the art store `hdkit/store.py`. Config: `hdkit/site.py`, read from `hdkit.toml`
 (copy `hdkit/hdkit.example.toml`). MCP setup: [mcp/README.md](../mcp/README.md).
 
 ## Setup
@@ -19,7 +18,8 @@ server `mcp_server.py`), the map viewer `hdkit/view/mapview/`, the sign-off `hdk
 - `[game] dir` in `hdkit.toml`: a game folder whose CASC storage is read on demand (best a test copy, see
   [../testing/README.md](../testing/README.md)). See [HDKit setup](../docs/hdkit.md#windows-setup) for Windows CASC
   and local extract roots.
-- `[locks] globs`: the lock files that mean a game run is in progress. GPU jobs and CASC reads wait while one exists.
+- `[locks]`: a game folder mapped to the lock a test run holds while it uses that folder. A CASC read of a folder waits
+  only while that folder's own lock exists. There is no GPU/CPU load gate.
 
 ## Commands
 
@@ -31,7 +31,6 @@ python -m hdkit.view watch render <asset> ...              render again whenever
 python -m hdkit.view compare <render.png> <shot.png> --shot-feet x,y --twin <shot without the unit>
 python -m hdkit.view ls units|models|clips --root ...      what the roots hold
 python -m hdkit.view camera --height 900                   the game camera as numbers
-python -m hdkit.view gate                                  may a GPU job run now
 python -m hdkit.view serve-web <bundle>                    the browser page on 127.0.0.1
 python -m hdkit.view map ls|info|classic|hd|sheet|cell|edit|serve ...   the map viewer
 ```
@@ -114,19 +113,12 @@ direction and facing key); the testing tools in [../testing/](../testing/README.
 [../docs/testing.md](../docs/testing.md) are that framework's shape. On Linux the game runs on a private display, never
 on the user's desktop. Settings come from `[signoff]` in `hdkit.toml`.
 
-## The GPU gate
+## Slot locks and CASC
 
-A machine that runs game tests beside offline renders needs one rule: **no render while a test run holds its lock, and none
-while the GPU or CPU is busy.** `python -m hdkit.gpugate` (or `hdkit.view gate`) prints one reading; exit 0 = free.
-
-| Platform | GPU reading | CPU reading |
-|-|-|-|
-| Windows | the "GPU Engine" performance counters (vendor-neutral; per-process instances of one engine summed, busiest engine wins) | processor time |
-| Linux | amdgpu's `/sys/class/drm/card*/device/gpu_busy_percent`, middle value of 5 samples of the busiest card | one-minute load average as a share of the logical CPUs |
-| No GPU counter | locks and CPU only | |
-
-`nvidia-smi` exists only on NVIDIA machines, so a gate built on it never says "free" on others. Every GPU job of hdkit
-(renders, upscales) waits at the gate and never overrides it.
+CascLib opens a game's storage without write sharing, so a CASC read of a folder a test run is using could make the game
+or launcher fail. A CASC read therefore waits (600 s at most) while that folder's own slot lock exists (`[locks]` in
+`hdkit.toml`). Locks of other slots do not block it; a render waits only through such a CASC read.
+There is no GPU or CPU load gate: idle desktop compositing alone sat above any fixed limit (#462).
 
 ## The art store
 

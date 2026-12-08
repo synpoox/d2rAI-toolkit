@@ -65,7 +65,7 @@ game file; `fx_export` writes it to `<mod>/data/<logical path>`, validates it an
 The tables a cast needs (missiles.txt, skills.txt, overlay.txt) come from a folder you name (`--tables` or
 `HDFX_TABLES`); nothing mod-specific is in hdkit.
 
-GPU renders pass the GPU gate (`python -m hdkit.gpugate`) and run under a memory cap (`python -m hdkit.memwatch --gb 9
+GPU renders run under a memory cap (`python -m hdkit.memwatch --gb 9
 -- ...`). Game files are read through the viewer's roots (`--roots name=folder`, `HDKIT_VIEW_ROOTS`, or `casc` with
 `[game] dir` in `hdkit.toml`) and never written.
 

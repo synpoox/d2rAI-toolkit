@@ -3,7 +3,7 @@
 - `render.water_uniforms`: the WaterMaterial values packed as ps_water_p reads its cb4 (capture r3-calibfix r4 eid 19928:
   Shallow, Deep, TransmissionMax, ..., FoamAlbedo + ShoreFoamDepth, ..., Roughness), colours sRGB-decoded.
 - `render.water_material`: entry fs_water, premultiplied over (blend 3), the model's normal / detail / foam maps.
-- With a GPU (HDFX_GPU_TESTS=1, pass hdkit.gpugate first): a water quad over a floor just below it draws lighter (shore
+- With a GPU (HDFX_GPU_TESTS=1): a water quad over a floor just below it draws lighter (shore
   foam, shallow colour) than over a deep floor; a `gpu.Prepared.occluders` quad above it hides it and adds no colour.
 """
 import os

@@ -4,9 +4,7 @@
   python mcp/hdkit_view_server.py                               (the same, from any folder; see mcp/README.md)
 
 Every tool builds the CLI's own argument list and calls the CLI's function (`cli.render_cmd`, `sheet_cmd`, `turntable_cmd`,
-`compare_cmd`, `info_cmd`, `rig.resolve`): this file holds no rendering or measuring code. GPU tools pass `hdkit.gpugate`
-first on every call and answer {"refused": true, "why": ...} while a game-slot run holds its lock or the GPU or CPU is
-busy (`wait_s` waits up to that long). Paths are returned, not image bytes, except one PNG of at most HDKIT_MCP_INLINE_KB
+`compare_cmd`, `info_cmd`, `rig.resolve`): this file holds no rendering or measuring code. Paths are returned, not image bytes, except one PNG of at most HDKIT_MCP_INLINE_KB
 (default 256) KiB per call. Outputs of at least `store_min_mb` (default HDKIT_MCP_STORE_MB, 16) move into the content
 store by hash (hdkit.store; HDKIT_STORE or the site store) with an art-manifest.json next to metrics.json.
 
@@ -27,7 +25,6 @@ import threading
 from pathlib import Path
 
 from . import cli, rig as rig_mod
-from .. import gpugate
 from ..fx import api as fx_api
 
 INLINE_MAX = int(float(os.environ.get("HDKIT_MCP_INLINE_KB", "256")) * 1024)
@@ -75,16 +72,6 @@ def parse(argv: list):
             return cli.build_parser().parse_args(argv)
         except SystemExit as e:
             raise ValueError("bad arguments %s (exit %s)" % (argv, e.code)) from None
-
-
-def gate(wait_s: float = 0.0) -> dict | None:
-    """None when a GPU job may run; else the polite refusal."""
-    rd = gpugate.check() if wait_s <= 0 else gpugate.wait_free(every=min(15.0, wait_s), most=wait_s, log=log)
-    if rd.free:
-        return None
-    return {"refused": True, "why": rd.why, "gate": rd.as_dict(),
-            "advice": "GPU jobs wait while a game-slot run holds its lock or the GPU/CPU is busy; ask again later "
-                      "(or pass wait_s)"}
 
 
 def _gpu_renderer():
@@ -151,10 +138,7 @@ def _summary(rep: dict, out: Path) -> dict:
     return s
 
 
-def run_gpu(cmd: str, asset: str, opts: dict, wait_s: float = 0.0, store_min_mb: float | None = None) -> list:
-    refusal = gate(wait_s)
-    if refusal:
-        return _content(refusal)
+def run_gpu(cmd: str, asset: str, opts: dict, store_min_mb: float | None = None) -> list:
     roots = opts.pop("root", None) or default_roots()
     if not roots and not asset.startswith("card:"):
         raise ValueError("no roots: pass roots=[\"name=folder\", ...] or set HDKIT_VIEW_ROOTS")
@@ -165,7 +149,7 @@ def run_gpu(cmd: str, asset: str, opts: dict, wait_s: float = 0.0, store_min_mb:
     out = Path(opts.pop("out", None) or (out_root() / cmd / ("%s_%s" % (name, tag))))
     from .. import site
     out = site.writable_path(out, fx_api.make_fs(roots).roots)
-    opts.update(root=roots, out=str(out), no_gate=True,
+    opts.update(root=roots, out=str(out),
                 store_min_mb=STORE_MIN_MB if store_min_mb is None else store_min_mb)
     a = parse(argv_of(cmd, [asset], opts))
     with _LOCK, contextlib.redirect_stdout(sys.stderr):
@@ -220,11 +204,6 @@ def build():
         sub-tile step, feet pixel, basis vectors, facing formula, and where each number comes from."""
         return cli.info_cmd(parse(argv_of("camera", [], {"height": height, "zoom": zoom})))
 
-    @srv.tool(annotations=ro)
-    def view_gate() -> dict:
-        """May a GPU job run now: held game-slot locks, GPU engine and CPU load."""
-        return cli.info_cmd(parse(["gate"]))
-
     @srv.tool(annotations=wr)
     def view_render(asset: str, roots: list[str] | None = None, mode: str | None = None, clip: str | None = None,
                     facing: int | None = 0, dir64: list[int] | None = None, facings: int = 1, frame: float = 0.0,
@@ -232,7 +211,7 @@ def build():
                     rig: str = "default", size: str = "300x300", scale: float = 1.0, ss: int = 2, glow: bool = True,
                     hide: list[str] | None = None, layer_scale: float = 1.0, bg: str = "transparent", el: float = 30.0,
                     origin: str | None = None, lod: int = 0, name: str | None = None, out: str | None = None,
-                    store_min_mb: float | None = None, wait_s: float = 0.0):
+                    store_min_mb: float | None = None):
         """Render a still of a unit, model or classic card (`card:<frames folder>`) at the game camera: PNG path(s) and
         measures (on-screen height, luma, coverage, texels per pixel); the full report is in metrics.json. facing: key
         0..7 (0 = screen bottom, clockwise), or dir64 list, or facing=None with facings=8. mode: dt nu wl gh a1 ...
@@ -244,21 +223,20 @@ def build():
         o.update(_facing_opts(facing, dir64, facings))
         if passes:
             o["passes"] = ",".join(passes)
-        return run_gpu("render", asset, o, wait_s, store_min_mb)
+        return run_gpu("render", asset, o, store_min_mb)
 
     @srv.tool(annotations=wr)
     def view_sheet(asset: str, modes: list[str] | None = None, roots: list[str] | None = None, facings: int = 8,
                    dir64: list[int] | None = None, frame: float = 0.0, time: float | None = None, pass_name: str = "lit",
                    rig: str = "default", size: str = "200x220", scale: float = 1.0, ss: int = 2, glow: bool = True,
                    hide: list[str] | None = None, bg: str = "transparent", el: float = 30.0, origin: str | None = None,
-                   name: str | None = None, out: str | None = None, store_min_mb: float | None = None,
-                   wait_s: float = 0.0):
+                   name: str | None = None, out: str | None = None, store_min_mb: float | None = None):
         """A contact sheet of modes (rows: mode codes or clip names) x facings (columns) of one unit: the sheet PNG (inline
         when small), each cell's measures, metrics.json."""
         o = _render_opts(None, None, frame, time, None, scale, size, ss, pass_name, rig, glow, hide, None, bg, el, origin,
                          None, out, name, roots)
         o.update(_facing_opts(None, dir64, facings), modes=",".join(modes or ["nu"]))
-        return run_gpu("sheet", asset, o, wait_s, store_min_mb)
+        return run_gpu("sheet", asset, o, store_min_mb)
 
     @srv.tool(annotations=wr)
     def view_turntable(asset: str, frames: int = 24, roots: list[str] | None = None, mode: str | None = None,
@@ -266,13 +244,13 @@ def build():
                        pass_name: str = "lit", rig: str = "default", size: str = "240x260", scale: float = 1.0,
                        ss: int = 2, glow: bool = True, bg: str = "transparent", anim: list[str] | None = None,
                        anim_fps: float = 12.0, name: str | None = None, out: str | None = None,
-                       store_min_mb: float | None = None, wait_s: float = 0.0):
+                       store_min_mb: float | None = None):
         """One full turn of a unit in `frames` steps from facing key `facing`: the frame PNGs, a contact sheet, GIF and/or
         APNG and/or MP4 (anim: gif, apng, mp4)."""
         o = _render_opts(mode, clip, frame, time, None, scale, size, ss, pass_name, rig, glow, None, None, bg, None, None,
                          None, out, name, roots)
         o.update(_facing_opts(facing, None, 1), frames=frames, anim=",".join(anim or ["gif", "apng"]), anim_fps=anim_fps)
-        return run_gpu("turntable", asset, o, wait_s, store_min_mb)
+        return run_gpu("turntable", asset, o, store_min_mb)
 
     @srv.tool(annotations=ro)
     def view_rig_load(spec: str = "game") -> dict:
@@ -336,7 +314,7 @@ def build():
 
     @srv.tool(annotations=wr)
     def view_export_web(asset: str, out: str, roots: list[str] | None = None, classic: str | None = None,
-                        clip_fps: float = 50.0, refs: bool = True, ref_aniso: int = 1, wait_s: float = 0.0) -> dict:
+                        clip_fps: float = 50.0, refs: bool = True, ref_aniso: int = 1) -> dict:
         """Export a unit as a bundle for the browser viewer (scene.json, meshes, skeleton, sampled clips, texture mips,
         tone table) plus, unless refs=False, the CLI stills the page's Match CLI check compares against. classic:
         frames.json of the classic modes. ref_aniso: anisotropy of the stills and of the page's check (1 = matched: Chrome's
@@ -344,13 +322,8 @@ def build():
         from .. import site
         from . import export_web
         out = str(site.writable_path(out, fx_api.make_fs(roots).roots))
-        if refs:
-            refusal = gate(wait_s)
-            if refusal:
-                return refusal
         a = parse(argv_of("export-web", [asset], {"root": roots or default_roots(), "out": out, "classic": classic,
-                                                  "clip_fps": clip_fps, "no_refs": not refs, "ref_aniso": ref_aniso,
-                                                  "no_gate": True}))
+                                                  "clip_fps": clip_fps, "no_refs": not refs, "ref_aniso": ref_aniso}))
         with _LOCK, contextlib.redirect_stdout(sys.stderr):
             S = None
             if refs:
@@ -378,8 +351,7 @@ def build():
     @srv.tool(annotations=wr)
     def map_render(map: str, kind: str = "classic", cells: str | None = None, scale: float | None = None,
                    layers: str | None = None, source: str = "auto", work: str | None = None, el: float | None = None,
-                   az: float | None = None, isolate: bool = False, grid: bool = False, out: str | None = None,
-                   wait_s: float = 0.0):
+                   az: float | None = None, isolate: bool = False, grid: bool = False, out: str | None = None):
         """Render a whole map (cells None) or a region (cells 'x0,y0,x1,y1', inclusive) as kind 'classic' (.ds1 + .dt1 +
         act palette, D2 draw order), 'hd' (the D2R/mod preset in the game camera) or 'sheet' (classic | HD | blend on the
         same cell pixels). scale: px per native classic px (default 0.5 whole, 1 region; HD uses scale x 2/3 so cells
@@ -388,10 +360,6 @@ def build():
         with classic). Returns the PNG path and the render's JSON (missing tiles, notes); small PNGs inline."""
         if scale is None:
             scale = 1.0 if cells else 0.5
-        if kind in ("hd", "sheet"):
-            refused = gate(wait_s)
-            if refused:
-                return _content(refused)
         with _LOCK:
             if kind == "classic":
                 lay = layers
@@ -399,9 +367,9 @@ def build():
                     lay = (lay + ",+grid,+coords") if lay else "+grid,+coords"
                 r = map_api.render_classic(map, cells, scale, lay, source, work, isolate, out)
             elif kind == "hd":
-                r = map_api.render_hd(map, cells, scale, layers, source, work, out, el=el, az=az, gate=False, grid=grid)
+                r = map_api.render_hd(map, cells, scale, layers, source, work, out, el=el, az=az, grid=grid)
             elif kind == "sheet":
-                r = map_api.render_sheet(map, cells, scale, layers, None, source, work, out, gate=False, grid=grid)
+                r = map_api.render_sheet(map, cells, scale, layers, None, source, work, out, grid=grid)
             else:
                 return _content({"error": "kind: classic, hd or sheet"})
         return _content(r, r.get("png"))
@@ -521,15 +489,15 @@ def build():
     def fx_render(path: str, t: float = 1.0, clip: dict | None = None, cam: dict | None = None,
                   context: dict | None = None, size: str = "640x480", format: str = "png", seed: int = 0,
                   attrs: dict | None = None, bg: str = "#101014", out: str | None = None,
-                  roots: list[str] | None = None, wait_s: float = 0.0):
+                  roots: list[str] | None = None):
         """Draw an effect: a still at time t, or clip {"t0", "t1", "fps"} as numbered PNGs, gif, apng or mp4. context: null,
         {"kind": "unit", "unit", "clip", "t0", "rate"} (every bone the unit binds the effect to), {"kind": "bone", "unit",
         "bone"}, {"kind": "missile", "path", "speed", "events"}, {"kind": "skill", "unit",
-        "cast_frame"} or {"kind": "scene", "map", "xy"}. cam: {"preset": orbit|game, az, el, dist, target, ortho}. GPU:
-        refused politely while a game-slot run holds the GPU (wait_s waits). Paths returned; one small PNG inline."""
+        "cast_frame"} or {"kind": "scene", "map", "xy"}. cam: {"preset": orbit|game, az, el, dist, target, ortho}. Paths
+        returned; one small PNG inline."""
         with _LOCK:
             res = fx_api.call("fx_render", path=path, t=t, clip=clip, cam=cam, context=context, size=size, format=format,
-                              seed=seed, attrs=attrs, bg=bg, out=out, roots=roots, wait_s=wait_s)
+                              seed=seed, attrs=attrs, bg=bg, out=out, roots=roots)
         first = next((f for f in res.get("files", []) if f.endswith(".png")), None)
         return _content(res, first)
 
@@ -565,7 +533,7 @@ def build():
     return srv
 
 
-TOOL_NAMES = ("view_assets", "view_resolve", "view_camera", "view_gate", "view_render", "view_sheet", "view_turntable",
+TOOL_NAMES = ("view_assets", "view_resolve", "view_camera", "view_render", "view_sheet", "view_turntable",
               "view_rig_load", "view_rig_save", "view_compare", "view_export_web", "view_signoff_sheet",
               "map_list", "map_info", "map_render", "map_cell", "map_edit_init", "map_edit",
               "fx_list", "fx_inspect", "fx_edit", "fx_session", "fx_validate", "fx_create", "fx_script_read",

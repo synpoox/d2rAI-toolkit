@@ -611,8 +611,7 @@ Script) -> str` (readable, re-compilable for the opcodes it covers). Spec in `do
 Every function takes and returns JSON-able values; files are paths. Tools (names fixed; schemas in `docs/hdfx-mcp.md`):
 `fx_list(pattern, roots)`, `fx_inspect(path)`, `fx_edit(path, ops, out)`, `fx_validate(path)`, `fx_create(template|layers,
 out)`, `fx_script_read(path, script)`, `fx_script_write(path, script, source, out)`, `fx_render(path, t|clip, cam, context,
-size, format png|gif|mp4)`, `fx_export(path, mod_dir)`, `fx_coverage(pattern)`. GPU ones pass `hdkit.gpugate` first, as the
-existing `view_*` tools do. The web editor calls the same functions over `view/webserve.py` JSON endpoints. The editor page, its panels and what it needs from each lane: `docs/hdfx-web.md`.
+size, format png|gif|mp4)`, `fx_export(path, mod_dir)`, `fx_coverage(pattern)`. The web editor calls the same functions over `view/webserve.py` JSON endpoints. The editor page, its panels and what it needs from each lane: `docs/hdfx-web.md`.
 Added by lane mcp: `fx_session(out, action)` (undo/redo/history of the edit session's working copy: every edit tool writes
 a working copy, never the game file). Script ids are 1-based object numbers (as the listing prints them); errors are
 `{"ok": false, "error": {code, message, needs}}`, `needs` = the lane whose module is missing. Op payloads (incl. the `color` op:
@@ -844,11 +843,9 @@ runs it; `hdkit.fx.calib` holds the general parts, and every path, slot and mod 
   (`--root edited=<folder holding <logical>> --root casc`, first root wins), and `build_pair` puts in-game edited, viewer
   edited and in-game unedited (and viewer unedited) side by side with tint numbers. **Roots matter**: edit the game's own
   file (`roots=["casc"]`); a cache of another game build (Mephisto's smoke: 104,698 bytes against the game's 83,268)
-  loads but is not what the game has. The GPU gate blocks every viewer render while any game holds its lock, so a runner
-  renders after its game runs and waits for the gate.
+  loads but is not what the game has.
 
 ## Heavy jobs
 
 Renders and long sims run under `python -m hdkit.memwatch --gb 9 -- ...` (a resident-memory cap; `prlimit --as` does not
-work for the GPU tools because the Vulkan driver reserves several GB of address space) and pass `python -m hdkit.gpugate`
-first (never override it). Licences of everything ported or read: `hdkit/THIRD_PARTY.md`.
+work for the GPU tools because the Vulkan driver reserves several GB of address space). Licences of everything ported or read: `hdkit/THIRD_PARTY.md`.

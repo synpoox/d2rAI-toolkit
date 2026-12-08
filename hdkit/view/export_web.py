@@ -254,7 +254,7 @@ def add_refs(out, S, specs: list, log=print) -> list:
     doc = json.loads((out / "scene.json").read_text(encoding="utf-8"))
     refs = []
     for i, spec in enumerate(specs):
-        argv = ["render", S.a.asset, "--no-gate", "--out", str(out / "refs" / "_work"), "--name", "ref%02d" % i]
+        argv = ["render", S.a.asset, "--out", str(out / "refs" / "_work"), "--name", "ref%02d" % i]
         for r in S.a.root:
             argv += ["--root", r]
         for k, v in spec.items():
@@ -353,12 +353,7 @@ def export_cmd(a, log=print, S=None) -> dict:
         unit = scene.load_unit(fs, a.asset, a.lod)
     else:
         if S is None:            # the stills render at the matched anisotropy (the renderer's sampler is fixed)
-            from .. import gpugate
             from . import gpu
-            if not a.no_gate:
-                reading = gpugate.check()
-                if not reading.free:
-                    raise SystemExit(f"GPU gate: {reading.why}")
             S = cli.Session(a, log, R=gpu.Renderer(msaa=a.msaa, aniso=a.ref_aniso))
         fs, unit = S.fs, S.unit
     rigs = {"default": rig_mod.default(), "game": rig_mod.game()}

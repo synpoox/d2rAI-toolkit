@@ -1,7 +1,7 @@
 """hdkit.view.shadow: D2R's directional shadow slices, casters, receivers, coverage (lane hdfx-r3-shadows).
 
 CPU tests need no game files; the corpus test skips without the 95032 tree; the GPU test runs with HDFX_GPU_TESTS=1
-and a free hdkit GPU gate (it skips otherwise)."""
+(it skips otherwise)."""
 import os
 import sys
 import unittest
@@ -176,16 +176,10 @@ class TestCoverage(unittest.TestCase):
 
 def _gpu_free():
     import os
-    if os.environ.get("HDFX_GPU_TESTS") != "1":
-        return False
-    try:
-        from hdkit import gpugate
-        return gpugate.check().free
-    except Exception:  # noqa: BLE001
-        return False
+    return os.environ.get("HDFX_GPU_TESTS") == "1"
 
 
-@unittest.skipUnless(_gpu_free(), "GPU tests: set HDFX_GPU_TESTS=1 (and a free GPU gate)")
+@unittest.skipUnless(_gpu_free(), "GPU tests: set HDFX_GPU_TESTS=1")
 class TestGpu(unittest.TestCase):
     def test_box_shadow(self):
         """A box over a ground quad: the ground behind the box (away from the key light) is darker with shadows on, the

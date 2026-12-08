@@ -1,5 +1,5 @@
 """Lane hdfx-r3-shadows2: spot-light and shadowed-point shadows, depth clamp, the game's caster rules (view/shadow.py).
-No game files needed; the GPU test is opt-in (HDFX_GPU_TESTS=1, GPU gate free) like the other GPU tests."""
+No game files needed; the GPU test is opt-in (HDFX_GPU_TESTS=1) like the other GPU tests."""
 import math
 import sys
 import unittest
@@ -202,16 +202,10 @@ class TestShaders(unittest.TestCase):
 
 def _gpu_free():
     import os
-    if os.environ.get("HDFX_GPU_TESTS") != "1":
-        return False
-    try:
-        from hdkit import gpugate
-        return gpugate.check().free
-    except Exception:  # noqa: BLE001
-        return False
+    return os.environ.get("HDFX_GPU_TESTS") == "1"
 
 
-@unittest.skipUnless(_gpu_free(), "GPU tests are opt-in (HDFX_GPU_TESTS=1) and need the GPU gate free")
+@unittest.skipUnless(_gpu_free(), "GPU tests are opt-in (HDFX_GPU_TESTS=1)")
 class TestGpu(unittest.TestCase):
     def test_pipelines_build(self):
         # the patched receivers, the casters (slices, spot maps, cube) and the ground pass compile and bind

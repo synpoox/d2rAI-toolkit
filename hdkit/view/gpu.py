@@ -808,10 +808,9 @@ class Renderer:
         rp.draw(3)
 
     def render_streamed(self, prep, cam, size, origin, path, pass_name="lit", light=None, glow=True, ss=1, tile=4096,
-                        gate=None, log=print, keep=(), rig=None) -> dict:
+                        log=print, keep=(), rig=None) -> dict:
         """Like render, but each row of tiles goes straight into a PNG at `path` (straight alpha); each tile is
-        reduced to 8 bits as it arrives, so memory holds one row of 8-bit tiles. `gate()` is called before each tile row
-        and may wait (GPU gate). `keep`: output-pixel rectangles (x0, y0, w, h) whose stitched pixels are returned (seam
+        reduced to 8 bits as it arrives, so memory holds one row of 8-bit tiles. `keep`: output-pixel rectangles (x0, y0, w, h) whose stitched pixels are returned (seam
         checks). Returns timing, the plan and the kept crops."""
         if rig is not None:
             light = rig.light
@@ -827,8 +826,6 @@ class Renderer:
         kept = {}
         t0 = time.time()
         for row in tiling.rows(plan):
-            if gate:
-                gate()
             y0, h = row[0][1], row[0][3]
             block = np.zeros((h // ss, W, 4), np.uint8)
             for rect in row:

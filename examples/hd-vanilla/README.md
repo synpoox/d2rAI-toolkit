@@ -27,7 +27,6 @@ The steps (each is one `python -m hdkit.view ...` command you can run alone):
 
 | Step | Command | Output |
 |-|-|-|
-| GPU gate | `gate` | JSON: free or busy, and why |
 | Camera | `camera` | the game camera's numbers |
 | Clips | `ls clips hd/character/enemy/mummy1.json` | the unit's clips, modes and parts |
 | One frame | `render ... --mode wl --facing 2` | PNG + metrics.json |

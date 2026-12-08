@@ -82,7 +82,6 @@ def _hd_args(h):
     h.add_argument("--rig", default="vis", help="vis (the map biome's own vis file, default), game, default, vis:<file> or a rig JSON")
     h.add_argument("--ss", type=int, default=1)
     h.add_argument("--msaa", type=int, default=1, choices=(1, 4), help="anti-aliasing samples (default 1: off, as the game draws)")
-    h.add_argument("--no-gate", action="store_true")
     h.add_argument("--grid", action="store_true", help="draw the cell grid over the HD image")
 
 
@@ -106,7 +105,7 @@ def main(argv=None) -> int:
         fn = api.render_hd if a.cmd == "hd" else api.render_sheet
         kw = dict(cells=a.cells, scale=_default_scale(a), layers=a.layers, source=a.source, work=a.work, out=a.out,
                   png=a.png, preset=a.preset, roots=a.root or None, el=a.el, az=a.az, rig=a.rig, ss=a.ss,
-                  gate=not a.no_gate, rise=a.rise, grid=a.grid, msaa=a.msaa, log=log)
+                  rise=a.rise, grid=a.grid, msaa=a.msaa, log=log)
         if a.cmd == "sheet":
             kw["classic_layers"] = a.classic_layers
         r = fn(a.map, **kw)

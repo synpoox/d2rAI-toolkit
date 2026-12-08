@@ -6,7 +6,7 @@ metrics.json (renderers, material keywords, stand-ins used, notes). The effect i
 the unit's facing (or by the unit JSON's VfxDefinitionComponent transforms, listed in metrics.json).
 
 Simulation: lane vm's hdkit.fx.sim.Sim (the effect's own scripts), one per placed copy.
-Every render passes the hdkit GPU gate (--no-gate skips it) and should run under `python -m hdkit.memwatch`.
+Every render should run under `python -m hdkit.memwatch`.
 
   --only 0,1   draw only these renderer indices;  --hide-fx 2,7   leave these out
   --gain 1     effect colour scale;  --exposure 0.073125   the game's cb10[0].x (default: the rig's)
@@ -343,13 +343,8 @@ def run(a, log=print) -> dict:
     if a.cast:
         from . import fxcast
         return fxcast.run(a, log)
-    from .. import gpugate
     from ..fx import modeltrack, render as fxr_mod, rspec
     from . import gpu, rig
-    if not a.no_gate:
-        rd = gpugate.check()
-        if not rd.free:
-            raise SystemExit("GPU gate: %s (use --no-gate to override)" % rd.why)
     fs = vfs.Layered(vfs.parse_roots(a.root))
     data = fs.read(a.asset)
     eff = rspec.load(data)

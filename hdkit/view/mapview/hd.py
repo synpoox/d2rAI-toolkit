@@ -262,18 +262,13 @@ def view_box(fr: Frame, cam, top: float = 40.0):
 
 
 def render(src, fr: Frame, layers=None, preset_path=None, roots=None, work_data=None, el=None, az=None, rig="vis", ss=1,
-           gate=True, log=None, light_gain=None, player=None, pass_name="lit", msaa=1):
+           log=None, light_gain=None, player=None, pass_name="lit", msaa=1):
     """-> (PIL RGBA image, info). Default angles: pixel-aligned with the classic frame; other angles (orbit): the frame's
     cells fitted into an image of about the same size."""
     from PIL import Image
     from .. import rig as rigmod
     t0 = time.time()
     layers = parse_layers(layers) if not isinstance(layers, set) else layers
-    if gate:
-        from ... import gpugate
-        rd = gpugate.check()
-        if not rd.free:
-            raise RuntimeError("GPU gate: %s (gate=False / --no-gate overrides)" % rd.why)
     from .. import scene as scene_mod
     # a frame far below 1:1 needs none of the top mips: at scale s < 1 one classic pixel is s px, so floor(log2(1 / s))
     # levels are dropped (texels stay at or under one screen pixel even for 1x art); saves most of the memory of 4x atlases

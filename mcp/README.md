@@ -18,8 +18,8 @@ point an MCP client starts.
    ```
 
 2. A config: copy `hdkit/hdkit.example.toml` to `hdkit.toml` and set at least `[game] dir` (a D2R folder whose CASC
-   storage is read, read only; best a test copy), `[paths] work` (where renders go) and `[locks] globs` if you run test
-   games (GPU jobs then wait while a game runs). For CASC and local-extract setup, see [HDKit setup](../docs/hdkit.md#windows-setup).
+   storage is read, read only; best a test copy), `[paths] work` (where renders go) and, if `[game] dir` is a test
+   slot, its lock in `[locks]` (CASC reads of it then wait while a run holds the slot). For CASC and local-extract setup, see [HDKit setup](../docs/hdkit.md#windows-setup).
 
 3. Tell your MCP client how to start it. For Claude Code, add this to the project's `.mcp.json` (paths are yours;
    `mcp.example.json` has the same block):
@@ -55,14 +55,14 @@ point an MCP client starts.
    ```
 
 4. Check it: `.venv-hd/Scripts/python mcp/hdkit_view_server.py` must start and wait on stdin (Ctrl+C stops it). In the client, call
-   `view_gate` and `view_camera`; neither needs the GPU.
+   `view_camera`; it needs no GPU.
 
 ## Tools
 
 | Group | Tools | Returns |
 |-|-|-|
-| Look (read only) | `view_assets` (units, models, a unit's clips and parts), `view_resolve` (which root answers a game path), `view_camera` (the game camera's numbers), `view_gate` (may a GPU job run now), `view_rig_load` | data |
-| Render (GPU, behind the gate) | `view_render` (one frame or a pass: lit, albedo, normals, ORM, glow, wire ...), `view_sheet` (modes x facings), `view_turntable`, `view_export_web` (a browser page of one unit) | PNG paths, one small PNG inline, metrics |
+| Look (read only) | `view_assets` (units, models, a unit's clips and parts), `view_resolve` (which root answers a game path), `view_camera` (the game camera's numbers), `view_rig_load` | data |
+| Render (GPU) | `view_render` (one frame or a pass: lit, albedo, normals, ORM, glow, wire ...), `view_sheet` (modes x facings), `view_turntable`, `view_export_web` (a browser page of one unit) | PNG paths, one small PNG inline, metrics |
 | Judge | `view_compare` (a render against a game capture: silhouette IoU, luma, colour), `view_signoff_sheet` (game, viewer and outlines side by side after an in-game sign-off) | data, PNG path |
 | Maps | `map_list`, `map_info`, `map_cell`, `map_render` (classic, HD or both side by side, a whole map or a cell range) | data, PNG |
 | Map working copy | `map_edit_init`, `map_edit` (ops `tile`, `obj-add` / `obj-move` / `obj-remove`, `ent-add` / `ent-move` / `ent-remove`, `show`, on a copy in the work folder) | data |
@@ -76,8 +76,6 @@ point an MCP client starts.
   dedicated local work folder. Export edited effects to a separate mod directory.
 - **No game control.** Starting, driving and stopping a game stays with the testing tools (`testing/`) and
   `python -m hdkit.signoff`, under their locks.
-- **The GPU gate.** Every GPU tool calls `hdkit.gpugate` first and answers `{"refused": true, "why": ...}` while a
-  configured lock is held or the GPU or CPU is busy (`wait_s` waits up to that long). Never work around a refusal.
 - **Large outputs** (16 MB and up, `HDKIT_MCP_STORE_MB`) move into the art store by content hash when one is configured.
 - **Pictures by path.** Only one PNG of at most 256 KiB (`HDKIT_MCP_INLINE_KB`) is sent inline per call.
 

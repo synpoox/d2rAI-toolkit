@@ -7,7 +7,7 @@
 Run it with a python that has hdkit/requirements.txt, from the repository root, with HDKIT_CONFIG pointing at your
 hdkit.toml (examples/hd-vanilla/hdkit.toml is a template). Without --root the base game comes from CASC through the
 capped cache ([game] dir in the config). Every output goes to the config's work folder; nothing is written anywhere else,
-and no game is started. GPU steps wait for the GPU gate and stop if it stays busy.
+and no game is started.
 """
 import argparse
 import subprocess
@@ -27,7 +27,6 @@ def steps(a) -> list:
     def o(name):
         return ["--out", str(out / name)]
     return [
-        ("may the GPU run now", ["gate"]),
         ("the game camera", ["camera"]),
         ("the unit and its clips", ["ls", "clips", unit] + roots),
         ("one frame, walking, facing key 2", ["render", unit, "--mode", "wl", "--facing", "2"] + roots + o("render")),

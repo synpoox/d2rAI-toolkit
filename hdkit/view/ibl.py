@@ -3,7 +3,7 @@ cube, BC6H unsigned float, 256^2, 9 mips) and the SH irradiance the game's shade
 basis 1, y, z, x, xy, yz, 3z^2 - 1, xz, x^2 - y^2 in world axes; docs/hdfx.md "Unit light", lane unitlight).
 
   cube = read_cube(bytes)                 # {"size", "mips", "faces": [[block bytes per mip] x 6], "format"}
-  faces = decode_cube(cube, mip=2)        # (6, n, n, 3) float radiance (GPU: wgpu's BC6H sampler; GPU-gated callers)
+  faces = decode_cube(cube, mip=2)        # (6, n, n, 3) float radiance (GPU: wgpu's BC6H sampler)
   sh = irradiance_sh(faces)               # (9, 3): the game's coefficients (lane hdfx-r3-lighting, checked against the
                                           # capture's CBV 6 of Blood Moor and the Pit, see fx/lighting.py)
 
@@ -12,7 +12,7 @@ are the world axes the shaders use: projecting mip 0 gives the captured CBV 6 nu
 outdoors, calib3 g4 terrain draw 15460; act 1 caves, calib5 s3 draw 8331); every other axis permutation or sign is at
 least 1.7 off. So the game's SH is the plain irradiance projection of the cube's top mip, nothing fitted.
 
-Table: `python -m hdkit.view.ibl --root casc --out hdkit/fx/ibl_sh.json` decodes every cube the biomes name (GPU-gated)
+Table: `python -m hdkit.view.ibl --root casc --out hdkit/fx/ibl_sh.json` decodes every cube the biomes name (GPU)
 and writes {cube logical path: {"sh": 9 x 3, "biomes": [...]}}; `fx.lighting` reads it so renders need no GPU decode.
 """
 import struct
@@ -67,8 +67,7 @@ DECODE_WGSL = """
 
 
 def decode_cube(cube: dict, mip: int = 2, device=None) -> np.ndarray:
-    """(6, n, n, 3) float32 radiance of mip `mip`, decoded by the GPU (wgpu feature texture-compression-bc). The caller
-    owns the GPU gate (hdkit.gpugate)."""
+    """(6, n, n, 3) float32 radiance of mip `mip`, decoded by the GPU (wgpu feature texture-compression-bc)."""
     import wgpu
     if device is None:
         ad = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
@@ -191,17 +190,13 @@ def main(argv=None):
     import argparse
     import json
     from . import vfs
-    ap = argparse.ArgumentParser(description="SH irradiance of every biome's IBL cube (GPU decode; run behind hdkit.gpugate)")
+    ap = argparse.ArgumentParser(description="SH irradiance of every biome's IBL cube (GPU decode)")
     ap.add_argument("--root", action="append", default=[], help="vfs root spec (casc, name=folder); first wins")
     ap.add_argument("--biome", action="append", default=[], help="biome names (default: every biome the roots list "
                                                                   "plus the vis file prefixes)")
     ap.add_argument("--extra", default="", help="comma list of more biome names to try")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    from .. import gpugate
-    reading = gpugate.check()
-    if not reading.free:
-        raise SystemExit(f"GPU gate: {reading.why}")
     fs = vfs.Layered(vfs.parse_roots(a.root or ["casc"]))
     names = a.biome or biome_names(fs)
     names = sorted(set(names) | {x for x in a.extra.split(",") if x})

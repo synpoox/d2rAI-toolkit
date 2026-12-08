@@ -1,6 +1,6 @@
 """Lane mats: the other D2R materials (docs/hdfx-shaders.md 8-12). Material classes and keywords (fx/shad.py), the
 packers' liquid inputs and normal bending, Material.of for Smoke / lit Uber / Liquid / default mesh / standard / stencil,
-the uniforms block, the coverage sets, and (GPU gate free) one render per new fragment entry. No game files needed."""
+the uniforms block, the coverage sets, and (HDFX_GPU_TESTS=1) one render per new fragment entry. No game files needed."""
 import sys
 import unittest
 from pathlib import Path
@@ -160,14 +160,11 @@ class Coverage(unittest.TestCase):
 
 
 def _gpu_free() -> bool:
-    try:
-        from hdkit import gpugate
-        return bool(gpugate.check().free)
-    except Exception:  # noqa: BLE001
-        return False
+    import os
+    return os.environ.get("HDFX_GPU_TESTS") == "1"
 
 
-@unittest.skipUnless(_gpu_free(), "GPU gate busy or no adapter")
+@unittest.skipUnless(_gpu_free(), "GPU tests: set HDFX_GPU_TESTS=1")
 class Gpu(unittest.TestCase):
     """One draw per new entry point over a ground quad: each must compile and put something on screen."""
 

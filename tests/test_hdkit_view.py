@@ -1,5 +1,5 @@
-"""hdkit.view (the CASC-free model viewer) and hdkit.gpugate: file layer, camera, tiling, PNG streaming, colour and image
-measures, the GPU gate's parser and decisions. No GPU needed; the one GPU test runs only with HDKIT_GPU_TESTS=1 and wgpu."""
+"""hdkit.view (the CASC-free model viewer): file layer, camera, tiling, PNG streaming, colour and image
+measures. No GPU needed; the one GPU test runs only with HDKIT_GPU_TESTS=1 and wgpu."""
 import io
 import math
 import os
@@ -17,7 +17,6 @@ import numpy as np
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from hdkit import gpugate  # noqa: E402
 from hdkit.view import camera, gpu, metrics, scene, tiling, vfs  # noqa: E402
 
 
@@ -239,34 +238,6 @@ class Card(unittest.TestCase):
         self.assertTrue(np.allclose(scene.card_corners(0, 0, 0, b, b)[3], [b / 8, 0, b / 8]))
         r, _u, w = camera.basis(45.0, 30.0)
         self.assertAlmostEqual(float(np.dot(q[1] - q[0], w)), 0.0)
-
-
-class Gate(unittest.TestCase):
-    SAMPLE = ('"(PDH-CSV 4.0)","\\\\PC\\GPU Engine(pid_1_luid_0x0_0xA_phys_0_eng_0_engtype_3D)\\Utilization Percentage",'
-              '"\\\\PC\\GPU Engine(pid_2_luid_0x0_0xA_phys_0_eng_0_engtype_3D)\\Utilization Percentage",'
-              '"\\\\PC\\GPU Engine(pid_2_luid_0x0_0xA_phys_0_eng_5_engtype_Compute_0)\\Utilization Percentage",'
-              '"\\\\PC\\Processor(_Total)\\% Processor Time"\n'
-              '"11/19/2026 10:00:00.000","12.5","20.0","7.0","33.3"\n')
-
-    def test_parse(self):
-        gpu_pct, eng, cpu = gpugate.parse_typeperf(self.SAMPLE)
-        self.assertAlmostEqual(gpu_pct, 32.5)       # two processes on one engine add up
-        self.assertEqual(eng, "3D")
-        self.assertAlmostEqual(cpu, 33.3)
-        self.assertEqual(gpugate.parse_typeperf("nothing"), (None, "", None))
-
-    def test_decisions(self):
-        with tempfile.TemporaryDirectory() as d:
-            glob = [os.path.join(d, "game.lock*")]
-            self.assertTrue(gpugate.check(glob, counters=lambda: (3.0, "3D", 10.0)).free)
-            self.assertFalse(gpugate.check(glob, counters=lambda: (55.0, "3D", 10.0)).free)
-            self.assertFalse(gpugate.check(glob, counters=lambda: (3.0, "3D", 95.0)).free)
-            self.assertFalse(gpugate.check(glob, counters=lambda: (None, "", None)).free)
-            self.assertTrue(gpugate.check(glob, counters=lambda: (None, "", 10.0)).free)
-            Path(d, "game.lock.2").write_text("x")
-            rd = gpugate.check(glob, counters=lambda: (0.0, "3D", 0.0))
-            self.assertFalse(rd.free)
-            self.assertIn("game.lock.2", rd.why)
 
 
 @unittest.skipUnless(os.environ.get("HDKIT_GPU_TESTS") == "1", "GPU test: set HDKIT_GPU_TESTS=1 (and have wgpu)")

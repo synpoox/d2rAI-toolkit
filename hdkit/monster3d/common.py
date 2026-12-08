@@ -24,7 +24,6 @@ import json
 import os
 import shutil
 import sys
-import time
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
@@ -227,34 +226,6 @@ def squash_u(img, strip, fill=0):
     return out
 
 
-# ---- the GPU gate ----------------------------------------------------------------------------------------------------
-
-def cpu_percent() -> int:
-    """The machine's CPU load in percent (-1 when it cannot be read)."""
-    from hdkit import gpugate
-    try:
-        cpu = gpugate.read_counters()[2]
-    except Exception:  # noqa: BLE001
-        cpu = None
-    return int(round(cpu)) if cpu is not None else -1
-
-
-def gpu_gate(wait: int = 0, limit: int = 25) -> bool:
-    """True when no configured game lock is held (hdkit.toml [locks] globs) and the GPU's load is under `limit` percent;
-    waits up to `wait` seconds."""
-    from hdkit import gpugate
-    end = time.time() + wait
-    while True:
-        rd = gpugate.check(gpu_max=limit, cpu_max=95.0)
-        if rd.free:
-            print("gate open: %s" % rd.why, flush=True)
-            return True
-        if time.time() >= end:
-            print("gate closed: %s" % rd.why, flush=True)
-            return False
-        time.sleep(15)
-
-
 def child_env() -> dict:
     """The environment for a child `python -m hdkit...`: this checkout first on PYTHONPATH, so it runs from any folder."""
     env = dict(os.environ)
@@ -265,7 +236,3 @@ def child_env() -> dict:
 def opt(a, name, default):
     """The value after `name` in the argument list `a`, else `default`."""
     return a[a.index(name) + 1] if name in a else default
-
-
-if __name__ == "__main__":
-    sys.exit(0 if gpu_gate(int(sys.argv[1]) if len(sys.argv) > 1 else 0) else 1)

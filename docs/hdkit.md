@@ -11,7 +11,6 @@ From the toolkit root, install into a dedicated Python 3.12+ environment.
 py -3 -m venv .venv-hd
 .venv-hd/Scripts/python -m pip install -r hdkit/requirements.txt
 .venv-hd/Scripts/python -m hdkit.view camera
-.venv-hd/Scripts/python -m hdkit.view gate
 ```
 
 Install from `mcp/requirements.txt` to add the server. Its [setup guide](../mcp/README.md) covers Claude Code and Codex.
@@ -20,8 +19,9 @@ Claude discovers [d2r-hd](../.claude/skills/d2r-hd/SKILL.md) through the toolkit
 point the project's agent instructions at the workflow in its pinned toolkit checkout.
 
 Copy [the example](../hdkit/hdkit.example.toml) to `hdkit.toml` in the toolkit root or point `HDKIT_CONFIG` to your
-copy. Keep work and caches outside Git. Add each testing project's `[runs].dir/game.lock.*` to `[locks].globs`
-before rendering or reading CASC alongside test slots. The gate reports the lock or load that prevents rendering.
+copy. Keep work and caches outside Git. If `[game] dir` is a test slot, map it to its lock in `[locks]`
+(`"<slot folder>" = "<runs.dir>/game.lock.<slot>"`): CASC reads of that folder then wait while a run holds the slot.
+Reads of other folders never wait, and there is no GPU/CPU load gate.
 
 Use a local extract or your built mod as an asset root. For on-demand CASC on Windows, build
 [CascLib](../README.md#quick-start-5-minutes) and give `[game].dir` a read-only asset source. Set `[game].casclib` or

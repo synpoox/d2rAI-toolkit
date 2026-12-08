@@ -10,7 +10,7 @@ two game builds never share cached bytes.
 
 Reading the storage. CascLib opens the storage's files read-only but WITHOUT write sharing (FileStream.cpp: share mode
 FILE_SHARE_READ only), so a game or launcher that opened a data file for writing would fail while we hold it. A CascRoot
-therefore reads only while `lock_free()` says no run holds the game folder (the site's slot lock), waits up to
+therefore reads only while `lock_free()` says no run holds this game folder (its own slot lock), waits up to
 `wait_s` for it otherwise, and closes the storage whenever it finds the lock held. A missing file is remembered as
 missing for the life of the object.
 
