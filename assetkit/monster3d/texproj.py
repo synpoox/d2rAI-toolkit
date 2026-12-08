@@ -63,21 +63,21 @@ def sheet_mask(im: np.ndarray) -> np.ndarray:
     return ndi.binary_fill_holes(m)
 
 
-def _splat(a, b, cam, shape, k=4):
+def _splat(a, b, cam, shape, k=4, close=2):
     """Silhouette of projected points at 1/k resolution (closed, so a sparse vertex cloud reads as a filled shape)."""
     ppu, cx, feet = cam[:3]
     x = np.round((cx + a * ppu) / k).astype(int); y = np.round((feet - b * ppu) / k).astype(int)
     h, w = shape[0] // k + 1, shape[1] // k + 1
     ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
     s = np.zeros((h, w), bool); s[y[ok], x[ok]] = True
-    return ndi.binary_fill_holes(ndi.binary_closing(s, iterations=2))
+    return ndi.binary_fill_holes(ndi.binary_closing(s, iterations=close))
 
 
-def surface_points(verts: np.ndarray, tris: np.ndarray, spacing: float) -> np.ndarray:
+def surface_points(verts: np.ndarray, tris: np.ndarray, spacing: float, cap: int = 48) -> np.ndarray:
     """Points on every triangle, about `spacing` apart (world units): vertices alone are too sparse to read as a silhouette."""
     T = verts[tris]
     edge = np.linalg.norm(T[:, [1, 2, 0]] - T, axis=2).max(1)
-    m = np.clip(np.ceil(edge / spacing).astype(int), 1, 48)
+    m = np.clip(np.ceil(edge / spacing).astype(int), 1, cap)
     out = [verts]
     for k in np.unique(m):
         g = np.array([(i, j) for i in range(k + 1) for j in range(k + 1 - i)], float) / k
@@ -111,18 +111,39 @@ def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray
     ys, xs = np.nonzero(mask)
     mh, mw = ys.max() - ys.min() + 1, xs.max() - xs.min() + 1
     yaw_search = (15.0 if yaw else 0.0) if yaw_search is None else yaw_search
-    k = 4; tgt = mask[::k, ::k]
+    k0 = max(1, min(4, int(tol * mh)))                      # coarse grid cell <= tolerance, else tol is below one cell
     pts = verts
     if tris is not None:
         ppu0 = mh / max(np.ptp(verts[:, 2]), 1e-6)
-        pts = surface_points(verts, tris, k * 0.7 / ppu0)         # dense points on the surface, for the silhouette
+        # cap: enough points per edge to reach the spacing across the whole sheet, so the fine grid stays filled
+        pts = surface_points(verts, tris, k0 * 0.7 / ppu0, max(48, int(max(mask.shape) / (k0 * 0.7)) + 1))    # dense points on the surface, for the silhouette
 
-    def score(c):
+    def score(c, k):
+        tgt = mask[::k, ::k]
         _, r, u = camera(dirname, c[3])
         x, z = pts @ r, pts @ u
-        s = _splat(x * c[4] + z * c[5], z, c, mask.shape, k)[:tgt.shape[0], :tgt.shape[1]]
+        s = _splat(x * c[4] + z * c[5], z, c, mask.shape, k, 2 * k0 // k)[:tgt.shape[0], :tgt.shape[1]]
         t = np.zeros_like(s); t[:tgt.shape[0], :tgt.shape[1]] = tgt[:s.shape[0], :s.shape[1]]
         return (s & t).sum() / max((s | t).sum(), 1)
+
+    def search(c0, k, step):
+        c, sc = c0.copy(), score(c0, k)
+        while step[1] > 0.5:
+            moved = False
+            for i in range(6):
+                if not step[i]:
+                    continue
+                for sgn in (-1, 1):
+                    n = c.copy(); n[i] += sgn * step[i]
+                    if (i == 3 and abs(n[3] - c0[3]) > yaw_search) or (i == 4 and abs(n[4] - 1) > warp) \
+                            or (i == 5 and abs(n[5]) > warp):
+                        continue
+                    s = score(n, k)
+                    if s > sc + 1e-6:
+                        sc, c, moved = s, n, True
+            if not moved:
+                step /= 2
+        return c, sc
 
     cy, cxm = ys.mean(), xs.mean()
     seeds = []
@@ -136,27 +157,15 @@ def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray
                 seeds.append(np.array([ppu, cx, feet, y0, 1.0, 0.0]))
     best, cam = -1.0, None
     for c0 in seeds:
-        c, sc = c0.copy(), score(c0)
-        step = np.array([0.04 * c0[0], 12.0, 12.0, 4.0 if yaw_search else 0.0, 0.04 if warp else 0.0, 0.04 if warp else 0.0])
-        while step[1] > 0.5:
-            moved = False
-            for i in range(6):
-                if not step[i]:
-                    continue
-                for sgn in (-1, 1):
-                    n = c.copy(); n[i] += sgn * step[i]
-                    if (i == 3 and abs(n[3] - c0[3]) > yaw_search) or (i == 4 and abs(n[4] - 1) > warp) \
-                            or (i == 5 and abs(n[5]) > warp):
-                        continue
-                    s = score(n)
-                    if s > sc + 1e-6:
-                        sc, c, moved = s, n, True
-            if not moved:
-                step /= 2
+        c, sc = search(c0, k0, np.array([0.04 * c0[0], 12.0, 12.0, 4.0 if yaw_search else 0.0, 0.04 if warp else 0.0, 0.04 if warp else 0.0]))
         if sc > best:
             best, cam = sc, c
+    k = 1
+    if k0 > 1:                                              # polish at full resolution: a coarse grid leaves +-k px
+        cam, best = search(cam, 1, np.array([float(k0), float(k0), float(k0), 0.5 if yaw_search else 0.0, 0.01 if warp else 0.0, 0.01 if warp else 0.0]))
     _, r, u = camera(dirname, cam[3]); x, z = pts @ r, pts @ u
-    m = _splat(x * cam[4] + z * cam[5], z, cam, mask.shape, k)[:tgt.shape[0], :tgt.shape[1]]
+    tgt = mask[::k, ::k]
+    m = _splat(x * cam[4] + z * cam[5], z, cam, mask.shape, k, 2 * k0 // k)[:tgt.shape[0], :tgt.shape[1]]
     t = tgt[:m.shape[0], :m.shape[1]]; m = m[:t.shape[0], :t.shape[1]]
     ov = overlap(m, t, tol)
     return {"ppu": float(cam[0]), "cx": float(cam[1]), "feet": float(cam[2]), "yaw": float(cam[3]), "aspect": float(cam[4]),
