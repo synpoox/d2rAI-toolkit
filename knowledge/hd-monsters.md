@@ -141,6 +141,23 @@ Tried first, over many rounds, and kept only as a record:
 The stage scripts of this route (reference decode, design graph and Blender scripts, bake, clip fit, death and corpse,
 export) are not in `hdkit/` yet; they follow in a later change. The viewer, the sign-off and the formats they need are.
 
+## Route 3: an original monster from one Blender master
+
+A new monster for both renderers, authored rather than fitted: [docs/monster-authoring.md](../docs/monster-authoring.md).
+Facts it relies on, checked in game on build 95032 with a test monster in both HD and Legacy (stand, walk, attack, cast,
+death, corpse, click-targeting):
+
+- Keep the classic frame counts and COF speeds and nothing in `animdata.d2` changes; the HD clip only has to last
+  `frames / (25 x speed / 256)` seconds. Hit and cast moments come from the COF events in both renderers.
+- Classic directions are stored in the order 0 SW, 1 NW, 2 NE, 3 SE, 4 S, 5 W, 6 N, 7 E (screen terms).
+- The classic camera is orthographic, 30 degrees down, 11.314 px per world unit (a 2-unit sub-tile is 32 px across).
+- Palette indices 1..224 are the same in every act palette; 0 is transparent. Art kept in that range looks the same in
+  every act.
+- A DCC direction's header size is the sum of the frames' coded sizes plus 35 bytes per frame; each frame's coded size
+  is its run-length size with trailing transparency dropped. A cell holds at most 4 pixel codes.
+- Click-targeting uses the current mode's COF box.
+- A new HD unit path needs its own `model_lod_desc.bin` records or it loads and is never drawn (see hd-graphics.md).
+
 ## See also
 
 [hd-viewer.md](hd-viewer.md) (render and check a model offline first), [hd-graphics.md](hd-graphics.md) (monster files,

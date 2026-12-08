@@ -91,7 +91,7 @@ capsule biped on the `megademon1` profile with keyed clips for every mode. It pr
   holds at most 4 codes, so busy 4x4 cells are reduced to their best 4 colours.
 - The encoder writes every cell whole (no equal-cell stream): the files are about 2x a packed DCC, which costs only
   disk space.
-- Targeting and name plates use the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
+- Click-targeting uses the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
 
 ## Limits today
 
