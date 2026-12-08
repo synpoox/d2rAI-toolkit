@@ -77,16 +77,24 @@ class GenTests(unittest.TestCase):
             if args[1] == "features":
                 return P(returncode=0, stdout="image_generation   stable   true\n", stderr="")
             self.assertNotIn("OPENAI_API_KEY", kw["env"])
+            self.assertNotIn("CODEX_API_KEY", kw["env"])
+            self.assertEqual(args[-1], "-")
+            self.assertFalse(out.exists())   # stale image removed before the run
             self.assertIn("-i", args)
             if self.made:
                 from PIL import Image
-                Image.new("RGB", (8, 8)).save(out)
+                Image.new("RGB", (self.px, self.px)).save(out)
             return P(returncode=0, stderr="", stdout='{"type":"thread.started","thread_id":"T1"}\n')
-        with mock.patch.object(ic, "_run", fake), mock.patch.dict("os.environ", {"OPENAI_API_KEY": "x"}):
-            self.made = False
+        with mock.patch.object(ic, "_run", fake), mock.patch.dict("os.environ", {"OPENAI_API_KEY": "x", "CODEX_API_KEY": "y"}):
+            self.made, self.px = False, 512
+            out.write_bytes(b"stale")
+            (self.d / "c.png.json").write_text("{}")
             with self.assertRaises(ic.CodexBlocker):   # no image returned
                 gen.generate_image("a", out_png=out, refs=[self.d / "a.png"], cfg={"codex": "codex"})
-            self.made = True
+            self.made, self.px = True, 8
+            with self.assertRaises(ic.CodexBlocker):   # too small
+                gen.generate_image("a", size=512, out_png=out, refs=[self.d / "a.png"], cfg={"codex": "codex"})
+            self.px = 512
             gen.generate_image("a", out_png=out, refs=[self.d / "a.png"], cfg={"codex": "codex"})
         prov = json.loads((self.d / "c.png.json").read_text())
         self.assertEqual(prov["thread_id"], "T1")

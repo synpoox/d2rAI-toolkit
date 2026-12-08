@@ -24,7 +24,12 @@ QUALITY = {"low": 7, "medium": 8, "high": 9}     # octree depth; 9 is what the p
 def settings() -> dict:
     """The `[monster3d.gen]` table (empty when there is no config)."""
     from assetkit.monster3d import common
-    return dict(common._site_cfg().get("gen", {}) or {})
+    from assetkit import site
+    cfg = dict(common._site_cfg().get("gen", {}) or {})
+    for k in ("triposg_python", "triposg_repo", "triposg_weights", "files_dir", "codex"):
+        if cfg.get(k) and (k != "codex" or "/" in cfg[k] or "\\" in cfg[k]):
+            cfg[k] = site._path(cfg[k])
+    return cfg
 
 
 def _adapter(kind: str, table: dict, cfg: dict, name=None):

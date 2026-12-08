@@ -50,6 +50,7 @@ preset_subdir = ""               # if your build moves the mod's own map presets
 # mesh = "triposg"               # image-to-3D adapter
 # image = "codex"               # concept images: a separate Codex worker (ChatGPT login, no API key); or "files" (images you supply)
 # codex = ""                     # codex executable (default: on PATH)
+# codex_timeout = 900            # seconds; a timeout is a blocker
 # triposg_python = ""            # python of TripoSG's own venv (diffusers==0.32.2, transformers<4.50)
 # triposg_repo = ""              # a TripoSG checkout
 # triposg_weights = ""           # folder for the weights (downloaded on first use)

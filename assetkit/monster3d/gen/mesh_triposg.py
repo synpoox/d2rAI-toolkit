@@ -34,7 +34,7 @@ def generate(src, seed, depth, out, cfg) -> Path:
     tries = int(cfg.get("triposg_retries", 3))
     for i in range(tries):
         t = time.time()
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         sys.stdout.write(r.stdout)
         if r.returncode == 0 and Path(out).is_file():
             print("triposg: %.0fs" % (time.time() - t))
