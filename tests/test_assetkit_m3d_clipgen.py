@@ -48,29 +48,22 @@ MODES = {"A1": {"clip": "attack1", "frames": 14, "speed": 200, "events": {"7": 1
          "S1": {"clip": "skill1", "frames": 10, "speed": 168, "events": {"7": 2}}}
 
 
-def hermite_speed(t0, v0, m0, t1, v1, m1, u):
-    """Speed (dv/dt) of the cubic Hermite segment at fraction u."""
-    h = t1 - t0
-    return ((6 * u * u - 6 * u) * v0 + (3 * u * u - 4 * u + 1) * h * m0 + (6 * u - 6 * u * u) * v1 + (3 * u * u - 2 * u) * h * m1) / h
-
-
 class LoopSeamTest(unittest.TestCase):
-    def test_seam_tangent_and_speed_continuous(self):
+    def test_loop_slopes_values(self):
+        # wrapped central difference: the seam key's neighbours are the last span before it and the first after it
+        self.assertEqual(clips.loop_slopes([0, 1, 2, 3], [5, 99, -7, 5]), [53, -6, -47, 53])
+        self.assertEqual(clips.loop_slopes([0, 0.5, 1], [0, 2, 0]), [0, 0, 0])
+        self.assertEqual(clips.loop_slopes([0, 1, 3, 4], [0, 1, 3, 0]), [-1, 1, -1 / 3, -1])
+
+    def test_loop_channels_end_on_first_value(self):
         T, rig = clips.load_templates(), clips.describe(*skeleton())
         for name in ("walk", "neutral"):
             keys = clips.clip_keys(T, rig, name, MODES)
-            ts = [k[0] for k in keys]
             for bone in {b for _, p, _ in keys for b in p}:
-                for ch in range(4):      # channels: rot x/y/z sums and loc z
+                for ch in range(6):      # channels: rot x/y/z sums and loc x/y/z
                     vs = [sum(d for a, d in k[1].get(bone, {}).get("rot", []) if a == "xyz"[ch]) if ch < 3
-                          else k[1].get(bone, {}).get("loc", (0, 0, 0))[2] for k in keys]
-                    m = clips.loop_slopes(ts, vs)
-                    self.assertEqual(m[0], m[-1])
-                    # speed just before and just after the seam is the same (no ease)
-                    n = len(ts) - 1
-                    a = hermite_speed(ts[n - 1], vs[n - 1], m[n - 1], ts[n], vs[n], m[n], 1.0)
-                    b = hermite_speed(ts[0], vs[0], m[0], ts[1], vs[1], m[1], 0.0)
-                    self.assertAlmostEqual(a, b, places=6)
+                          else k[1].get(bone, {}).get("loc", (0, 0, 0))[ch - 3] for k in keys]
+                    self.assertAlmostEqual(vs[0], vs[-1], places=9, msg="%s %s ch%d" % (name, bone, ch))
 
     def test_cog_moves_every_root(self):
         rig = clips.describe(*skeleton(legs_on_root=True))
@@ -80,6 +73,37 @@ class LoopSeamTest(unittest.TestCase):
         self.assertIn("r0", pose)
         self.assertNotIn("c0", pose)
 
+    @staticmethod
+    def moved(heads, pose, b, x):
+        """World position of point x carried by parentless bone b: R (x - h_b) + h_b + loc (as clips_bl.apply poses it)."""
+        r = clips.rotate(pose[b]["rot"], [x[i] - heads[b][i] for i in range(3)])
+        return [r[i] + heads[b][i] + pose[b].get("loc", (0, 0, 0))[i] for i in range(3)]
+
+    def test_cog_pivot_is_axial_root_head(self):
+        cls, parents, heads = skeleton()
+        rig = clips.describe(cls, parents, heads)
+        self.assertEqual(rig["cog"], ["r0"])
+        pose = clips.resolve(rig, {"cog": {"rot": [["x", 84], ["y", 82], ["x", 70]]}})
+        for a, b in zip(self.moved(heads, pose, "r0", heads["c0"]), heads["c0"]):
+            self.assertAlmostEqual(a, b, places=9)       # the pelvis stays put; the ground-level root swings
+        # a rig whose only root is the axial root: no offset, as before the cog change
+        p2 = {b: (None if b == "c0" else p) for b, p in parents.items() if b != "r0"}
+        h2 = {b: v for b, v in heads.items() if b != "r0"}
+        rig2 = clips.describe(cls, p2, h2)
+        self.assertEqual(rig2["cog"], ["c0"])
+        self.assertEqual(clips.resolve(rig2, {"cog": {"rot": [["x", 45]], "loc": [0, 0, -1]}})["c0"]["loc"],
+                         (0, 0, -rig2["height"] / 10))
+
+    def test_cog_roots_stay_together(self):
+        cls, parents, heads = skeleton()
+        parents = dict(parents, L_hip=None)      # a second parentless root, head away from the first
+        rig = clips.describe(cls, parents, heads)
+        self.assertEqual(set(rig["cog"]), {"r0", "L_hip"})
+        pose = clips.resolve(rig, {"cog": {"rot": [["x", 45], ["y", 25], ["z", 30]], "loc": [0.3, 0, -1]}})
+        for x in ((0, 0, 0), (1, 2, 3), heads["c3"]):
+            a, b = self.moved(heads, pose, "r0", x), self.moved(heads, pose, "L_hip", x)
+            for u, v in zip(a, b):
+                self.assertAlmostEqual(u, v, places=9)
 
 class ClipsTest(unittest.TestCase):
     def setUp(self):

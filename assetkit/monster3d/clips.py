@@ -100,6 +100,8 @@ def describe(cls, parents, heads, present=None):
         raise ValueError("classification has no axial chain")
     # the centre of gravity moves the whole body: every parentless bone (legs may hang off a root that is not the axial one)
     rig["cog"] = sorted((b for b, p in parents.items() if p is None), key=lambda b: b != rig["root"])
+    # each cog bone turns about its own head; resolve shifts it so all turn together about the axial root's head
+    rig["cog_arm"] = {b: [heads[rig["root"]][i] - heads[b][i] for i in range(3)] for b in rig["cog"]}
     # the jaw: a skin-weighted extra under the axial chain whose own parent is not such an extra (not the tongue)
     ex = [b for b, v in cls["bones"].items() if v["role"] == "extra" and v.get("weighted") and v.get("follows") == "axial_C"]
     ex = [b for b in ex if parents.get(b) not in ex and parents.get(b) in rig["axial_members"]]
@@ -142,6 +144,20 @@ def _add(pose, bone, rot=(), loc=None):
         o["loc"] = tuple(a + b for a, b in zip(o.get("loc", (0, 0, 0)), loc))
 
 
+def rotate(rots, v):
+    """v turned by a rot list [(axis, degrees)], applied in order about world axes (as clips_bl.apply composes them)."""
+    x, y, z = v
+    for ax, deg in rots:
+        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        if ax == "x":
+            y, z = c * y - s * z, s * y + c * z
+        elif ax == "y":
+            z, x = c * z - s * x, s * z + c * x
+        else:
+            x, y = c * x - s * y, s * x + c * y
+    return [x, y, z]
+
+
 def merge(*poses):
     out = {}
     for p in poses:
@@ -181,8 +197,11 @@ def resolve(rig, spec, kr=1.0, kl=1.0):
         strike = next((a for a in arms if a["side"] == "R"), arms[0])
     for tgt, s in spec.items():
         if tgt == "cog":
+            rot = [(a, d * kr) for a, d in s.get("rot", [])]
+            loc = [v * h * kl for v in s.get("loc", (0, 0, 0))]
             for b in rig["cog"]:
-                _add(out, b, [(a, d * kr) for a, d in s.get("rot", [])], [v * h * kl for v in s.get("loc", (0, 0, 0))])
+                arm = rig["cog_arm"][b]       # (p - h_b) - R (p - h_b): the pivot is the axial root's head
+                _add(out, b, rot, [l + a - r for l, a, r in zip(loc, arm, rotate(rot, arm))])
         elif tgt in ("spine", "neck"):
             out = merge(out, chain_pose(rig[tgt], s, kr))
         elif tgt == "tail":

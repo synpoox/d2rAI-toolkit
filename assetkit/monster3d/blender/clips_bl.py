@@ -119,7 +119,7 @@ def cmd_clips(a):
             pts = fc.keyframe_points
             for kp in pts:
                 kp.interpolation = "BEZIER"
-            if loop:      # explicit matched tangents: no ease at the seam
+            if loop:      # explicit matched tangents: no ease at the seam (the outer end handles matter only under a Cycles modifier)
                 ts, vs = [kp.co[0] for kp in pts], [kp.co[1] for kp in pts]
                 for i, (kp, m) in enumerate(zip(pts, clips.loop_slopes(ts, vs))):
                     kp.handle_left_type = kp.handle_right_type = "FREE"
