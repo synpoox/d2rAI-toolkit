@@ -122,6 +122,17 @@ table under "The steps" is what the phases run, kept for doing one step alone.
   re-generated part (head, hand), its glb, its crop and the crop box. It places each part from its crop (`place.py`: the
   quarter turn whose silhouette matches the crop, the crop box in the side view, the width from the front view, no
   constants), takes the neck origin and axis from the donor rig when `rig` is given, grafts, fuses and gates the mesh.
+  A hand or foot names its donor chain (`"chain": "arm_R"`): it is grafted at the chain's hand/wrist (or foot/ankle) bone
+  measured on the body, sized and centred in x on the front silhouette there (the pixels nearer another chain, such as
+  a thigh the hand touches, are left out), and the cut removes only the old hand, not the body beyond the wrist plane.
+  It needs the donor rig: `rig`, default `rig/rig.json`, which refine makes with `author rig` from `monster.json` when
+  it is missing. The gate fails a part stretched more than `max_stretch` (largest over smallest axis scale, default
+  1.25): its generated proportions differ from its crop's, so re-generate it rather than distort it. The 1.25 default
+  rests on two samples only: a head at 1.05 and the body's own hand at 1.07, with a deliberately enlarged claw failing at
+  1.34. The King Leoric run will test it. The body and every part glb must be closed: one with open edges stops refine
+  before Blender (a cut of an open mesh can hang). Blender gets `blender_timeout` seconds (default 1800; the pilot
+  grafts took 8 to 9 minutes). The run first deletes the previous `mesh.npz`, `refine/body.npz`, part files and
+  report, so a failed run leaves nothing stale for the gates.
   A mesh glb from a provider must be plain (float positions, no Draco or quantization): `read_glb` raises otherwise.
 - `image3d` reads `<work dir>/image3d.json` (format in `phases.py`): per mesh an image (or a sheet and a crop box, cut by
   `gen crop`), seed, quality and the glb to write, made by the `[monster3d.gen]` mesh provider (TripoSG). refine.json
