@@ -70,13 +70,16 @@ def image3d_inputs(w) -> list:
 def image3d_run(w) -> list:
     from assetkit.monster3d import gen
     outs, seeds = [], {}
+    sf = w.dir / "image3d" / "seeds.json"
+    old = _json(sf) if sf.is_file() else {}
     for m in _json(w.dir / "image3d.json")["meshes"]:
         src, out = w.dir / m["image"], w.dir / m["out"]
         if m.get("box"):
             from assetkit.monster3d.gen.crop import crop_rgba
             src = crop_rgba(src, m["box"], out.with_name(out.stem + "_rgba.png"), m.get("thr", 28.0), m.get("blue_glow", False))
             outs.append(Path(src).relative_to(w.dir).as_posix())
-        seed = int(m.get("seed", 42)) + getattr(w, "round", 0)      # a retry (refine's mesh gate) makes a different mesh
+        # a retry (a later gate failed) takes the last seed plus 1, so no seed repeats; a fresh run starts at the base
+        seed = int(old[m["out"]]) + 1 if getattr(w, "round", 0) and m["out"] in old else int(m.get("seed", 42))
         gen.generate_mesh(src, seed, m.get("quality", "high"), out)
         outs.append(out.relative_to(w.dir).as_posix())
         seeds[m["out"]] = seed
