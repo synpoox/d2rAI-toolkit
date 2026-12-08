@@ -2,7 +2,7 @@
 
 run(w) renders, into <work>/qa/<round>/:  look.png (concept | render per view), anim.png (each mode over its clip),
 hdleg.png (`author sheet`), result.json (numbers + failures) and, when the numeric pre-check passed, judge.json.
-Numeric pre-check (no model): silhouette IoU per concept view, speckle and island counts, colour difference (texproj.colour_match)
+Numeric pre-check (no model): silhouette overlap (texproj.overlap, strict IoU reported too) per concept view, speckle and island counts, colour difference (texproj.colour_match)
 to the concept, HD vs Legacy silhouette match. A failure there never reaches the judge; it names the phase that owns it.
 
 Vision judge = a contract: judge.json holds the sheet paths and a fixed rubric with `score` null. The running agent
@@ -24,7 +24,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from PIL import Image, ImageDraw
 
-DEFAULTS = {"iou_min": 0.80, "hdleg_min": 0.70, "colour_max": 20.0, "speckle_frac": 0.002, "speckle_max": 20,
+DEFAULTS = {"overlap_min": 0.85, "overlap_tol": 0.01, "hdleg_min": 0.70, "colour_max": 20.0, "speckle_frac": 0.002, "speckle_max": 20,
             "islands_max": 3, "judge_min": 3, "tri_budget": 52000, "n": 128,
             "views": {"front": [0], "side": [2, 6], "back": [4], "threequarter": [1, 7]}}
 RUBRIC = {  # item -> (question, owner phase)
@@ -65,6 +65,12 @@ def iou(a: np.ndarray, b: np.ndarray, n: int = 128) -> float:
     a, b = norm(a, n), norm(b, n)
     u = (a | b).sum()
     return float((a & b).sum() / u) if u else 0.0
+
+
+def overlap(a: np.ndarray, b: np.ndarray, n: int = 128, tol: float = 0.01) -> float:
+    """texproj.overlap on the scale-normalised silhouettes (the same metric the texture phase gates its views with)."""
+    from assetkit.monster3d import texproj
+    return texproj.overlap(norm(a, n), norm(b, n), tol)
 
 
 def components(mask: np.ndarray) -> list:
@@ -192,16 +198,17 @@ def measure(w, r: Path, spec: dict) -> dict:
             if f is None:
                 continue
             cand = silhouette(Image.open(f))
-            s = max(iou(cand, concept[v][1], c["n"]), iou(cand, concept[v][1][:, ::-1], c["n"]))   # concept may face either way
+            s, i = max((overlap(cand, g, c["n"], c["overlap_tol"]), iou(cand, g, c["n"]))
+                       for g in (concept[v][1], concept[v][1][:, ::-1]))   # concept may face either way
             if s > best:
-                best, m, picked[v] = s, cand, f
+                best, m, picked[v], strict = s, cand, f, i
         if m is None:
             continue
-        num["iou_" + v] = round(best, 3)
+        num["overlap_" + v], num["iou_" + v] = round(best, 3), round(strict, 3)
         num["colour_" + v] = round(colour_delta(Image.open(picked[v]), m, *concept[v]), 3)
         num["speckles_" + v], num["islands_" + v] = speckle_islands(m, c["speckle_frac"])
         for ok, owner, msg in (
-                (best >= c["iou_min"], "image3d", "silhouette IoU %s %.2f < %.2f" % (v, best, c["iou_min"])),
+                (best >= c["overlap_min"], "image3d", "silhouette overlap %s %.2f < %.2f (IoU %.2f)" % (v, best, c["overlap_min"], strict)),
                 (not num["colour_" + v] > c["colour_max"], "texture", "colour difference %s %.1f > %.1f" % (v, num["colour_" + v], c["colour_max"])),
                 (num["speckles_" + v] <= c["speckle_max"], "texture", "%d speckles, %s view" % (num["speckles_" + v], v)),
                 (num["islands_" + v] <= c["islands_max"], "refine", "%d floating islands, %s view" % (num["islands_" + v], v))):

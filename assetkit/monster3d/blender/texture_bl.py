@@ -3,22 +3,28 @@ projected maps put back into it.
 
   blender -b <master.blend> -noaudio --python texture_bl.py -- prep  <prep.npz> [--size 2048] [--object NAME]
   blender -b <master.blend> -noaudio --python texture_bl.py -- apply <dir with albedo.png, roughness.png, metal.png> [--size 2048] [--object NAME] [--high NAME]
-  blender -b <master.blend> -noaudio --python texture_bl.py -- look  <look.png> [--object NAME]
+  blender -b <master.blend> -noaudio --python texture_bl.py -- look  <look.png> [--object NAME] [--dirs front:0:1,back:0:-1,...]
 
 prep   writes pos, nrm, cov (the rest-pose surface position and normal of every texel of LOD0's UVs, baked with Cycles)
-       and verts, tris (LOD0 in rest pose) for the numpy depth test.
+       and verts, tris (LOD0 in rest pose) for the numpy depth test, and thick: how far an inward ray from each texel
+       travels before it leaves the body (capped at a tenth of the body's height), so thin parts (claws, spikes, horns) can be
+       told from the bulk.
 apply  bakes the tangent normal map from the HIGH mesh (when there is one) and ambient occlusion, packs orm.png
-       (R occlusion, G roughness, B metal), and points the master's Base Color / Normal / Roughness images at the new files.
+       (R occlusion, G roughness, B metal), and points the master's Base Color / Normal / Roughness / Metallic images at the
+       new files; orm.png also sits in the material on an unlinked image node named "orm", which author_bl.py export finds.
        The images are found by following the material's links, so a re-bake that made `.001` copies still lands on the right node.
-look   renders the front view of the master (EEVEE, flat light) for the colour match against the concept sheet.
+look   renders the master (EEVEE, flat light) for the colour match against the concept sheets: the front view to <look.png>,
+       and with --dirs one render per `name:dx:dy` (the direction the camera looks along) to <look>_<name>.png.
 LOD0 is the mesh in collection LOD0 (or --object), HIGH the mesh in collection HIGH (or --high).
 """
 import sys
+import time
 from pathlib import Path
 
 import bpy
 import numpy as np
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 A = sys.argv[sys.argv.index("--") + 1:]
 
@@ -123,7 +129,19 @@ def cmd_prep(out):
     me.calc_loop_triangles()
     verts = np.array([lo.matrix_world @ v.co for v in me.vertices], np.float32)
     tris = np.array([t.vertices for t in me.loop_triangles], np.int32)
-    np.savez_compressed(out, pos=maps["pos"], nrm=maps["nrm"], cov=cov, verts=verts, tris=tris)
+    height = float(np.ptp(verts[:, 2])); cap = 0.1 * height
+    bvh = BVHTree.FromPolygons([tuple(v) for v in verts.tolist()], [tuple(t) for t in tris.tolist()])
+    thick = np.full(cov.shape, cap, np.float32)
+    t0 = time.time()
+    ys, xs = np.nonzero(cov)
+    P, Nn = maps["pos"][ys, xs].tolist(), (maps["nrm"][ys, xs] / np.linalg.norm(maps["nrm"][ys, xs], axis=1, keepdims=True)).tolist()
+    off = 1e-4 * height
+    for i, (p, n) in enumerate(zip(P, Nn)):                  # one ray per texel (the BVH is native; the loop is the cost)
+        hit = bvh.ray_cast((p[0] - n[0] * off, p[1] - n[1] * off, p[2] - n[2] * off), (-n[0], -n[1], -n[2]), cap)
+        if hit[0] is not None:
+            thick[ys[i], xs[i]] = hit[3]
+    print("thickness bake %.1f s for %d texels" % (time.time() - t0, len(P)))
+    np.savez_compressed(out, pos=maps["pos"], nrm=maps["nrm"], cov=cov, verts=verts, tris=tris, thick=thick)
     print("PREP", out, int(cov.sum()), "texels", len(tris), "tris")
 
 
@@ -171,6 +189,11 @@ def cmd_apply(d):
     orm.pixels.foreach_set(px.ravel()); orm.filepath_raw = str(d / "orm.png"); orm.file_format = "PNG"; orm.save()
     set_image(mat, "Base Color", d / "albedo.png", False)
     set_image(mat, "Roughness", d / "roughness.png", True)
+    set_image(mat, "Metallic", d / "metal.png", True)
+    on = next((x for x in mat.node_tree.nodes if x.name == "orm"), None) or mat.node_tree.nodes.new("ShaderNodeTexImage")
+    on.name = on.label = "orm"
+    on.image = bpy.data.images.load(str(d / "orm.png"), check_existing=True)
+    on.image.reload(); on.image.colorspace_settings.name = "Non-Color"
     if "normal" in out:
         set_image(mat, "Normal", out["normal"], True)
     bpy.ops.wm.save_mainfile()
@@ -193,7 +216,6 @@ def cmd_look(out):
     z0, z1 = min(p.z for p in pts), max(p.z for p in pts)
     cam = bpy.data.objects.new("lookcam", bpy.data.cameras.new("lookcam")); sc.collection.objects.link(cam)
     cam.data.type = "ORTHO"; cam.data.ortho_scale = (z1 - z0) * 1.15
-    cam.location = (0, -50, (z0 + z1) / 2); cam.rotation_euler = (1.5707963, 0, 0)   # looks along +y, sees the front
     sc.camera = cam
     sc.render.resolution_x, sc.render.resolution_y = 1024, 1024
     # emission-style flat lighting: the albedo shown as it is
@@ -202,9 +224,19 @@ def cmd_look(out):
     em = mat.node_tree.nodes.new("ShaderNodeEmission"); mat.node_tree.links.new(n.outputs["Color"], em.inputs["Color"])
     outn = next(x for x in mat.node_tree.nodes if x.type == "OUTPUT_MATERIAL")
     mat.node_tree.links.new(em.outputs[0], outn.inputs["Surface"])
-    sc.render.filepath = out; sc.render.image_settings.file_format = "PNG"
-    bpy.ops.render.render(write_still=True)
-    print("LOOK", out)       # not saved: the master keeps its Principled material
+    sc.render.image_settings.file_format = "PNG"
+    jobs = [(out, (0.0, 1.0))]                                  # the front view looks along +y
+    for item in (opt("--dirs") or "").split(","):
+        if item:
+            nm, dx, dy = item.split(":")
+            jobs.append((str(Path(out).with_name(Path(out).stem + "_" + nm + ".png")), (float(dx), float(dy))))
+    for path, (dx, dy) in jobs:
+        d = Vector((dx, dy, 0))
+        cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+        cam.location = Vector((0, 0, (z0 + z1) / 2)) - d * 50
+        sc.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        print("LOOK", path)       # not saved: the master keeps its Principled material
 
 
 {"prep": cmd_prep, "apply": cmd_apply, "look": cmd_look}[A[0]](A[1])

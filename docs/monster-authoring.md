@@ -103,7 +103,7 @@ one report line, and a gate that names an owning phase re-runs it first (at most
   A mesh glb from a provider must be plain (float positions, no Draco or quantization): `read_glb` raises otherwise.
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
 - `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
-  pre-check (silhouette IoU per concept view with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
+  pre-check (silhouette overlap per concept view, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
   against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
   checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
   and the rubric with `score: null`. The running agent fills each score 1 to 5, then runs again. The rubric items and
