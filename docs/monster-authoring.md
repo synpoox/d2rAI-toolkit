@@ -72,13 +72,22 @@ Step 3 for a generated mesh: `BL -b rig.blend -noaudio --python assetkit/monster
 fits the donor skeleton to the mesh (no hand-placed joints; `mesh.npz` holds `verts` and `faces` in Blender space, z up,
 facing -y) and skins it. The work folder gets `classification.json` (chains by role and side, the schema the clip step
 reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
-weighted, the dominant bone agrees with the nearest chain, joints inside the mesh, and every weighted joint the fit had
-to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error), `overlay.png`, `stress.png` and
-`fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
+weighted, the dominant bone belongs to the vertex's body part (below), joints inside the mesh, and every weighted joint the fit had
+to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error; `absent`
+gives each chain left at rest and why), `overlay.png`, `stress.png` and `fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
 with no mesh at the donor's bend (a straighter limb than the donor's) goes onto the measured limb axis. When no donor
-chain is found on the mesh, `gate.json` fails with an `error` and nothing is weighted. Limits: the mesh must be
-symmetric about a plane; two same-side legs can still claim each other's vertices; the gate checks that weights agree with the fitted joints, not that each chain is the right
-limb, so read `overlay.png` (a donor arm or tail with no such part on the mesh can still be fitted across the body).
+chain is found on the mesh, `gate.json` fails with an `error` and nothing is weighted. Each chain may only claim its own body part: a chain
+of a role in `--absent` (the spec's anatomy) is dropped first; a limb whose measured axis turns more than 90 degrees from
+the donor's (a spider's palp running back over a beetle's shell) is dropped and the others are measured again without
+it; a limb that ends on a limb with more of the mesh (a wing reaching down a hanging arm) is dropped too. A dropped chain stays at rest, takes
+no weight and is listed with its reason; a chain dropped by those two rules fails the gate until the brief confirms the
+role with `absent:` (or the mesh gets the part). A vertex's body part is the nearest present limb whose fitted bones lie
+within twice the limb's radius (its median cross-section) and nearer than the trunk's, else the trunk; a vertex bone
+heat gave to a limb outside every limb's part (a shell over the thighs) is moved to the nearest trunk bone
+(`trunk_filled` counts them), and a limb's joints centre only in mesh near its measured axis. Central chains (trunk,
+tail) keep root and tip on the symmetry plane. Limits:
+the mesh must be symmetric about a plane; two same-side legs can still claim each other's vertices; a donor limb whose
+mesh part lies more than 90 degrees from the donor's pose is dropped, not bent; read `overlay.png`.
 
 [examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
 capsule biped on the `megademon1` profile with keyed clips for every mode. It proves the route before any real art.
@@ -95,8 +104,8 @@ one report line, and a gate that names an owning phase re-runs it first (at most
 again (or `--from <phase>`). From a brief and approved concept sheets the run goes to `integrate` with no hand step; the
 table under "The steps" is what the phases run, kept for doing one step alone.
 
-- `spec` reads `brief.md` (UTF-8, a byte-order mark is fine; `name`, `donor`, `size`, `project`, optional `unit`, `body_material`; one `key: value` per
-  line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
+- `spec` reads `brief.md` (UTF-8, a byte-order mark is fine; `name`, `donor`, `size`, `project`, optional `unit`, `body_material`,
+  `absent`; one `key: value` per line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
   mode's frames, speed and events from its COF (the project's, else the game's). A mode with no COF or no clip slot
   fails the spec; nothing is invented.
 - `concept` stops until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
@@ -104,6 +113,8 @@ table under "The steps" is what the phases run, kept for doing one step alone.
   needs a new approval. This is the only routine stop.
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
+- `absent` (e.g. `absent: wing`) lists the donor chain roles the monster does not have (`arm`, `leg`, `wing`, `tail`);
+  it goes into `monster.json` and to the rig fit as `--absent`.
 - `refine` reads `<work dir>/refine.json` (format in `refine.py`): the generated body glb, the reference views and, per
   re-generated part (head, hand), its glb, its crop and the crop box. It places each part from its crop (`place.py`: the
   quarter turn whose silhouette matches the crop, the crop box in the side view, the width from the front view, no
