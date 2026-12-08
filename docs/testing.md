@@ -485,9 +485,10 @@ grep -E -i -h "matches nowhere|skipped [^:]+: ([0-9]+ matches|bad pattern)|off: 
 
 `testing/unit_probe.py` lists the units the game client holds right now (monsters alive, missiles, by their table row) and
 groups missiles that appear together into bursts, so a check can count "how many of this missile did one cast make".
-It uses `ReadProcessMemory` only (it never writes to the game), needs no plugin, and works on **build 93847** only: it
-refuses any other image. Its addresses are copies of `shared/plugin-common/src/rvas_93847*.h`, and a unit test fails if
-they drift.
+It uses `ReadProcessMemory` only (it never writes to the game), needs no plugin, and works on the **93847 image and
+the loader 1.4.0 image (D2R 3.4, build 95032)**, which have the same table RVAs: it picks the layout by the image's PE
+stamp and refuses any other. Its addresses are copies of `shared/plugin-common/src/rvas_93847*.h`, and a unit test fails
+if they drift.
 
 ```python
 from unit_probe import UnitProbe, MONSTER, bursts
@@ -495,6 +496,17 @@ with UnitProbe.for_slot(cfg, 2) as probe:      # needs: MODKIT_RUN=<lane> and `g
     print(probe.units(MONSTER))
     print(bursts(probe, row=5, seconds=3.0))
 ```
+
+`probe.modes(MONSTER)` also gives each unit's animation mode and position, and the command line logs mode changes of the
+units near the player (`MODKIT_RUN`, slot locked, game running):
+
+```sh
+python testing/unit_probe.py --slot 10 --seconds 20 --radius 7 --hit   # t=3.17 id=16 row=5 NU->GH (5704,4742)
+```
+
+`--hit` shift-clicks the nearest living monster every 0.8 s (a click takes about a second, so the log has gaps).
+Mode names are the monmode.txt ones (NU, WL, GH, A1, DT dying, DD dead). How `testgh` gets a GH is in
+[test-characters.md](../knowledge/test-characters.md).
 
 `UnitProbe.for_slot(cfg, n)` is the only way in: it refuses slot 1 (your own game), a slot that is not locked by
 `MODKIT_RUN`, and a slot without a running game, and it takes the process id from that slot's own process list.

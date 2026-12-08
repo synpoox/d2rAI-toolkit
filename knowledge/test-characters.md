@@ -81,6 +81,16 @@ A character on the selection screen proves nothing about its items ([save-editin
 The file shows every writer feature; it is not a checked resist setup. Its fire and cold resist from items is low for
 Hell, so total the resists and add charms or swap items before reusing it for mapping.
 
+## GH read by unit mode (D2R 3.4, build 95032, loader 1.4.0; observed 2026-12-08, slot 10, Normal Blood Moor zombies)
+
+`python testing/unit_probe.py --slot 10 --radius 7 --hit` (see docs/testing.md) logs the unit mode, so GH (mode 3) is now read, not seen.
+Setup: `debug_mode`, `nogethit 0`, `mongod 0`, `easykill 0`, `god 0`, `stat mindamage,1` / `maxdamage,1` (or 2), `mspawn zombie1,1`.
+
+- **GH proof:** a hit zombie goes `NU->GH` (or `A2->GH`, `WL->GH`) and back to `A1`/`A2`/`NU` after 0.3-0.55 s, e.g.
+  `t=3.17 id=16 row=5 NU->GH`, `t=3.73 GH->A1`; later `NU->DT`, `DT->DD`. Units that are not hit (same window) show no GH.
+- **Not every hit gives GH:** about 1 hit in 3 of the 1-2 damage hits showed a GH. The 1/8-of-max-life rule is not what happens here: a hit of 1 on a zombie of 8-12 life (below 1/8) gave GH. Exact per-hit threshold not measured (no per-hit damage is readable).
+- **`nogethit 1` is not a control for monsters on this build:** with `cheat nogethit 1` zombies still went `NU->GH`/`A2->GH` 5 times in 20 s (`GH->NU` after 0.4 s), as with `nogethit 0` (4 in 20 s). The flag does not stop a monster's hit reaction here; what it does is unknown (maybe the player's). The control that works is an unhit monster: no GH.
+
 ## Get-hit (GH) check: what was measured (D2R 3.4, build 95032, loader 1.4.0; observed 2026-12-08)
 
 - `testgh` (unarmed, no items) deals 0-2 damage. `cheat stat mindamage,N` and `cheat stat maxdamage,N` (debug mode) raise it at run time: N=6 gave hits of 8, N=1 gave 1, N=2 gave 2-3. The combat log (Copy to Clipboard) prints `dmg=` and the target's `hp=cur/max`.
