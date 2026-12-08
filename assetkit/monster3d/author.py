@@ -441,6 +441,9 @@ def cmd_check(a):
     stage, data = Path(a[0]), Path(a[1])
     tree = dm.parse_tree(dm.Gr2File.read((stage / "overlay" / common.FOLDER / "animation" / "combined.animations").read_bytes()))
     dur = {an["Name"]: float(an["Duration"]) for an in tree["Animations"]}
+    rep = stage / "author.json"     # a clip carried in a spare slot (cmd_hd) has that slot's length
+    for slot, v in (json.loads(rep.read_text())["clips"].items() if rep.is_file() else ()):
+        dur.setdefault(v["from"], dur.get(slot, -1))
     token, comp, style, wc = m["token"], L.get("comp", "tr"), L.get("style", "lit"), L.get("wclass", "hth")
     bad = []
     for mode, mm in m["modes"].items():
