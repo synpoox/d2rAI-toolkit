@@ -187,14 +187,9 @@ def spec_inputs(w: Work) -> list:
 
 # ---- phase 2: concept (the owner's stop) ----------------------------------------------------------------------------
 
-def stub(name: str) -> Callable:
-    def run(w):
-        raise NotImplementedError("phase %s is not implemented yet" % name)
-    return run
-
-
 from assetkit.monster3d import phases as _ph, refine as _refine   # noqa: E402
 
+# rig and texture gates have no retry owner: they STOP, naming the file the author edits
 # rig comes before texture: the rig fit makes the master (armature + LOD0) the projection textures
 _REAL = {"image3d": Phase("image3d", _ph.image3d_inputs, _ph.image3d_run),
          "refine": Phase("refine", _refine.inputs, _refine.run, _refine.gate),
@@ -206,7 +201,7 @@ _REAL = {"image3d": Phase("image3d", _ph.image3d_inputs, _ph.image3d_run),
 PHASES = [
     Phase("spec", spec_inputs, spec_run, needs_approval=False),
     Phase("concept", lambda w: w.sheets(), lambda w: [], lambda w: w.approval(), needs_approval=False),
-] + [_REAL.get(n) or Phase(n, lambda w: [], stub(n)) for n in
+] + [_REAL.get(n) or Phase(n, lambda w: [], lambda w: []) for n in
      ("image3d", "refine", "rig", "texture", "clips", "export", "qa", "integrate")]
 
 
@@ -259,6 +254,7 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
     max_rounds, rounds, own = int(w.cfg.get("max_rounds", 3)), 0, None
     names = list(by_name)
     while True:
+        w.round = rounds                    # image3d adds it to its seed, so a retry makes a different mesh
         if rounds and own:                  # the owner and every phase after it, so p sees new inputs
             chain = names[names.index(own):names.index(p.name)]
             for n in chain:
