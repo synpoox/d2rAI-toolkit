@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import importlib.util
 import unittest
 import warnings
 from pathlib import Path
@@ -14,23 +15,25 @@ sys.path.insert(0, str(ROOT))
 import assetkit  # noqa: E402
 from assetkit import _compat, site  # noqa: E402
 
+HAS_NUMPY = importlib.util.find_spec("numpy") is not None   # CI's default job has no numpy
+
 
 class OldImports(unittest.TestCase):
     def test_same_module_objects(self):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             import hdkit
-            import hdkit.view.mapview.world
+            import hdkit.view.vfs
             from hdkit import store as old_store
-            from hdkit.formats import d2r_mesh
-        import assetkit.formats.d2r_mesh
+            from hdkit.formats import dcc
+        import assetkit.formats.dcc
         import assetkit.store
-        import assetkit.view.mapview.world
+        import assetkit.view.vfs
         self.assertIs(hdkit, assetkit)
-        self.assertIs(hdkit.view.mapview.world, assetkit.view.mapview.world)
-        self.assertIs(sys.modules["hdkit.view.mapview.world"], assetkit.view.mapview.world)
+        self.assertIs(hdkit.view.vfs, assetkit.view.vfs)
+        self.assertIs(sys.modules["hdkit.view.vfs"], assetkit.view.vfs)
         self.assertIs(old_store, assetkit.store)
-        self.assertIs(d2r_mesh, assetkit.formats.d2r_mesh)
+        self.assertIs(dcc, assetkit.formats.dcc)
 
     def test_real_spec_kept(self):
         import importlib
@@ -56,7 +59,7 @@ class OldImports(unittest.TestCase):
 
 class OldMain(unittest.TestCase):
     def test_python_m(self):
-        for pkg in ("view", "fx", "fx.calib", "fx.lang", "maps", "monster3d", "signoff"):
+        for pkg in ("view",) * HAS_NUMPY + ("fx", "fx.calib", "fx.lang", "maps", "monster3d", "signoff"):
             with self.subTest(pkg=pkg):
                 r = subprocess.run([sys.executable, "-m", "hdkit." + pkg, "--help"], cwd=ROOT, capture_output=True,
                                    text=True, timeout=300)
@@ -65,7 +68,7 @@ class OldMain(unittest.TestCase):
                 self.assertIn("assetkit." + pkg, out)   # assetkit's own __main__ ran (its usage names the new module)
 
     def test_python_m_plain_module(self):
-        for mod, want in (("memwatch", "--gb"), ("sprite3d.obj_npz", "Wavefront")):
+        for mod, want in (("memwatch", "--gb"),) + (("sprite3d.obj_npz", "Wavefront"),) * HAS_NUMPY:
             with self.subTest(mod=mod):
                 r = subprocess.run([sys.executable, "-m", "hdkit." + mod, "--help"], cwd=ROOT, capture_output=True,
                                    text=True, timeout=300)
