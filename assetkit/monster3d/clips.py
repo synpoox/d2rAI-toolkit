@@ -98,6 +98,8 @@ def describe(cls, parents, heads, present=None):
                                  "y": heads[ch["root"]][1]})
     if rig["root"] is None:
         raise ValueError("classification has no axial chain")
+    # the centre of gravity moves the whole body: every parentless bone (legs may hang off a root that is not the axial one)
+    rig["cog"] = sorted((b for b, p in parents.items() if p is None), key=lambda b: b != rig["root"])
     # the jaw: a skin-weighted extra under the axial chain whose own parent is not such an extra (not the tongue)
     ex = [b for b, v in cls["bones"].items() if v["role"] == "extra" and v.get("weighted") and v.get("follows") == "axial_C"]
     ex = [b for b in ex if parents.get(b) not in ex and parents.get(b) in rig["axial_members"]]
@@ -179,7 +181,8 @@ def resolve(rig, spec, kr=1.0, kl=1.0):
         strike = next((a for a in arms if a["side"] == "R"), arms[0])
     for tgt, s in spec.items():
         if tgt == "cog":
-            _add(out, rig["root"], [(a, d * kr) for a, d in s.get("rot", [])], [v * h * kl for v in s.get("loc", (0, 0, 0))])
+            for b in rig["cog"]:
+                _add(out, b, [(a, d * kr) for a, d in s.get("rot", [])], [v * h * kl for v in s.get("loc", (0, 0, 0))])
         elif tgt in ("spine", "neck"):
             out = merge(out, chain_pose(rig[tgt], s, kr))
         elif tgt == "tail":
@@ -243,6 +246,21 @@ def gait(rig, T, ph, kr=1.0, kl=1.0):
             "spine": {"rot": [["x", G["lean"] * kr], ["z", G["twist"] * kr * sw]]},
             "tail": {"rot": [["z", -G["tail"] * kr * sw, "tip"]]}}
     return merge(out, resolve(rig, spec, 1.0, kl))
+
+
+# --- loop seam ---------------------------------------------------------------------------------------------------------
+
+def loop_slopes(ts, vs):
+    """Tangent (value per unit t) at each key of a loop channel whose last key repeats the first (ts[-1] - ts[0] is the
+    period): a central difference over the wrapped neighbours, so the first and last key share one slope and the
+    motion does not slow at the seam. A Bezier with handles at a third of each span and these slopes is a cubic Hermite."""
+    n = len(ts) - 1
+    period = ts[-1] - ts[0]
+    out = []
+    for i in range(n):
+        t0, v0 = (ts[n - 1] - period, vs[n - 1]) if i == 0 else (ts[i - 1], vs[i - 1])
+        out.append((vs[i + 1] - v0) / (ts[i + 1] - t0))
+    return out + out[:1]
 
 
 # --- clips -------------------------------------------------------------------------------------------------------------

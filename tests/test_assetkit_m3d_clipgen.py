@@ -4,7 +4,7 @@ import unittest
 from assetkit.monster3d import clips
 
 
-def skeleton(arms=True, legs=True, tail=True):
+def skeleton(arms=True, legs=True, tail=True, legs_on_root=False):
     """A biped: bones along z/x, names are arbitrary. Returns (classification, parents, heads)."""
     heads, parents, chains, bones = {}, {}, [], {}
 
@@ -25,7 +25,7 @@ def skeleton(arms=True, legs=True, tail=True):
             names = []
             for i, (n, z) in enumerate((("hip", 5), ("knee", 3), ("ankle", 1), ("toe", 0.2))):
                 nm = "%s_%s" % (side, n)
-                add(nm, "c0" if i == 0 else names[-1], (sx * 0.5, 0, z), "leg", "leg_" + side)
+                add(nm, ("r0" if legs_on_root else "c0") if i == 0 else names[-1], (sx * 0.5, 0, z), "leg", "leg_" + side)
                 names.append(nm)
             chains.append({"id": "leg_" + side, "role": "leg", "side": side, "root": names[0], "bones": names})
         if arms:
@@ -46,6 +46,39 @@ def skeleton(arms=True, legs=True, tail=True):
 
 MODES = {"A1": {"clip": "attack1", "frames": 14, "speed": 200, "events": {"7": 1}},
          "S1": {"clip": "skill1", "frames": 10, "speed": 168, "events": {"7": 2}}}
+
+
+def hermite_speed(t0, v0, m0, t1, v1, m1, u):
+    """Speed (dv/dt) of the cubic Hermite segment at fraction u."""
+    h = t1 - t0
+    return ((6 * u * u - 6 * u) * v0 + (3 * u * u - 4 * u + 1) * h * m0 + (6 * u - 6 * u * u) * v1 + (3 * u * u - 2 * u) * h * m1) / h
+
+
+class LoopSeamTest(unittest.TestCase):
+    def test_seam_tangent_and_speed_continuous(self):
+        T, rig = clips.load_templates(), clips.describe(*skeleton())
+        for name in ("walk", "neutral"):
+            keys = clips.clip_keys(T, rig, name, MODES)
+            ts = [k[0] for k in keys]
+            for bone in {b for _, p, _ in keys for b in p}:
+                for ch in range(4):      # channels: rot x/y/z sums and loc z
+                    vs = [sum(d for a, d in k[1].get(bone, {}).get("rot", []) if a == "xyz"[ch]) if ch < 3
+                          else k[1].get(bone, {}).get("loc", (0, 0, 0))[2] for k in keys]
+                    m = clips.loop_slopes(ts, vs)
+                    self.assertEqual(m[0], m[-1])
+                    # speed just before and just after the seam is the same (no ease)
+                    n = len(ts) - 1
+                    a = hermite_speed(ts[n - 1], vs[n - 1], m[n - 1], ts[n], vs[n], m[n], 1.0)
+                    b = hermite_speed(ts[0], vs[0], m[0], ts[1], vs[1], m[1], 0.0)
+                    self.assertAlmostEqual(a, b, places=6)
+
+    def test_cog_moves_every_root(self):
+        rig = clips.describe(*skeleton(legs_on_root=True))
+        self.assertEqual(rig["root"], "c0")
+        self.assertEqual(rig["cog"], ["r0"])
+        pose = clips.resolve(rig, {"cog": {"loc": [0, 0, -1]}})
+        self.assertIn("r0", pose)
+        self.assertNotIn("c0", pose)
 
 
 class ClipsTest(unittest.TestCase):
