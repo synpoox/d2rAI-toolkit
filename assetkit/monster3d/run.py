@@ -99,6 +99,22 @@ def table_row(path: Path, row: str) -> dict:
     raise SystemExit("spec: no row %r in %s" % (row, path))
 
 
+def sequence_frames(row: dict, roots) -> dict:
+    """{mode: [frames]} the monster's Sk1mode..Sk8mode monseq sequences play (monseq.txt, first data folder holding it)."""
+    names = {row.get("Sk%dmode" % i, "").strip().lower() for i in range(1, 9)} - {""}
+    f = next((Path(r) / "global/excel/monseq.txt" for r in roots if (Path(r) / "global/excel/monseq.txt").is_file()), None)
+    out = {}
+    if f is None:
+        return out
+    lines = f.read_text(encoding="latin-1").splitlines()
+    head = lines[0].split("	")
+    for ln in lines[1:]:
+        r = dict(zip(head, ln.split("	")))
+        if r.get("sequence", "").strip().lower() in names and r.get("frame", "").strip().isdigit():
+            out.setdefault(r["mode"].strip().upper(), []).append(int(r["frame"]))
+    return out
+
+
 def project_data(project: Path) -> Path:
     for p in (Path(project) / "files" / "data", Path(project) / "data"):
         if (p / "global").is_dir():
@@ -132,6 +148,10 @@ def load_spec(brief: dict, extra_roots=()):
                          % ",".join(m for m in on if m not in CLIPS))
     if not on:
         raise SystemExit("spec: monstats2 row %s turns no mode on" % name)
+    seq = {m: fr for m, fr in sequence_frames(row, (data, *extra_roots)).items() if m not in ALIAS_MODES}
+    if [m for m in seq if m not in CLIPS]:
+        raise SystemExit("spec: monseq plays modes %s with no clip slot" % ",".join(m for m in seq if m not in CLIPS))
+    on += [m for m in seq if m not in on]      # a sequence replays its mode's clip, so that mode is required
     modes, files = {}, []
     for mode in CLIPS:
         if mode not in on:
@@ -142,6 +162,9 @@ def load_spec(brief: dict, extra_roots=()):
             raise SystemExit("spec: mode %s is on in monstats2 but %s is in no data folder" % (mode, rel.as_posix()))
         files.append(Path(f))
         c = classic.read_cof(Path(f).read_bytes())
+        if seq.get(mode) and max(seq[mode]) >= c.frames:
+            raise SystemExit("spec: a monseq sequence plays frame %d of %s but its COF has %d frames"
+                             % (max(seq[mode]), mode, c.frames))
         m = {"clip": CLIPS[mode], "frames": c.frames, "speed": c.speed}
         ev = {str(i): e for i, e in enumerate(c.events) if e}
         if ev:

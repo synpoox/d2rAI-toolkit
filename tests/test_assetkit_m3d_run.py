@@ -97,6 +97,26 @@ class Spec(unittest.TestCase):
             with self.assertRaises(SystemExit):                # WL is on but has no COF: never invented
                 run.build_spec(brief)
 
+    def _seq_project(self, t, seq_rows):
+        d = Path(t) / "files/data/global"
+        (d / "excel").mkdir(parents=True)
+        (d / "monsters/zz/cof").mkdir(parents=True)
+        (d / "excel/monstats.txt").write_text("Id\tMonStatsEx\tCode\tSk1mode\nFoo\tfoo\tzz\tseq_x\n")
+        (d / "excel/monstats2.txt").write_text("Id\tBaseW\tmNU\tmA1\tmWL\nfoo\thth\t1\t1\t\n")
+        (d / "excel/monseq.txt").write_text("sequence\tmode\tframe\tdir\tevent\n" + seq_rows)
+        for mode, fr in (("nu", 4), ("a1", 6), ("wl", 8)):
+            (d / "monsters/zz/cof" / ("zz%shth.cof" % mode)).write_bytes(
+                cof.write_cof(fr, 8, 128, (-1, 1, -2, 0), [("tr", "hth")]))
+        return {"name": "foo", "donor": "dn", "size": "1", "project": t}
+
+    def test_monseq_mode_is_required_and_frames_checked(self):
+        with tempfile.TemporaryDirectory() as t:
+            brief = self._seq_project(t, "seq_x\tWL\t7\t\t\nseq_x\tA1\t5\t\t\nseq_y\tWL\t99\t\t\n")
+            self.assertEqual(sorted(run.build_spec(brief)["modes"]), ["A1", "NU", "WL"])   # WL only via the sequence
+            (Path(t) / "files/data/global/excel/monseq.txt").write_text("sequence\tmode\tframe\nseq_x\tWL\t8\n")
+            with self.assertRaises(SystemExit):                # frame 8 of an 8-frame clip
+                run.build_spec(brief)
+
     def test_every_mode_token_has_a_slot(self):
         tokens = {"NU", "WL", "RN", "GH", "A1", "A2", "BL", "SC", "S1", "S2", "S3", "S4", "DT", "DD", "KB", "SQ"}
         self.assertEqual(tokens - set(run.CLIPS) - set(run.ALIAS_MODES), set())
