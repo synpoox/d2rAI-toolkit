@@ -70,9 +70,9 @@ def clone_character(src: str | Path, name: str, bare: bool = False) -> Path:
     game must be closed. Returns the new path."""
     src = Path(src)
     dest = src.with_name(name + ".d2s")
-    if dest.exists():
-        raise SaveEditError(f"{dest} already exists")
-    if not src.is_file() or not name.isalpha() or not 2 <= len(name) <= 15:
+    if dest.exists() or dest.with_suffix(".d2rl").exists():
+        raise SaveEditError(f"{dest} or its .d2rl already exists")
+    if not src.is_file() or not (name.isascii() and name.isalpha()) or not 2 <= len(name) <= 15:
         raise SaveEditError(f"need an existing save and a 2-15 letter name, got {src}, {name!r}")
     data = bytearray(src.read_bytes())
     data[NAME] = name.encode("ascii").ljust(16, b"\0")
