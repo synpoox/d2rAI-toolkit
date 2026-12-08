@@ -70,9 +70,10 @@ class Phase:
 
 # ---- phase 1: spec ------------------------------------------------------------------------------------------------
 
-# classic mode -> the donor clip slot it fills (the ones the pilot proved); a mode without a slot fails the spec
+# classic mode -> the donor clip slot it fills; with ALIAS_MODES it covers every monstats2 mode token (NU WL RN GH A1 A2 BL SC
+# S1-S4 DT DD KB SQ); a mode without a slot fails the spec
 CLIPS = {"NU": "neutral", "WL": "walk", "A1": "attack1", "A2": "attack2", "S1": "skill1", "S2": "skill2", "S3": "skill3",
-         "S4": "skill4", "GH": "gethit", "DT": "death", "DD": "dead"}
+         "S4": "skill4", "GH": "gethit", "DT": "death", "DD": "dead", "SC": "cast", "BL": "block"}
 ALIASES = {"walk2": "walk", "run": "walk", "knockback": "gethit", "sequence": "neutral"}
 ALIAS_MODES = ("KB", "SQ", "RN")      # no COF of their own: the aliases above fill their slots
 LEGACY = {"comp": "tr", "style": "lit", "dirs": 8}   # pipeline choices; canvas, anchor, palette only from the brief
@@ -174,7 +175,8 @@ def _spec(w: Work):
     except (ImportError, OSError, ValueError) as e:       # no usable game data: the project must hold every COF
         print("spec: game data folder not usable (%s); reading the project only" % e, file=sys.stderr)
         roots = []
-    return load_spec(brief, roots)
+    extra = [Path(p.strip()) for p in brief.get("extra_data", "").split(";") if p.strip()]
+    return load_spec(brief, extra + roots)     # search order: project, extra_data folders, game
 
 
 def spec_run(w: Work) -> list:

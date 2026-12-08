@@ -97,6 +97,30 @@ class Spec(unittest.TestCase):
             with self.assertRaises(SystemExit):                # WL is on but has no COF: never invented
                 run.build_spec(brief)
 
+    def test_every_mode_token_has_a_slot(self):
+        tokens = {"NU", "WL", "RN", "GH", "A1", "A2", "BL", "SC", "S1", "S2", "S3", "S4", "DT", "DD", "KB", "SQ"}
+        self.assertEqual(tokens - set(run.CLIPS) - set(run.ALIAS_MODES), set())
+        self.assertEqual((run.CLIPS["SC"], run.CLIPS["BL"]), ("cast", "block"))
+
+    def test_extra_roots_come_after_project_before_game(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            d = t / "p/files/data/global"
+            (d / "excel").mkdir(parents=True)
+            (d / "excel/monstats.txt").write_text("Id\tMonStatsEx\tCode\nFoo\tfoo\tzz\n")
+            (d / "excel/monstats2.txt").write_text("Id\tBaseW\tmNU\tmSC\nfoo\thth\t1\t1\n")
+            def put(root, mode, fr):
+                f = t / root / "global/monsters/zz/cof" / ("zz%shth.cof" % mode)
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(cof.write_cof(fr, 8, 128, (-1, 1, -2, 0), [("tr", "hth")]))
+            put("p/files/data", "nu", 1)
+            for r, n in (("x1", 2), ("x2", 3)):
+                put(r, "nu", n)
+                put(r, "sc", n)
+            brief = {"name": "foo", "donor": "dn", "size": "1", "project": str(t / "p")}
+            s = run.build_spec(brief, [t / "x1", t / "x2"])
+            self.assertEqual((s["modes"]["NU"]["frames"], s["modes"]["SC"]["frames"], s["modes"]["SC"]["clip"]), (1, 2, "cast"))
+
     def test_cof_edit_reruns_spec_and_bad_owner_refused(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t) / "proj/files/data/global"
