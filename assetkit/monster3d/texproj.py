@@ -13,12 +13,20 @@ metal, ...) come from geometry boxes and colour classes named in the spec and dr
 spec.json (paths relative to the spec's folder):
   {"object": "<LOD0 mesh>", "high": "<HIGH mesh>",
    "views": [{"name": "front", "file": "ref/front.webp", "dir": "front"}, ...],     dir: front|back|left|right (+ "flip")
+        "yaw": 35 turns the camera that many degrees about the vertical axis (a three-quarter sheet; the sign is fitted),
+        "crop": [x0, y0, x1, y1] uses that part of the sheet (a close-up; keep some background in the corners) and
+        "part": {"z": [6, 9]} (class box syntax) limits the mesh the camera is fitted to,
+        "mark": true is a marks sheet (RGBA, alpha = where a mark is) painted over the result with the camera of "like": "<view>",
+   "warp": 0.15,                           per-view too: how far the fitted camera may stretch / lean to match a different pose
+   "min_overlap": 0.85, "overlap_tol": 0.02,   a view whose fitted overlap (the share of both silhouettes within overlap_tol x
+        figure height of the other) stays below min_overlap is reported and not projected; the strict IoU is reported too
    "exclude": [{"h": [[0, 9], [160, 180]], "s": [70, 255], "v": [50, 255]}],        OpenCV HSV (h 0-179), optional
    "classes": {"glow": {"hsv": {"h": [[95, 125]], "s": [90, 255], "v": [160, 255]}, "rough": 0.3, "metal": 0},
                "claw": {"box": {"absx": [1.8, 9], "z": [-1, 5.3]}, "rough": 0.35}},
    "rough": 0.6}
 A class applies where its colour test (on the projected albedo) and its box (on the texel's rest-pose position) both hold;
-"keep": true keeps the procedural colour there instead of the projection.
+"keep": true keeps the procedural colour there instead of the projection. "thick": [0, 0.24] also tests the thickness (distance
+an inward ray travels before it leaves the body: claws, spikes, horns are thin), baked by texture_bl.py prep.
 """
 from __future__ import annotations
 
@@ -35,8 +43,12 @@ VIEWS = {"front": ((0, 1, 0), (1, 0, 0)), "back": ((0, -1, 0), (-1, 0, 0)),
          "left": ((-1, 0, 0), (0, 1, 0)), "right": ((1, 0, 0), (0, -1, 0))}
 
 
-def camera(dirname: str):
+def camera(dirname: str, yaw: float = 0.0):
     d, r = (np.array(v, float) for v in VIEWS[dirname])
+    if yaw:                                           # turn the camera about z
+        c, s = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+        R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+        d, r = R @ d, R @ r
     return d, r, np.cross(r, d)                       # right x forward = up
 
 
@@ -53,7 +65,7 @@ def sheet_mask(im: np.ndarray) -> np.ndarray:
 
 def _splat(a, b, cam, shape, k=4):
     """Silhouette of projected points at 1/k resolution (closed, so a sparse vertex cloud reads as a filled shape)."""
-    ppu, cx, feet = cam
+    ppu, cx, feet = cam[:3]
     x = np.round((cx + a * ppu) / k).astype(int); y = np.round((feet - b * ppu) / k).astype(int)
     h, w = shape[0] // k + 1, shape[1] // k + 1
     ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
@@ -74,42 +86,78 @@ def surface_points(verts: np.ndarray, tris: np.ndarray, spacing: float) -> np.nd
     return np.vstack(out)
 
 
-def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray = None) -> dict:
-    """Orthographic camera (ppu, cx, feet) that lays the mesh's silhouette over the sheet's: the bounding boxes give the
-    start, then a pattern search on scale and shift maximises the overlap. Returns the camera and the final overlap (IoU)."""
-    _, r, u = camera(dirname)
-    a, b = verts @ r, verts @ u
+def fit_view(verts: np.ndarray, mask: np.ndarray, dirname: str, tris: np.ndarray = None, yaw: float = 0.0,
+             yaw_search: float = None, warp: float = 0.0, tol: float = 0.02) -> dict:
+    """Orthographic camera (ppu, cx, feet[, yaw]) that lays the mesh's silhouette over the sheet's. Several starts (scale
+    from the silhouette's height, width and bounding area; offset from its bounding box and its centroid; both signs of
+    a given yaw) each run a pattern search on scale and shift (and yaw, within +-yaw_search degrees, default 15 when a
+    yaw is given), and the best overlap (IoU) wins. A start only has to be near: a horn or crest the mesh lacks, or a
+    pose that differs, throws off the height alone. `warp` (0 = rigid) lets the horizontal scale vary by +-warp and the
+    figure lean sideways by up to warp per unit of height: a sheet drawn in a slightly different pose than the mesh's rest
+    pose (arms splayed, tail curled) is matched by that much, and the texture is stretched by no more.
+    Returns the camera, the strict overlap "iou", and "overlap": the share of both silhouettes that lies within `tol` x
+    the figure's height of the other (a tail curled differently costs the IoU a lot and the projection little)."""
     ys, xs = np.nonzero(mask)
-    ppu = (ys.max() - ys.min() + 1) / (b.max() - b.min())
-    cam = np.array([ppu, (xs.min() + xs.max()) / 2 - (a.min() + a.max()) / 2 * ppu, ys.max() + 1 + b.min() * ppu])
+    mh, mw = ys.max() - ys.min() + 1, xs.max() - xs.min() + 1
+    yaw_search = (15.0 if yaw else 0.0) if yaw_search is None else yaw_search
     k = 4; tgt = mask[::k, ::k]
-    if tris is not None:                              # dense points on the surface, for the silhouette
-        pts = surface_points(verts, tris, k * 0.7 / ppu)
-        a, b = pts @ r, pts @ u
+    pts = verts
+    if tris is not None:
+        ppu0 = mh / max(np.ptp(verts[:, 2]), 1e-6)
+        pts = surface_points(verts, tris, k * 0.7 / ppu0)         # dense points on the surface, for the silhouette
 
     def score(c):
-        s = _splat(a, b, c, mask.shape, k)[:tgt.shape[0], :tgt.shape[1]]
+        _, r, u = camera(dirname, c[3])
+        x, z = pts @ r, pts @ u
+        s = _splat(x * c[4] + z * c[5], z, c, mask.shape, k)[:tgt.shape[0], :tgt.shape[1]]
         t = np.zeros_like(s); t[:tgt.shape[0], :tgt.shape[1]] = tgt[:s.shape[0], :s.shape[1]]
         return (s & t).sum() / max((s | t).sum(), 1)
 
-    best = score(cam); step = np.array([0.04 * ppu, 12.0, 12.0])
-    while step[1] > 0.5:
-        moved = False
-        for i in range(3):
-            for sgn in (-1, 1):
-                c = cam.copy(); c[i] += sgn * step[i]
-                s = score(c)
-                if s > best + 1e-6:
-                    best, cam, moved = s, c, True
-        if not moved:
-            step /= 2
-    return {"ppu": float(cam[0]), "cx": float(cam[1]), "feet": float(cam[2]), "iou": float(best)}
+    cy, cxm = ys.mean(), xs.mean()
+    seeds = []
+    for y0 in ([yaw, -yaw] if yaw else [0.0]):
+        _, r, u = camera(dirname, y0)
+        a, b = verts @ r, verts @ u
+        pa, pb = max(np.ptp(a), 1e-6), max(np.ptp(b), 1e-6)
+        for ppu in (mh / pb, mw / pa, np.sqrt(mh * mw / (pa * pb))):
+            feet = ys.max() + 1 + b.min() * ppu
+            for cx in ((xs.min() + xs.max()) / 2 - (a.min() + a.max()) / 2 * ppu, cxm - a.mean() * ppu):
+                seeds.append(np.array([ppu, cx, feet, y0, 1.0, 0.0]))
+    best, cam = -1.0, None
+    for c0 in seeds:
+        c, sc = c0.copy(), score(c0)
+        step = np.array([0.04 * c0[0], 12.0, 12.0, 4.0 if yaw_search else 0.0, 0.04 if warp else 0.0, 0.04 if warp else 0.0])
+        while step[1] > 0.5:
+            moved = False
+            for i in range(6):
+                if not step[i]:
+                    continue
+                for sgn in (-1, 1):
+                    n = c.copy(); n[i] += sgn * step[i]
+                    if (i == 3 and abs(n[3] - c0[3]) > yaw_search) or (i == 4 and abs(n[4] - 1) > warp)                             or (i == 5 and abs(n[5]) > warp):
+                        continue
+                    s = score(n)
+                    if s > sc + 1e-6:
+                        sc, c, moved = s, n, True
+            if not moved:
+                step /= 2
+        if sc > best:
+            best, cam = sc, c
+    _, r, u = camera(dirname, cam[3]); x, z = pts @ r, pts @ u
+    m = _splat(x * cam[4] + z * cam[5], z, cam, mask.shape, k)[:tgt.shape[0], :tgt.shape[1]]
+    t = tgt[:m.shape[0], :m.shape[1]]; m = m[:t.shape[0], :t.shape[1]]
+    it = max(int(round(tol * (np.ptp(np.nonzero(t)[0]) + 1))), 1)
+    near_m, near_t = ndi.binary_dilation(m, iterations=it), ndi.binary_dilation(t, iterations=it)
+    overlap = ((m & near_t).sum() + (t & near_m).sum()) / max(m.sum() + t.sum(), 1)
+    return {"ppu": float(cam[0]), "cx": float(cam[1]), "feet": float(cam[2]), "yaw": float(cam[3]), "aspect": float(cam[4]),
+            "lean": float(cam[5]), "iou": float(best), "overlap": float(overlap)}
 
 
 def pixels(pts: np.ndarray, dirname: str, cam: dict):
     """Image pixel (x, y) of world points under the fitted camera, and their depth along the view direction."""
-    d, r, u = camera(dirname)
-    return cam["cx"] + (pts @ r) * cam["ppu"], cam["feet"] - (pts @ u) * cam["ppu"], pts @ d
+    d, r, u = camera(dirname, cam.get("yaw", 0.0))
+    a, b = pts @ r, pts @ u
+    return cam["cx"] + (a * cam.get("aspect", 1.0) + b * cam.get("lean", 0.0)) * cam["ppu"], cam["feet"] - b * cam["ppu"], pts @ d
 
 
 def zbuffer(verts: np.ndarray, tris: np.ndarray, dirname: str, cam: dict, shape) -> np.ndarray:
@@ -168,40 +216,90 @@ def fill_from_valid(img: np.ndarray, valid: np.ndarray, soften: float = 2.0) -> 
     return np.where(valid[..., None], img, blur)
 
 
-def load_sheet(path, flip=False, exclude=()):
+def load_sheet(path, flip=False, crop=None):
     im = np.asarray(Image.open(path).convert("RGB"))
     if flip:
         im = im[:, ::-1].copy()
+    if crop:
+        x0, y0, x1, y1 = crop
+        im = im[y0:y1, x0:x1].copy()
     return im, sheet_mask(im)
 
 
-def project(prep: dict, views: list, exclude=(), on_view=None):
-    """prep: pos (S,S,3), nrm (S,S,3), cov (S,S) bool, verts (n,3), tris (m,3). views: [{name, file, dir, flip?}].
-    Returns (albedo weighted by visibility, weight sum, per-view report). Texels with weight 0 are for the fallback."""
+def box_test(box: dict, pos: np.ndarray) -> np.ndarray:
+    """Positions inside a box given as {"x"|"y"|"z"|"absx"|...: [lo, hi]} (the class box syntax)."""
+    m = np.ones(pos.shape[:-1], bool)
+    for ax, key in ((0, "x"), (1, "y"), (2, "z")):
+        for kk, val in ((key, pos[..., ax]), ("abs" + key, np.abs(pos[..., ax]))):
+            if kk in box:
+                lo, hi = box[kk]; m &= (val >= lo) & (val <= hi)
+    return m
+
+
+def _sees(P, N, v, cam, D, mask):
+    """Weight of each texel for a view: facing the camera, not behind something nearer, inside the sheet's figure."""
+    px, py, td = pixels(P, v["dir"], cam)
+    ix = np.clip(np.round(px).astype(int), 0, mask.shape[1] - 1); iy = np.clip(np.round(py).astype(int), 0, mask.shape[0] - 1)
+    inner = ndi.binary_erosion(mask, iterations=3)                 # edge pixels carry the background
+    eps = max(0.03, 4.0 / cam["ppu"])
+    vis = (td - D[iy, ix] < eps) & inner[iy, ix]
+    d = camera(v["dir"], cam.get("yaw", 0.0))[0]
+    return px, py, np.clip(-(N @ d), 0, 1) ** 2 * vis, vis
+
+
+def project(prep: dict, views: list, exclude=(), on_view=None, min_overlap=0.85, warp=0.0, tol=0.02):
+    """prep: pos (S,S,3), nrm (S,S,3), cov (S,S) bool, verts (n,3), tris (m,3). views: [{name, file, dir, flip?, yaw?, crop?,
+    part?, mark?, like?}]. Returns (albedo weighted by visibility, weight sum, per-view report). Texels with weight 0 are
+    for the fallback. A view fitted below `min_overlap` is reported ("used": false) and left out; a marks view is painted over."""
     pos, nrm, cov = prep["pos"], prep["nrm"], prep["cov"].astype(bool)
     nrm = nrm / np.maximum(np.linalg.norm(nrm, axis=2, keepdims=True), 1e-6)
     P, N = pos[cov], nrm[cov]
     acc = np.zeros((len(P), 3), np.float32); wsum = np.zeros(len(P), np.float32); report = []
+    fitted = {}; marks = []
     for v in views:
-        im, mask = v["image"] if "image" in v else load_sheet(v["file"], v.get("flip", False))
+        if v.get("mark"):
+            marks.append(v); continue
+        im, mask = v["image"] if "image" in v else load_sheet(v["file"], v.get("flip", False), v.get("crop"))
         im = paint_out(im, exclude)
-        cam = fit_view(prep["verts"], mask, v["dir"], prep["tris"])
-        D = zbuffer(prep["verts"], prep["tris"], v["dir"], cam, mask.shape)
-        px, py, td = pixels(P, v["dir"], cam)
-        ix = np.clip(np.round(px).astype(int), 0, mask.shape[1] - 1); iy = np.clip(np.round(py).astype(int), 0, mask.shape[0] - 1)
-        inner = ndi.binary_erosion(mask, iterations=3)             # edge pixels carry the background
-        eps = max(0.03, 4.0 / cam["ppu"])
-        vis = (td - D[iy, ix] < eps) & inner[iy, ix]
-        d = camera(v["dir"])[0]
-        w = np.clip(-(N @ d), 0, 1) ** 2 * vis
-        col = np.stack([ndi.map_coordinates(im[..., c].astype(np.float32), [py, px], order=1, mode="nearest")
-                        for c in range(3)], -1) / 255
-        acc += col * w[:, None]; wsum += w
-        report.append({"view": v["name"], **cam, "visible": float(vis.mean())})
+        verts, tris = prep["verts"], prep["tris"]
+        if v.get("part"):                                          # fit to a part of the mesh (a close-up sheet)
+            keep = box_test(v["part"], verts)[tris].all(1)
+            tris = tris[keep]
+            used = np.unique(tris); verts = verts[used]; tris = np.searchsorted(used, tris)
+        cam = fit_view(verts, mask, v["dir"], tris, v.get("yaw", 0.0), v.get("yaw_search"), v.get("warp", warp), tol)
+        rep = {"view": v["name"], **cam, "min_overlap": min_overlap, "used": cam["overlap"] >= min_overlap}
+        if rep["used"]:
+            D = zbuffer(prep["verts"], prep["tris"], v["dir"], cam, mask.shape)
+            px, py, w, vis = _sees(P, N, v, cam, D, mask)
+            if v.get("part"):
+                w = w * box_test(v["part"], P)
+            col = np.stack([ndi.map_coordinates(im[..., c].astype(np.float32), [py, px], order=1, mode="nearest")
+                            for c in range(3)], -1) / 255
+            acc += col * w[:, None]; wsum += w
+            rep["visible"] = float((w > 0).mean())
+            fitted[v["name"]] = (v, cam, D, mask)
+        report.append(rep)
         if on_view:
-            on_view(report[-1])
+            on_view(rep)
     out = np.zeros(cov.shape + (3,), np.float32); ws = np.zeros(cov.shape, np.float32)
     out[cov] = acc / np.maximum(wsum, 1e-6)[:, None]; ws[cov] = wsum
+    for m in marks:                                               # marks sheet: RGBA in the frame of the view it names
+        if m.get("like") not in fitted:
+            report.append({"view": m["name"], "used": False}); continue
+        v, cam, D, mask = fitted[m["like"]]
+        rgba = np.asarray(Image.open(m["file"]).convert("RGBA"))
+        if v.get("flip"):
+            rgba = rgba[:, ::-1]
+        if rgba.shape[:2] != mask.shape:
+            raise SystemExit("marks sheet %s is %s, its view %s is %s" % (m["name"], rgba.shape[:2], m["like"], mask.shape))
+        px, py, w, vis = _sees(P, N, v, cam, D, mask)
+        samp = [ndi.map_coordinates(rgba[..., c].astype(np.float32), [py, px], order=1, mode="nearest") for c in range(4)]
+        a = (samp[3] / 255) * np.clip(w * 2, 0, 1)
+        flat = np.zeros(cov.shape, np.float32); flat[cov] = a
+        col = np.zeros(cov.shape + (3,), np.float32); col[cov] = np.stack(samp[:3], -1) / 255
+        out = out * (1 - flat[..., None]) + col * flat[..., None]
+        ws = np.maximum(ws, flat)
+        report.append({"view": m["name"], "used": True, "like": m["like"], "painted": float((a > 0.5).mean())})
     return out, ws, report
 
 
@@ -218,7 +316,8 @@ def blend_fallback(proj, wsum, cov, keep=None, fallback=None):
     seen = wsum > 0.02
     if fallback is None:
         base = proj[seen & cov].mean(0) if (seen & cov).any() else np.array([0.3, 0.3, 0.3])
-        fallback = fill_from_valid(proj, seen, 6.0) * (0.85 + 0.3 * procedural(proj.shape[:2], 1.0)) if seen.any()             else procedural(proj.shape[:2], base)
+        fallback = (fill_from_valid(proj, seen, 6.0) * (0.85 + 0.3 * procedural(proj.shape[:2], 1.0)) if seen.any()
+                    else procedural(proj.shape[:2], base))
     t = np.clip(wsum / 0.15, 0, 1)[..., None]
     alb = proj * t + fallback * (1 - t)
     if keep is not None:
@@ -226,17 +325,17 @@ def blend_fallback(proj, wsum, cov, keep=None, fallback=None):
     return fill_from_valid(alb, cov, 2.0)
 
 
-def class_masks(spec: dict, alb: np.ndarray, pos: np.ndarray, cov: np.ndarray) -> dict:
-    """name -> float mask (S,S): the class's colour test on the albedo times its box test on the rest-pose position."""
+def class_masks(spec: dict, alb: np.ndarray, pos: np.ndarray, cov: np.ndarray, thick: np.ndarray = None) -> dict:
+    """name -> float mask (S,S): the class's colour test on the albedo times its box test on the rest-pose position times
+    its thickness test (when the class has "thick" [lo, hi] and the prep baked a thickness map)."""
     from skimage.color import rgb2hsv
     hsv = rgb2hsv(np.clip(alb, 0, 1)) * np.array([179, 255, 255])
     out = {}
     for name, c in (spec.get("classes") or {}).items():
         m = hsv_test(hsv, c["hsv"]) if "hsv" in c else np.ones(cov.shape, bool)
-        for ax, key in ((0, "x"), (1, "y"), (2, "z")):
-            for kk, val in ((key, pos[..., ax]), ("abs" + key, np.abs(pos[..., ax]))):
-                if kk in c.get("box", {}):
-                    lo, hi = c["box"][kk]; m &= (val >= lo) & (val <= hi)
+        m &= box_test(c.get("box", {}), pos)
+        if "thick" in c and thick is not None:
+            m &= (thick >= c["thick"][0]) & (thick <= c["thick"][1])
         out[name] = ndi.gaussian_filter(m.astype(np.float32), 1.0) * cov
     return out
 
@@ -280,13 +379,16 @@ def _png(path, a):
 def cmd_project(prep_npz, spec_path, out):
     spec = _spec(spec_path); out = Path(out); out.mkdir(parents=True, exist_ok=True)
     P = np.load(prep_npz)
-    prep = {k: P[k] for k in ("pos", "nrm", "cov", "verts", "tris")}
-    for k in ("pos", "nrm", "cov"):
+    prep = {k: P[k] for k in ("pos", "nrm", "cov", "verts", "tris") + (("thick",) if "thick" in P else ())}
+    for k in ("pos", "nrm", "cov", "thick"):
+        if k not in prep:
+            continue
         prep[k] = prep[k][::-1]                                     # Blender image rows run bottom-up
-    proj, ws, rep = project(prep, spec["views"], spec.get("exclude", []), lambda r: print("view", r))
+    proj, ws, rep = project(prep, spec["views"], spec.get("exclude", []), lambda r: print("view", r),
+                           float(spec.get("min_overlap", 0.85)), float(spec.get("warp", 0.0)), float(spec.get("overlap_tol", 0.02)))
     cov = prep["cov"].astype(bool)
     alb = blend_fallback(proj, ws, cov)
-    masks = class_masks(spec, alb, prep["pos"], cov)
+    masks = class_masks(spec, alb, prep["pos"], cov, prep.get("thick"))
     keep = np.max([masks[n] for n, c in spec.get("classes", {}).items() if c.get("keep")] or [np.zeros(cov.shape)], 0)
     if keep.any():
         alb = blend_fallback(proj, ws, cov, keep)
@@ -302,17 +404,20 @@ def cmd_project(prep_npz, spec_path, out):
     return stats
 
 
-def cmd_compare(look, sheet, spec_path=None, view="front"):
+def cmd_compare(look, sheet, spec_path=None, view="front", flip=False):
     a = np.asarray(Image.open(look).convert("RGB")); b = np.asarray(Image.open(sheet).convert("RGB"))
+    if flip:
+        b = b[:, ::-1]
     ma, mb = (np.argwhere(sheet_mask(i)) for i in (a, b))
     crop = lambda i, m: i[m[:, 0].min():m[:, 0].max() + 1, m[:, 1].min():m[:, 1].max() + 1]  # noqa: E731
     a, b = crop(a, ma), crop(b, mb)
     h = 512; fit = lambda i: np.asarray(Image.fromarray(i).resize((max(int(i.shape[1] * h / i.shape[0]), 1), h)))  # noqa: E731
     a, b = fit(a), fit(b)
     w = min(a.shape[1], b.shape[1]); de = colour_match(a[:, :w], b[:, :w])
-    Image.fromarray(np.hstack([b, a])).save(str(Path(look).with_name(Path(look).stem + "_vs_sheet.png")))
+    pair = np.hstack([b, a])
+    Image.fromarray(pair).save(str(Path(look).with_name(Path(look).stem + "_vs_sheet.png")))
     print("colour match dE76 %.2f" % de)
-    return de
+    return de, pair
 
 
 def main(argv=None):
@@ -336,7 +441,22 @@ def main(argv=None):
     cmd_project(str(Path(out) / "prep.npz"), spec_path, out)
     hi = ["--high", spec["high"]] if "high" in spec else []
     run(master, "-noaudio", "--python", str(bl), "--", "apply", out, "--size", size, *extra, *hi)
-    run(master, "-noaudio", "--python", str(bl), "--", "look", str(Path(out) / "look.png"), *extra)
+    rep = json.loads((Path(out) / "texture.json").read_text())["views"]
+    dirs = ",".join("%s:%.4f:%.4f" % (r["view"], *camera(v["dir"], r["yaw"])[0][:2])
+                    for r, v in ((r, next(v for v in spec["views"] if v["name"] == r["view"])) for r in rep if "yaw" in r))
+    run(master, "-noaudio", "--python", str(bl), "--", "look", str(Path(out) / "look.png"), "--dirs", dirs, *extra)
+    pairs = []                                                      # QA sheet: concept sheet | look, one row per view
+    for r in rep:
+        if "yaw" not in r:
+            continue
+        v = next(v for v in spec["views"] if v["name"] == r["view"])
+        sheet = Path(spec_path).parent / v["file"]
+        if v.get("crop"):
+            continue
+        de, pair = cmd_compare(str(Path(out) / ("look_%s.png" % r["view"])), str(sheet), None, r["view"], v.get("flip", False))
+        pairs.append(np.asarray(Image.fromarray(pair).resize((1024, max(int(pair.shape[0] * 1024 / pair.shape[1]), 1)))))
+    if pairs:
+        Image.fromarray(np.vstack(pairs)).save(str(Path(out) / "qa.png"))
 
 
 if __name__ == "__main__":

@@ -49,6 +49,61 @@ class TexProj(unittest.TestCase):
         self.assertAlmostEqual(got["ppu"], 60.0, delta=1.5)
         self.assertAlmostEqual(got["cx"], 120.0, delta=2)
 
+    def test_fit_multistart_wrong_start(self):
+        # a tall thin crest on the sheet that the mesh lacks: the height-only start is 20% off, the other starts recover
+        v, t = box((-1, -0.5, 0), (1, 0.5, 3))
+        cam = {"ppu": 70.0, "cx": 140.0, "feet": 260.0}
+        m = render_mask(v, t, "back", cam, (300, 300))
+        m[40:55, 135:145] = True
+        got = tp.fit_view(v, m, "back", t)
+        self.assertGreater(got["iou"], 0.85)
+        self.assertAlmostEqual(got["ppu"], 70.0, delta=4)
+
+    def test_yaw_view_fits_either_sign(self):
+        v, t = box((-1, -0.3, 0), (1, 0.3, 3))
+        v2, t2 = box((0.3, -1.5, 1), (0.7, -0.3, 1.6))             # a snout to one side: not mirror-symmetric
+        v, t = np.vstack([v, v2]), np.vstack([t, t2 + len(v)])
+        cam = {"ppu": 60.0, "cx": 150.0, "feet": 250.0, "yaw": -30.0}
+        m = render_mask(v, t, "front", cam, (300, 300))
+        got = tp.fit_view(v, m, "front", t, yaw=30.0)
+        self.assertGreater(got["iou"], 0.9)
+        self.assertAlmostEqual(got["yaw"], -30.0, delta=4)
+
+    def test_weak_view_is_not_projected_and_part_box_limits_fit(self):
+        v, t = box((-1, -1, 0), (1, 1, 2))
+        cam = {"ppu": 50.0, "cx": 100.0, "feet": 150.0}
+        m = render_mask(v, t, "front", cam, (160, 200))
+        m[:, 100:] = False                                       # half a figure: cannot overlap >= 0.85
+        im = np.where(m[..., None], 200, 30).astype(np.uint8).repeat(3, 2)
+        prep = {"pos": np.array([[[0, -1, 1]]], float), "nrm": np.array([[[0, -1, 0]]], float),
+                "cov": np.ones((1, 1), bool), "verts": v, "tris": t}
+        _, ws, rep = tp.project(prep, [{"name": "f", "dir": "front", "image": (im, m)}])
+        self.assertFalse(rep[0]["used"])
+        self.assertEqual(float(ws.max()), 0.0)
+        pv = tp.box_test({"z": [1.5, 3]}, v)
+        self.assertEqual(int(pv.sum()), 4)
+
+    def test_thin_class_and_marks(self):
+        alb = np.full((1, 2, 3), 0.5, np.float32)
+        thick = np.array([[0.05, 0.9]], np.float32)
+        spec = {"classes": {"claw": {"thick": [0, 0.2], "rough": 0.3}}}
+        m = tp.class_masks(spec, alb, np.zeros((1, 2, 3)), np.ones((1, 2), bool), thick)["claw"]
+        self.assertGreater(m[0, 0], m[0, 1])
+        import tempfile
+        v, t = box((-1, -1, 0), (1, 1, 2))
+        cam = {"ppu": 50.0, "cx": 100.0, "feet": 150.0}
+        mk = render_mask(v, t, "front", cam, (160, 200))
+        im = np.where(mk[..., None], 100, 30).astype(np.uint8).repeat(3, 2)
+        rgba = np.zeros((160, 200, 4), np.uint8); rgba[..., 0] = 255; rgba[..., 3] = 255
+        with tempfile.TemporaryDirectory() as d:
+            Image.fromarray(rgba).save(Path(d) / "mark.png")
+            prep = {"pos": np.array([[[0, -1, 1]]], float), "nrm": np.array([[[0, -1, 0]]], float),
+                    "cov": np.ones((1, 1), bool), "verts": v, "tris": t}
+            alb, ws, rep = tp.project(prep, [{"name": "f", "dir": "front", "image": (im, mk)},
+                                            {"name": "m", "dir": "front", "mark": True, "like": "f", "file": str(Path(d) / "mark.png")}])
+        self.assertGreater(alb[0, 0, 0], 0.9)
+        self.assertLess(alb[0, 0, 1], 0.1)
+
     def test_depth_test(self):
         big, bt = box((-1, -1, 0), (1, 1, 2))
         small, st = box((-0.3, -1.6, 0.5), (0.3, -1.1, 1.0))      # a block in front of the big box's -y face

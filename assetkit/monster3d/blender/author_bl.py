@@ -20,7 +20,7 @@ Axes: D2R is y-up with the monster facing +z; Blender is z-up with it facing -y.
 
 export writes: lod<k>.npz (pos, nrm, uv (v down), tris, bone_idx, weights, bones) in D2R bind space, bind.npz (bone
 names, parents, bind world matrices (column vectors)), clip_<name>.npz (times at 60 Hz over [0, 1] of the action, per
-bone local quaternions xyzw and positions), maps (albedo.png, normal.png, roughness.png when present) and export.json.
+bone local quaternions xyzw and positions), maps (albedo.png, normal.png, roughness.png, metal.png, orm.png when present) and export.json.
 
 render writes <out>/<MODE>/d<dir>_f<frame>.png (RGBA) and render.json: the classic camera (orthographic, 30 degrees
 down, `px_per_unit` 11.314 classic pixels per world unit: a sub-tile is 2 units and 32 px wide on its diagonal), the
@@ -199,7 +199,8 @@ def mesh_arrays(objs, ob, names, decimate=1.0):
 
 
 def save_maps(objs, out):
-    """The images on the first material's Base Color, Normal Map and Roughness inputs, as PNG."""
+    """The images on the first material's Base Color, Normal Map, Roughness and Metallic inputs, and its image node named "orm"
+    (R occlusion, G roughness, B metal; texproj's apply writes it), as PNG."""
     found = {}
     for o in objs:
         for slot in o.material_slots:
@@ -209,7 +210,7 @@ def save_maps(objs, out):
             bsdf = next((n for n in mt.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
             if bsdf is None:
                 continue
-            for sock, kind in (("Base Color", "albedo"), ("Roughness", "roughness"), ("Normal", "normal")):
+            for sock, kind in (("Base Color", "albedo"), ("Roughness", "roughness"), ("Normal", "normal"), ("Metallic", "metal")):
                 links = bsdf.inputs[sock].links
                 if not links:
                     continue
@@ -225,6 +226,14 @@ def save_maps(objs, out):
                     else:
                         img.save_render(str(path))
                     found[kind] = path.name
+            on = mt.node_tree.nodes.get("orm")
+            if on is not None and on.type == "TEX_IMAGE" and on.image and "orm" not in found:
+                src = Path(bpy.path.abspath(on.image.filepath))
+                if src.is_file():
+                    (Path(out) / "orm.png").write_bytes(src.read_bytes())
+                else:
+                    on.image.save_render(str(Path(out) / "orm.png"))
+                found["orm"] = "orm.png"
     return found
 
 
