@@ -4,7 +4,7 @@ Everything is derived from the donor rig (names, parents, bind positions from `a
 joint positions or anatomy constants in here. Space is Blender's: z up, the monster faces -y, +x is its left ("L").
 
   classify(rig)                    -> classification: the donor skeleton read by topology and names
-  measure_landmarks(verts, rig, c) -> landmarks: per chain its root and tip measured on the mesh
+  measure_landmarks(verts, rig, c, absent) -> landmarks: per chain its root and tip measured on the mesh
   fit_joints(rig, c, lm, verts)    -> {bone: {"head": xyz, "tail": xyz}} for every bone of the donor
   weight_gate(verts, dominant, c, joints) -> weight statistics and a pass flag
 
@@ -23,11 +23,12 @@ classification.json (schema 1; the clip lane reads this):
 
 landmarks.json: {"global": {"scale", "origin" (donor pelvis), "target" (its place on the mesh)}, "height": float,
   "chains": {id: {"present": bool, "root": xyz, "tip": xyz, "length": float, "donor_length": float, "neck": [donor f,
-  measured f] (axial only)}}}.
+  measured f] (axial only), "reason": why the chain is absent (absent only)}}}.
 
 Silhouettes from concept views are not used: the landmarks come from the mesh alone.
 """
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -248,10 +249,13 @@ def _cross_section(V, r, a, Lm, f):
 MIN_LEN = 0.35     # a chain whose measured length is under this fraction of the donor's (scaled) is absent
 
 
-def measure_landmarks(V, rig, c):
+def measure_landmarks(V, rig, c, absent=()):
     """Per chain, its root (snapped to the middle of the mesh at the donor's place) and tip (the extremity of the mesh
     vertices nearest to the chain, found by k-means on the chain axes starting from the donor's, limbs on their own side
-    of the mesh); `present` is false when the mesh has no such limb."""
+    of the mesh); `present` is false when the mesh has no such limb, and `reason` then says why. A chain of a role in
+    `absent` (the spec's anatomy, e.g. ("wing",)) is dropped before the fit; a limb whose measured axis turns more than
+    90 degrees from the donor's lies on another body part (a spider's palp running back over a beetle's shell) and
+    is dropped too, then the remaining chains are measured again without it."""
     V = np.asarray(V, float)
     gm = _global_map(rig, c, V)
     H = float(V[:, 2].max() - V[:, 2].min())
@@ -260,23 +264,45 @@ def measure_landmarks(V, rig, c):
     fr = [_donor_frame(rig, c, i)[:2] for i in range(len(chs))]
     G0, GT = [_g(r_, gm) for r_, _ in fr], [_g(t_, gm) for _, t_ in fr]
     L0s = [float(np.linalg.norm(GT[i] - G0[i])) for i in range(len(chs))]
+    drop = {j: "the spec says the monster has no %s" % ch["role"] for j, ch in enumerate(chs)
+            if ch["role"] in absent and ch["role"] != "axial"}
+    while True:
+        R, T, count, fresh = _kmeans(V, chs, G0, GT, L0s, H, cx, drop)
+        wrong = {}
+        for j, ch in enumerate(chs):
+            if j in drop or not fresh[j] or ch["role"] == "axial":
+                continue
+            cos = float((T[j] - R[j]) @ (GT[j] - G0[j])) / max(float(np.linalg.norm(T[j] - R[j])) * L0s[j], 1e-9)
+            if cos < 0:
+                wrong[j] = "its axis turns %d degrees from the donor's: the mesh part there is another limb's" \
+                    % round(math.degrees(math.acos(max(cos, -1.0))))
+        if not wrong:
+            break
+        drop.update(wrong)
+    return _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop)
+
+
+def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
+    """(roots, tips, vertex counts, fresh flags) of the chains not in `drop`, which take no vertices."""
     R = [mean_shift(G0[i], V, 0.12 * max(L0s[i], 0.1 * H)) for i in range(len(chs))]
     for i, ch in enumerate(chs):
         if ch["side"] == "C":   # a central root sits on the symmetry plane (the nearest blob may be one leg's)
             R[i][0] = cx
     T = list(GT)
-    mask = [np.ones(len(V), bool) if ch["side"] == "C" else (V[:, 0] - cx) * (1 if ch["side"] == "L" else -1) > 0
-            for ch in chs]
-    count, fresh = [0] * len(chs), [True] * len(chs)
+    mask = [np.zeros(len(V), bool) if j in drop else np.ones(len(V), bool) if ch["side"] == "C"
+            else (V[:, 0] - cx) * (1 if ch["side"] == "L" else -1) > 0 for j, ch in enumerate(chs)]
+    count, fresh = [0] * len(chs), [j not in drop for j in range(len(chs))]
     trunk = 0.2 * H   # radius of the trunk around its axis, re-measured every round
     for _ in range(6):   # k-means on bone segments: each vertex to the nearest chain axis, each tip to its farthest vertices
         D = np.full((len(V), len(chs)), np.inf)
         for j in range(len(chs)):
             D[mask[j], j] = _seg_dist(V[mask[j]], R[j], T[j])
-            if chs[j]["role"] == "axial":   # the trunk owns whatever lies within its own radius of its axis
+            if chs[j]["role"] == "axial" and j not in drop:   # the trunk owns whatever lies within its own radius of its axis
                 D[:, j] = np.where(D[:, j] < trunk, -1.0, D[:, j])
         own = np.argmin(D, axis=1)
         for j in range(len(chs)):
+            if j in drop:
+                continue
             A = V[own == j]
             count[j] = len(A)
             fresh[j] = False
@@ -286,7 +312,8 @@ def measure_landmarks(V, rig, c):
                 A = A[np.linalg.norm((A - R[j]) - np.outer((A - R[j]) @ u, u), axis=1) < 0.25 * np.linalg.norm(ax)]
                 if len(A):
                     trunk = float(np.percentile(_seg_dist(A, R[j], T[j]), 90))
-            if len(A):   # the tip: farthest assigned vertices (axial: within 60 degrees of the current axis)
+            if len(A) >= 8:   # the tip: farthest assigned vertices (axial: within 60 degrees of the current axis); a few
+                # stray vertices (a spike the limb's start axis grazes) do not move it
                 rel = A - R[j]
                 dist = np.linalg.norm(rel, axis=1)
                 axis = T[j] - R[j]
@@ -296,9 +323,11 @@ def measure_landmarks(V, rig, c):
                     ok = low if low.any() else ok
                 if ok.any() and dist[ok].max() > 0.1 * L0s[j]:
                     T[j] = A[ok][dist[ok] >= 0.97 * dist[ok].max()].mean(axis=0)
+                    if chs[j]["side"] == "C":   # a central tip, like its root, on the symmetry plane
+                        T[j][0] = cx
                     fresh[j] = True
-                if chs[j]["role"] != "axial":   # the limb's base: into the mass assigned to it near the old root
-                    near = A[dist < 0.25 * np.linalg.norm(T[j] - R[j])]
+                if chs[j]["role"] != "axial":   # the limb's base: into its mass near the donor's root (no drift onto a neighbour)
+                    near = A[np.linalg.norm(A - G0[j], axis=1) < 0.25 * np.linalg.norm(T[j] - R[j])]
                     if len(near) >= 8:
                         R[j] = near.mean(axis=0)
     legs = [R[j] for j, ch in enumerate(chs) if ch["role"] == "leg" and fresh[j]]
@@ -306,23 +335,37 @@ def measure_landmarks(V, rig, c):
         if ch["role"] == "axial" and legs:
             u = (T[j] - R[j]) / max(np.linalg.norm(T[j] - R[j]), 1e-9)
             dl = [G0[i] for i, o in enumerate(chs) if o["role"] == "leg" and fresh[i]]
-            off = float((G0[j] - np.mean(dl, axis=0)) @ ((GT[j] - G0[j]) / max(L0s[j], 1e-9)))                 * np.linalg.norm(T[j] - R[j]) / max(L0s[j], 1e-9)
+            off = float((G0[j] - np.mean(dl, axis=0)) @ ((GT[j] - G0[j]) / max(L0s[j], 1e-9))) \
+                * np.linalg.norm(T[j] - R[j]) / max(L0s[j], 1e-9)
             R[j] = R[j] + np.clip((np.mean(legs, axis=0) - R[j]) @ u + max(off, 0.0), -np.inf, 0.5 * np.linalg.norm(T[j] - R[j])) * u
+    return R, T, count, fresh
+
+
+def _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop):
+    chs = c["chains"]
     out = {}
     for i, ch in enumerate(chs):
         g0, gt, L0, r = G0[i], GT[i], L0s[i], R[i]
         d0 = (gt - g0) / max(L0, 1e-9)
         tipm = mean_shift(T[i], V, 0.04 * H, 2)
+        if ch["side"] == "C":
+            tipm[0] = cx
         length = float(np.linalg.norm(tipm - r))
         a = (tipm - r) / max(length, 1e-9)
-        present = fresh[i] and L0 > 0 and length >= MIN_LEN * L0 and count[i] >= 0.01 * len(V)
-        if present and ch["role"] != "axial":   # a "limb" ending on another limb is that limb, not a new one
+        reason = drop.get(i) or ("the donor chain has no length" if L0 <= 0 else
+                                 "no mesh part found for it" if not fresh[i] or count[i] < 0.01 * len(V) else
+                                 "the mesh part is %.2f of the donor's length (under %.2f)" % (length / L0, MIN_LEN)
+                                 if length < MIN_LEN * L0 else None)
+        if not reason and ch["role"] != "axial":   # a "limb" ending on another limb is that limb, not a new one
             for j, o in enumerate(chs):
                 if j != i and o["role"] != "axial" and _seg_dist(tipm[None], R[j], T[j])[0] < 0.12 * H \
                         and np.linalg.norm(T[j] - R[j]) >= MIN_LEN * L0s[j] and count[j] > count[i]:
-                    present = False
-        e = {"present": bool(present), "root": r.tolist(), "tip": tipm.tolist() if present else gt.tolist(),
+                    reason = "it ends on %s, which has more of the mesh" % o["id"]
+        present = not reason
+        e = {"present": present, "root": r.tolist(), "tip": tipm.tolist() if present else gt.tolist(),
              "length": length if present else L0, "donor_length": L0}
+        if reason:
+            e["reason"] = reason
         if present and ch["role"] == "axial":   # the neck: the thinnest cross-section near the donor's neck
             idx = {b["name"]: k for k, b in enumerate(rig["bones"])}
             neck = [idx[n] for n in ch["bones"] if "neck" in words(n)]
@@ -445,6 +488,9 @@ def mouth_hinge(V, lm, cid):
         fwd, up = np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, 1.0])
     fwd /= np.linalg.norm(fwd)
     head = V[((V - r) @ a) > ((e["neck"][1] if "neck" in e else 0.85) - 0.1) * L]
+    if not len(head):
+        raise ValueError("mouth_hinge: no mesh beyond the neck of %s, so no head to put the jaw in (the trunk's tip is "
+                         "past the mesh: check the donor matches the body plan)" % cid)
     s = head @ fwd
     mouth = head[s >= s.max() - 0.1 * (s.max() - s.min())].mean(axis=0)
     ctr = head.mean(axis=0)
@@ -469,7 +515,8 @@ def _seg_dist(V, a, b):
 def weight_gate(V, dominant, c, lm, joints, moves=None):
     """`dominant[v]` is the bone with the largest weight on vertex v (None = unweighted). Each vertex is assigned to
     the present chain whose bones are nearest; `agree` is the share of a chain's vertices whose dominant bone is a
-    member of the chain (jaw/tongue count for the axial chain). Passes when nothing is unweighted, the overall share is
+    member of the chain (jaw/tongue count for the axial chain); `absent` lists each chain left at rest and why
+    (measure_landmarks). Passes when nothing is unweighted, the overall share is
     at least 0.85, every present chain owns vertices with a share of at least 0.5 and no snap (`moves`, share of the
     body height each weighted joint moved to get inside the mesh) exceeds SNAP_CAP."""
     V = np.asarray(V, float)
@@ -493,7 +540,8 @@ def weight_gate(V, dominant, c, lm, joints, moves=None):
         per[i] = {"vertices": int(m.sum()), "agree": round(a / m.sum(), 3) if m.sum() else None}
     share = hit / max(len(V), 1)
     ok = unweighted == 0 and share >= 0.85 and all(p["agree"] is not None and p["agree"] >= 0.5 for p in per.values())
-    out = {"unweighted": unweighted, "agree": round(share, 3), "chains": per}
+    out = {"unweighted": unweighted, "agree": round(share, 3), "chains": per,
+           "absent": {i: e.get("reason", "") for i, e in lm["chains"].items() if not e["present"]}}
     if moves is not None:   # a joint the snap had to move far is a fit error, not something to hide
         big = {n: round(m, 4) for n, m in moves.items() if m > SNAP_CAP}
         out.update(snap_cap=SNAP_CAP, snaps={n: round(m, 4) for n, m in sorted(moves.items()) if m > 0},

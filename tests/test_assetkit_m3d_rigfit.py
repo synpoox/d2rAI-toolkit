@@ -194,6 +194,60 @@ class Trunk(unittest.TestCase):
         self.assertLess(abs(h[2] - .95), .15)             # at the snout's height
 
 
+LEGS_ONLY = BODY + LEG + mirror(LEG)
+TRUNK_LEGS = [capsule(*p) for p in [
+    ((0, 0, 1.0), (0, 0, 1.45), .2), ((0, 0, 1.55), (0, -.02, 1.75), .11), ((0, 0, 1.78), (0, -.03, 1.9), .09),
+    ((-.12, 0, 1.0), (-.13, 0, .12), .09), ((-.12, -.05, .06), (-.13, -.2, .06), .06)]]   # body and right leg
+
+
+class BodyParts(unittest.TestCase):
+    def test_limb_on_another_part_is_dropped_with_a_reason(self):
+        # the donor's left arm reaches forward (a palp); the mesh's only mass on that side runs backward off the chest
+        palp = [("L_UpperArm", "chest", (.15, 1.45, .05)), ("L_ForeArm", "L_UpperArm", (.2, 1.45, .4)),
+                ("L_Wrist", "L_ForeArm", (.2, 1.45, .7))]
+        rig = make_rig(LEGS_ONLY + palp + mirror(palp))
+        V = np.concatenate([MESH, capsule((.2, .1, 1.4), (.2, .8, 1.4), .06)])
+        c = rigfit.classify(rig)
+        lm = rigfit.measure_landmarks(V, rig, c)
+        self.assertFalse(lm["chains"]["arm_L"]["present"])
+        self.assertIn("degrees", lm["chains"]["arm_L"]["reason"])
+        self.assertTrue(lm["chains"]["leg_L"]["present"])
+        j = rigfit.fit_joints(rig, c, lm, V)
+        dom = [min(rigfit.weighted_bones(c, lm), key=lambda n: np.linalg.norm(np.array(j[n]["head"]) - p)) for p in V]
+        self.assertIn("arm_L", rigfit.weight_gate(V, dom, c, lm, j)["absent"])
+
+    def test_spec_anatomy_drops_a_role(self):
+        c = rigfit.classify(WINGED)
+        lm = rigfit.measure_landmarks(MESH, WINGED, c, ("wing",))
+        for side in "LR":
+            self.assertFalse(lm["chains"]["wing_" + side]["present"])
+            self.assertIn("spec", lm["chains"]["wing_" + side]["reason"])
+        self.assertNotIn("L_Wing_Upper", rigfit.weighted_bones(c, lm))
+
+    def test_leg_tip_on_the_floor(self):
+        # a long spur off the knee lies farther from the hip than the foot: the leg still ends on the floor
+        V = np.concatenate(TRUNK_LEGS + [capsule((.12, 0, 1.0), (.13, 0, .12), .09), capsule((.12, -.05, .06), (.13, -.2, .06), .06),
+                                         capsule((.12, -.05, .55), (.12, -1.3, .6), .05)])
+        lm = rigfit.measure_landmarks(V, make_rig(LEGS_ONLY), rigfit.classify(make_rig(LEGS_ONLY)))
+        self.assertLess(lm["chains"]["leg_L"]["tip"][2], 0.15)
+
+    def test_straight_limb_takes_the_measured_axis(self):
+        # the donor's knee bends far forward; the mesh's leg is straight: the knee goes onto the measured leg axis
+        bent = [(n, p, (x, y, z + (.35 if n.endswith("Calf") else 0))) for n, p, (x, y, z) in LEG]
+        rig = make_rig(BODY + bent + mirror(bent))
+        V = np.concatenate(TRUNK_LEGS + [capsule((.12, 0, 1.0), (.13, 0, .12), .09), capsule((.12, -.05, .06), (.13, -.2, .06), .06)])
+        c = rigfit.classify(rig)
+        lm = rigfit.measure_landmarks(V, rig, c)
+        knee = np.array(rigfit.fit_joints(rig, c, lm, V)["L_Calf"]["head"])
+        self.assertLess(abs(knee[1]), 0.09)                    # inside the straight leg, not out in front of it
+        self.assertAlmostEqual(lm["chains"]["axial_C"]["tip"][0], lm["center_x"], delta=1e-9)   # central tip on the plane
+
+    def test_mouth_hinge_without_a_head_is_a_clear_error(self):
+        lm = {"center_x": 0.0, "chains": {"axial_C": {"root": [0, 0, 0], "tip": [0, 0, 5.0]}}}
+        with self.assertRaisesRegex(ValueError, "no mesh beyond the neck"):
+            rigfit.mouth_hinge(capsule((0, 0, 0), (0, 0, 1), .2), lm, "axial_C")
+
+
 class Mouth(unittest.TestCase):
     def test_jaw_hinge_at_the_snout(self):
         c = rigfit.classify(BIPED)

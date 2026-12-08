@@ -1,11 +1,12 @@
 """Blender side of the rig fit (numpy side: assetkit/monster3d/rigfit.py, which holds the classification schema).
 
-  blender -b <rig.blend> -noaudio --python rig_bl.py -- <rig.json> <mesh.npz> <work dir> [--tris 40000]
+  blender -b <rig.blend> -noaudio --python rig_bl.py -- <rig.json> <mesh.npz> <work dir> [--tris 40000] [--absent wing,tail]
 
 rig.blend is made by author_bl.py rig from rig.json (`author rig`). mesh.npz holds `verts` (n, 3) and `faces` (m, 3 or 4)
 in Blender space: z up, the monster facing -y, +x its left, feet at the donor's scale or any (the fit scales to the mesh).
 The armature is fitted to the mesh (bones keep their roll via align_roll), the mesh is skinned by bone heat to the fitted
-bones only (islands bone heat skips take their nearest vertex's weights), and the work folder gets:
+bones only (islands bone heat skips take their nearest vertex's weights). --absent names the chain roles the monster does
+not have (the spec's anatomy); those donor chains stay at rest. The work folder gets:
   classification.json, landmarks.json, joints.json (head/tail per bone), gate.json (the weight gate, see rigfit.weight_gate,
   plus the share of joint heads inside the mesh, and each snap: how far a weighted joint moved to get inside, over the body height;
   a move over rigfit.SNAP_CAP fails the gate), overlay.png (front and side, joints over the mesh), stress.png
@@ -32,6 +33,7 @@ def main():
     a = sys.argv[sys.argv.index("--") + 1:]
     rig_json, mesh_npz, work = a[0], a[1], Path(a[2])
     tris = int(a[a.index("--tris") + 1]) if "--tris" in a else 0
+    absent = tuple(a[a.index("--absent") + 1].split(",")) if "--absent" in a else ()
     work.mkdir(parents=True, exist_ok=True)
     rig = json.loads(Path(rig_json).read_text())
     z = np.load(mesh_npz)
@@ -72,9 +74,14 @@ def main():
         return np.array(loc + d * 0.005 * (V[:, 2].max() - V[:, 2].min()))
 
     cls = rigfit.classify(rig)
-    lm = rigfit.measure_landmarks(V, rig, cls)
+    lm = rigfit.measure_landmarks(V, rig, cls, absent)
     moves = {}
-    joints = rigfit.fit_joints(rig, cls, lm, V, snap, moves)
+    try:
+        joints = rigfit.fit_joints(rig, cls, lm, V, snap, moves)
+    except ValueError as e:   # a fit the mesh cannot carry (no head for the jaw): fail the gate with the reason
+        (work / "gate.json").write_text(json.dumps({"pass": False, "error": str(e)}, indent=1))
+        print("RIGFIT gate", json.dumps({"pass": False, "error": str(e)}))
+        sys.exit(1)
     for name, obj in (("classification", cls), ("landmarks", lm), ("joints", joints)):
         (work / (name + ".json")).write_text(json.dumps(obj, indent=1))
 
