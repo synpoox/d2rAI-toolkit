@@ -35,7 +35,8 @@ BODY = [("root", None, (0, 0, 0)), ("cog", "root", (0, 1.0, 0)), ("pelvis", "cog
         ("neck", "chest", (0, 1.62, 0)), ("head", "neck", (0, 1.72, 0)), ("jaw", "head", (0, 1.75, .05)),
         ("L_eyeball", "head", (.03, 1.8, .08)), ("L_brow", "head", (.03, 1.85, .08)),
         ("L_eyeblink_top", "head", (.03, 1.82, .08)), ("L_eyeblink_top_end", "L_eyeblink_top", (.03, 1.83, .09))]
-BIPED = make_rig(BODY + LEG + mirror(LEG) + ARM + mirror(ARM))
+BIPED_SPEC = BODY + LEG + mirror(LEG) + ARM + mirror(ARM)
+BIPED = make_rig(BIPED_SPEC)
 # a winged, tailed layout with other naming: wings off the chest, a tail hanging behind the pelvis
 WING = [("L_WingClav", "chest", (.1, 1.6, -.05)), ("L_Wing_Upper", "L_WingClav", (.4, 1.8, -.1)),
         ("L_Wing_Wrist", "L_Wing_Upper", (.9, 2.2, -.1))]
@@ -365,6 +366,14 @@ class BodyParts(unittest.TestCase):
         c = rigfit.classify(rig)
         j = rigfit.fit_joints(rig, c, rigfit.measure_landmarks(V, rig, c), V)
         self.assertLess(j["L_Calf"]["head"][0], 0.3)           # over the leg, not out in the shell
+
+    def test_prop_attach_point_is_not_the_trunk(self):
+        # a weapon socket far in front of the chest (#532): the trunk's axis and the neck stay where they are without it
+        rig = make_rig(BIPED_SPEC + [("two_hand_weapon_attach_main", "pelvis", (0, 1.4, 1.5))])
+        a = rigfit.measure_landmarks(MESH, BIPED, rigfit.classify(BIPED))["chains"]["axial_C"]
+        b = rigfit.measure_landmarks(MESH, rig, rigfit.classify(rig))["chains"]["axial_C"]
+        self.assertAlmostEqual(a["donor_length"], b["donor_length"], places=6)
+        self.assertAlmostEqual(a["neck"][1], b["neck"][1], delta=0.02)
 
     def test_mouth_hinge_without_a_head_is_a_clear_error(self):
         lm = {"center_x": 0.0, "chains": {"axial_C": {"root": [0, 0, 0], "tip": [0, 0, 5.0]}}}
