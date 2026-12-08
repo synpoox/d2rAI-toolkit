@@ -1,7 +1,7 @@
 """The site adapter of hdkit: every place, folder and lock rule comes from one config file, never from the code.
 
 hdkit's modules ask this module (through `adapter()`) where things are: the game folder whose CASC storage is read, the
-CASC cache, the art store for large outputs, the work folder for renders, the mod's classic files and built data, and
+CASC cache, the art store for large outputs, the work folder for renders, the mod's classic files and built data,
 and which lock file means "a game run is using this game folder, do not read its CASC storage now".
 
 Where the config is looked for:
@@ -182,16 +182,16 @@ def writable_path(path, roots=()) -> Path:
 # ---- slot locks ----------------------------------------------------------------------------------------------------------
 
 def _same_dir(a, b) -> bool:
-    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
 def locks_of(game_dir) -> list:
     """The held locks of this game folder: [locks] maps a folder to its lock, and other folders' locks do not count."""
     locks = load()["locks"]
-    if "globs" in locks:
+    if locks.get("globs"):
         raise RuntimeError("hdkit.toml [locks] globs was removed: map each game folder to its own lock, "
                            'e.g. "D:/d2r-slots/slot-5" = "~/modkit-runs/game.lock.5" (see hdkit/hdkit.example.toml)')
-    return [p for d, g in locks.items() if g and _same_dir(_path(d), game_dir) for p in glob.glob(_path(g))]
+    return [p for d, g in locks.items() if g and d != "globs" and _same_dir(_path(d), game_dir) for p in glob.glob(_path(g))]
 
 
 # ---- in-game sign-off ----------------------------------------------------------------------------------------------------

@@ -18,7 +18,7 @@ casclib = ""                     # CascLib.dll / libcasc.so; default modkit's (M
 
 [locks]
 # A game folder = the lock a test run holds while it uses that folder. A CASC read of a folder waits only while that
-# folder's own lock exists; other slots' locks and renders never wait. With the testing tools: the slot folder and
+# folder's own lock exists; other slots' locks never block it. With the testing tools: the slot folder and
 # <runs.dir>/game.lock.<slot>, e.g.
 # "D:/d2r-slots/slot-2" = "~/modkit-runs/game.lock.2"
 

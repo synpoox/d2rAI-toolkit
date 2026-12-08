@@ -19,7 +19,7 @@ server `mcp_server.py`), the map viewer `hdkit/view/mapview/`, the sign-off `hdk
   [../testing/README.md](../testing/README.md)). See [HDKit setup](../docs/hdkit.md#windows-setup) for Windows CASC
   and local extract roots.
 - `[locks]`: a game folder mapped to the lock a test run holds while it uses that folder. A CASC read of a folder waits
-  only while that folder's own lock exists. Renders never wait on locks or GPU/CPU load.
+  only while that folder's own lock exists. There is no GPU/CPU load gate.
 
 ## Commands
 
@@ -117,7 +117,7 @@ on the user's desktop. Settings come from `[signoff]` in `hdkit.toml`.
 
 CascLib opens a game's storage without write sharing, so a CASC read of a folder a test run is using could make the game
 or launcher fail. A CASC read therefore waits (600 s at most) while that folder's own slot lock exists (`[locks]` in
-`hdkit.toml`). Locks of other slots do not block it, and renders read only their roots, so they never wait on a lock.
+`hdkit.toml`). Locks of other slots do not block it; a render waits only through such a CASC read.
 There is no GPU or CPU load gate: idle desktop compositing alone sat above any fixed limit (#462).
 
 ## The art store

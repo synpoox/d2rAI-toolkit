@@ -184,6 +184,7 @@ class SlotLockScope(unittest.TestCase):
             self.assertFalse(self._free(d, toml, slot + os.sep))       # the same folder spelled differently
             self.assertTrue(self._free(d, toml, main))                  # another folder reads on while slot 5 runs
             self.assertTrue(self._free(d, "", slot))                    # no [locks]: nothing to wait for
+            self.assertTrue(self._free(d, "[locks]\nglobs = []\n", slot))  # an old example config's empty key
 
     def test_old_globs_refused(self):
         with tempfile.TemporaryDirectory() as d:
