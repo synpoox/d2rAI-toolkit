@@ -7,6 +7,8 @@
   python -m assetkit.monster3d author check  --monster <monster.json> <stage dir> <data dir>
   python -m assetkit.monster3d author sheet  --monster <monster.json> <stage dir> <data dir> <out.png> [--modes A1,DT]
   python -m assetkit.monster3d author manifest --monster <monster.json> <master.blend> <export dir> <stage dir> <data dir> <out.json>
+  python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]    (resumable phases, see run.py)
+  python -m assetkit.monster3d author approve <work dir>                              (the owner's concept sign-off)
 
 Unlike the sprite-fitting route (docs/monster-sprite-to-3d.md) nothing is fitted to an old sprite: the mesh, rig and
 clips are authored in Blender (assetkit/monster3d/blender/author_bl.py: rig, export, render) on a donor skeleton, and both
@@ -514,6 +516,9 @@ def cmd_manifest(a):
 
 def main():
     a = sys.argv[1:]
+    if a[:1] in (["run"], ["approve"]):
+        from assetkit.monster3d import run
+        return run.main(a)
     cmds = {"rig": cmd_rig, "hd": cmd_hd, "index": cmd_index, "legacy": cmd_legacy, "check": cmd_check, "sheet": cmd_sheet,
             "manifest": cmd_manifest}
     if not a or a[0] not in cmds:

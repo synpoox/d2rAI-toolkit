@@ -71,6 +71,26 @@ Then copy `stage/overlay` and `data/` into the mod, point the monster's HD entry
 [examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
 capsule biped on the `megademon1` profile with keyed clips for every mode. It proves the route before any real art.
 
+## The runner
+
+`python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]` runs the phases in order (`spec`,
+`concept`, then the later ones) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
+result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate stops the run with
+one report line, and a gate that names an owning phase re-runs it first (at most `max_rounds` times, default 3, set in
+`<work dir>/author.json`). Phases not built yet stop with "not implemented".
+
+- `spec` reads `brief.md` (`name`, `donor`, `size`, `project`, optional `unit`, `body_material`; one `key: value` per
+  line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
+  mode's frames, speed and events from its COF (the project's, else the game's). A mode with no COF or no clip slot
+  fails the spec; nothing is invented.
+- `concept` stops until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
+  `concept.approved` (the sha256 of the sheets). Every later phase refuses without a matching marker, so a changed sheet
+  needs a new approval. This is the only routine stop.
+- Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
+  tool's own defaults apply. `BaseW` must be set in `monstats2`.
+- A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
+- To add a phase, write `run(w)` (and a `gate(w)` returning `None` or a report) and replace its stub in `run.PHASES`.
+
 ## The master in Blender
 
 - Bones keep the donor's names and parents. Their D2R bind is stored per bone as `d2r_offset`, so you may move bones in

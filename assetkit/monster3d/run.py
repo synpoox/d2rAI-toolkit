@@ -1,0 +1,293 @@
+"""Resumable runner for the monster-author phases (docs/monster-authoring.md, "The runner").
+
+  python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]
+  python -m assetkit.monster3d author approve <work dir>      the owner's concept sign-off
+
+<work dir>/state.json records per phase the sha256 of its inputs and outputs, the gate result and the round count; a phase
+whose inputs and outputs still match (and whose gate still passes) is skipped. A failing gate stops the run with one report
+line. To add a phase: write `run(w)` (build the outputs under w.dir, return their paths relative to it), optionally
+`gate(w)` (None = pass, else a report string) and replace the phase's stub in PHASES; `inputs(w)` lists the files it reads.
+
+<work dir>/author.json (optional): {"max_rounds": 3, "project": "<mod project folder>"}.
+<work dir>/brief.md: lines `key: value` (name, donor, size, project, optional unit and body_material).
+The concept sheets are <work dir>/concept/*; the owner's approval is <work dir>/concept.approved, holding the sha256 of
+those sheets. Every phase after `concept` refuses without a matching marker; a changed sheet invalidates it.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from assetkit.view import classic
+
+STATE, MARKER = "state.json", "concept.approved"
+
+
+def sha(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+@dataclass
+class Work:
+    dir: Path
+    cfg: dict = field(default_factory=dict)
+
+    def sheets(self) -> list:
+        return sorted(p for p in (self.dir / "concept").glob("*") if p.is_file())
+
+    def concept_hash(self) -> str:
+        h = hashlib.sha256()
+        for p in self.sheets():
+            h.update(p.name.encode() + b"\0" + sha(p).encode() + b"\0")
+        return h.hexdigest()
+
+    def approval(self) -> str | None:
+        """None when the owner's marker matches the current sheets, else why not."""
+        m = self.dir / MARKER
+        if not self.sheets():
+            return "no concept sheets in %s" % (self.dir / "concept")
+        if not m.is_file() or m.read_text().strip() != self.concept_hash():
+            return "concept awaiting owner approval: review the sheets, then run `author approve %s`" % self.dir
+        return None
+
+
+@dataclass
+class Phase:
+    name: str
+    inputs: Callable[[Work], list]
+    run: Callable[[Work], list]
+    gate: Callable[[Work], str | None] = lambda w: None
+    owner: str | None = None        # a failing gate re-runs this phase first, then this one, up to max_rounds
+    needs_approval: bool = True
+
+
+# ---- phase 1: spec ------------------------------------------------------------------------------------------------
+
+# classic mode -> the donor clip slot it fills (the ones the pilot proved); a mode without a slot fails the spec
+CLIPS = {"NU": "neutral", "WL": "walk", "A1": "attack1", "A2": "attack2", "S1": "skill1", "S2": "skill2", "S3": "skill3",
+         "S4": "skill4", "GH": "gethit", "DT": "death", "DD": "dead"}
+ALIASES = {"walk2": "walk", "run": "walk", "knockback": "gethit", "sequence": "neutral"}
+ALIAS_MODES = ("KB", "SQ", "RN")      # no COF of their own: the aliases above fill their slots
+LEGACY = {"comp": "tr", "style": "lit", "dirs": 8}   # pipeline choices; canvas, anchor, palette only from the brief
+
+
+def read_brief(path: Path) -> dict:
+    text = Path(path).read_text(encoding="utf-8")
+    b = {m[1].lower(): m[2] for m in re.finditer(r"^[ \t]*[-*]?[ \t]*(\w+):[ \t]*(.+?)[ \t]*$", text, re.M)}
+    for k in ("name", "donor", "size", "project"):
+        if k not in b:
+            raise SystemExit("spec: brief has no `%s:` line" % k)
+    return b
+
+
+def table_row(path: Path, row: str) -> dict:
+    """One row of a tab-separated game table, by its first column (case-insensitive), as {column: cell}."""
+    lines = Path(path).read_text(encoding="latin-1").splitlines()
+    head = lines[0].split("\t")
+    for ln in lines[1:]:
+        cells = ln.split("\t")
+        if cells[0].lower() == row.lower():
+            return dict(zip(head, cells + [""] * (len(head) - len(cells))))
+    raise SystemExit("spec: no row %r in %s" % (row, path))
+
+
+def project_data(project: Path) -> Path:
+    for p in (Path(project) / "files" / "data", Path(project) / "data"):
+        if (p / "global").is_dir():
+            return p
+    raise SystemExit("spec: no files/data/global under project %s" % project)
+
+
+def build_spec(brief: dict, extra_roots=()) -> dict:
+    return load_spec(brief, extra_roots)[0]
+
+
+def load_spec(brief: dict, extra_roots=()):
+    """(monster.json dict, the COF files read) from the brief plus the project's tables and COFs. Modes, frames, speeds
+    and events are read, never invented; extra_roots are further data folders searched for a COF the project does not
+    hold. Legacy canvas, anchor and palette come only from the optional brief keys `canvas` ("w,h"), `anchor` ("x,y") and
+    `palette`; when absent the author tool's own defaults apply."""
+    data = project_data(brief["project"])
+    name = brief["name"]
+    row = table_row(data / "global/excel/monstats.txt", name)
+    token = row["Code"]
+    if not token:
+        raise SystemExit("spec: monstats row %s has no Code" % name)
+    row2 = table_row(data / "global/excel/monstats2.txt", row.get("MonStatsEx") or name)
+    wclass = row2["BaseW"].strip()
+    if not wclass:
+        raise SystemExit("spec: monstats2 row %s has no BaseW" % name)
+    on = [k[1:] for k, v in row2.items() if re.fullmatch(r"m[A-Z][A-Z0-9]", k) and v.strip() == "1"
+          and k[1:] not in ALIAS_MODES]
+    if [m for m in on if m not in CLIPS]:
+        raise SystemExit("spec: modes %s are on in monstats2 but no clip slot is known for them"
+                         % ",".join(m for m in on if m not in CLIPS))
+    if not on:
+        raise SystemExit("spec: monstats2 row %s turns no mode on" % name)
+    modes, files = {}, []
+    for mode in CLIPS:
+        if mode not in on:
+            continue
+        rel = Path("global/monsters") / token / "cof" / ("%s%s%s.cof" % (token, mode.lower(), wclass))
+        f = next((r / rel for r in (data, *extra_roots) if (Path(r) / rel).is_file()), None)
+        if f is None:
+            raise SystemExit("spec: mode %s is on in monstats2 but %s is in no data folder" % (mode, rel.as_posix()))
+        files.append(Path(f))
+        c = classic.read_cof(Path(f).read_bytes())
+        m = {"clip": CLIPS[mode], "frames": c.frames, "speed": c.speed}
+        ev = {str(i): e for i, e in enumerate(c.events) if e}
+        if ev:
+            m["events"] = ev
+        modes[mode] = m
+    unit = brief.get("unit", name)
+    spec = {"name": name, "unit": unit, "folder": "hd/character/enemy/" + unit, "donor": brief["donor"], "token": token}
+    if brief.get("body_material"):
+        spec["body_material"] = brief["body_material"]
+    legacy = {**LEGACY, "wclass": wclass}
+    for k in ("canvas", "anchor"):
+        if k in brief:
+            legacy[k] = [int(x) for x in brief[k].split(",")]
+    if "palette" in brief:
+        legacy["palette"] = brief["palette"]
+    spec.update(scale=float(brief["size"]), modes=modes, aliases=ALIASES, legacy=legacy)
+    return spec, files
+
+
+def _project(w: Work) -> Path:
+    return Path(w.cfg.get("project") or read_brief(w.dir / "brief.md")["project"])
+
+
+def _spec(w: Work):
+    brief = {**read_brief(w.dir / "brief.md"), "project": str(_project(w))}
+    try:
+        from assetkit.monster3d import common
+        roots = [Path(common.D2R)]
+    except (ImportError, OSError, ValueError) as e:       # no usable game data: the project must hold every COF
+        print("spec: game data folder not usable (%s); reading the project only" % e, file=sys.stderr)
+        roots = []
+    return load_spec(brief, roots)
+
+
+def spec_run(w: Work) -> list:
+    (w.dir / "monster.json").write_text(json.dumps(_spec(w)[0], indent=1) + "\n", encoding="utf-8")
+    return ["monster.json"]
+
+
+def spec_inputs(w: Work) -> list:
+    d = project_data(_project(w))
+    return [w.dir / "brief.md", d / "global/excel/monstats.txt", d / "global/excel/monstats2.txt", *_spec(w)[1]]
+
+
+# ---- phase 2: concept (the owner's stop) ----------------------------------------------------------------------------
+
+def stub(name: str) -> Callable:
+    def run(w):
+        raise NotImplementedError("phase %s is not implemented yet" % name)
+    return run
+
+
+PHASES = [
+    Phase("spec", spec_inputs, spec_run, needs_approval=False),
+    Phase("concept", lambda w: w.sheets(), lambda w: [], lambda w: w.approval(), needs_approval=False),
+] + [Phase(n, lambda w: [], stub(n)) for n in
+     ("image3d", "refine", "texture", "rig", "clips", "export", "qa", "integrate")]
+
+
+# ---- the runner ---------------------------------------------------------------------------------------------------
+
+def _hashes(files) -> dict:
+    return {Path(p).as_posix(): sha(p) for p in files if Path(p).is_file()}
+
+
+def _outputs(w: Work, outs) -> dict:
+    return {o: sha(w.dir / o) for o in outs}
+
+
+def _fresh(w: Work, p: Phase, ph: dict) -> bool:
+    return (ph.get("gate") == "ok" and ph.get("inputs") == _hashes(p.inputs(w))
+            and all((w.dir / o).is_file() and sha(w.dir / o) == h for o, h in ph.get("outputs", {}).items())
+            and p.gate(w) is None)
+
+
+def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
+    """Run p and gate it; a failing gate with an owner re-runs owner then p, up to max_rounds. None = passed."""
+    if p.needs_approval and (bad := w.approval()):
+        return "refused: " + bad
+    ph = st.setdefault(p.name, {})
+    if _fresh(w, p, ph):
+        print("%s: skipped (inputs and outputs unchanged)" % p.name)
+        return None
+    max_rounds, rounds = int(w.cfg.get("max_rounds", 3)), 0
+    while True:
+        if rounds and p.owner and (err := _step(w, by_name[p.owner], st, by_name)):
+            return err
+        ins = _hashes(p.inputs(w))
+        outs = p.run(w)
+        bad = p.gate(w)
+        ph.update(inputs=ins, outputs=_outputs(w, outs), rounds=rounds, gate=bad or "ok")
+        if bad is None:
+            print("%s: done" % p.name)
+            return None
+        if not p.owner or rounds >= max_rounds:
+            return "gate failed after %d round(s): %s" % (rounds, bad)
+        rounds += 1
+        st[p.owner] = {}                # force the owner to run again
+
+
+def check_phases() -> None:
+    """An owner must be an earlier phase (no self or forward retry, so no recursion)."""
+    names = [p.name for p in PHASES]
+    for i, p in enumerate(PHASES):
+        if p.owner and (p.owner not in names or names.index(p.owner) >= i):
+            raise SystemExit("phase %s: owner %r must be an earlier phase" % (p.name, p.owner))
+
+
+def run(work: Path, start: str | None = None, only: str | None = None) -> int:
+    work = Path(work)
+    cfgf = work / "author.json"
+    w = Work(work, json.loads(cfgf.read_text(encoding="utf-8")) if cfgf.is_file() else {})
+    check_phases()
+    names = [p.name for p in PHASES]
+    for n in (start, only):
+        if n and n not in names:
+            raise SystemExit("unknown phase %r; phases: %s" % (n, " ".join(names)))
+    sf = work / STATE
+    st = json.loads(sf.read_text(encoding="utf-8")) if sf.is_file() else {}
+    by_name = {p.name: p for p in PHASES}
+    first = names.index(start) if start else 0
+    for p in PHASES:
+        if (p.name != only) if only else names.index(p.name) < first:
+            continue
+        try:
+            err = _step(w, p, st, by_name)
+        except NotImplementedError as e:
+            err = str(e)
+        sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
+        if err:
+            print("STOP %s: %s" % (p.name, err), file=sys.stderr)
+            return 1
+    return 0
+
+
+def approve(work: Path) -> None:
+    w = Work(Path(work))
+    if not w.sheets():
+        raise SystemExit("approve: no concept sheets in %s" % (w.dir / "concept"))
+    (w.dir / MARKER).write_text(w.concept_hash() + "\n", encoding="utf-8")
+    print("approved %d sheet(s): %s" % (len(w.sheets()), w.concept_hash()[:12]))
+
+
+def main(a: list) -> None:
+    if not a or a[0] not in ("run", "approve") or len(a) < 2:
+        raise SystemExit(__doc__)
+    if a[0] == "approve":
+        return approve(Path(a[1]))
+    opt = dict(zip(a[2::2], a[3::2]))
+    if set(opt) - {"--from", "--only"} or len(a) % 2:
+        raise SystemExit(__doc__)
+    sys.exit(run(Path(a[1]), opt.get("--from"), opt.get("--only")))
