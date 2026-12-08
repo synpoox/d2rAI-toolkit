@@ -97,6 +97,17 @@ one report line, and a gate that names an owning phase re-runs it first (at most
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
+- `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
+  pre-check (silhouette IoU per concept view with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
+  against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
+  checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
+  and the rubric with `score: null`. The running agent fills each score 1 to 5, then runs again. The rubric items and
+  `judge_min` come from qa.py and the config, never from the file; a file for another round or other sheets, or
+  missing, stops the run asking for scores (not a pass). A low score retries the item's owner phase.
+- A failing gate re-runs its owner phase and every phase after it up to the failing one, within `max_rounds`; an
+  owner may be a function of the work dir (it must name an earlier phase). `qa` starts a new round when the stage
+  and data files, the concept sheets or the `"qa"` config changed. `export` also runs `author check`; `refine` runs
+  the mesh gate on its own `mesh.npz` (`verts`, `faces`) and fails without it.
 - To add a phase, write `run(w)` (and a `gate(w)` returning `None` or a report) and replace its stub in `run.PHASES`.
 
 ### Parametric clips for any skeleton (step 3's actions)

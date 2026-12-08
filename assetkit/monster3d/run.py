@@ -62,7 +62,8 @@ class Phase:
     inputs: Callable[[Work], list]
     run: Callable[[Work], list]
     gate: Callable[[Work], str | None] = lambda w: None
-    owner: str | None = None        # a failing gate re-runs this phase first, then this one, up to max_rounds
+    owner: str | Callable | None = None   # a failing gate re-runs this phase first, then this one, up to max_rounds;
+                                          # a callable (w) -> name | None picks it per failure (None = just stop)
     needs_approval: bool = True
 
 
@@ -198,6 +199,28 @@ PHASES = [
      ("image3d", "refine", "texture", "rig", "clips", "export", "qa", "integrate")]
 
 
+def _lazy(fn: str) -> Callable:
+    """qa.py needs numpy and Pillow: import it only when a gate runs, so this module imports without them."""
+    import importlib
+    return lambda w: getattr(importlib.import_module("assetkit.monster3d.qa"), fn)(w)
+
+
+def _wire_qa() -> None:
+    """The visual QA phase and the gates other phases get from assetkit.monster3d.qa (a phase's own gate runs first):
+    phase -> (gate function, the earlier phase a failure retries)."""
+    extra = {"refine": ("mesh_gate", "image3d"), "export": ("export_gate", "clips")}
+    for i, p in enumerate(PHASES):
+        if p.name == "qa":
+            PHASES[i] = Phase("qa", lambda w: [*(w.dir / "stage" / "overlay").rglob("*"), *(w.dir / "data").rglob("*")],
+                              _lazy("run"), _lazy("gate"), _lazy("owner"))
+        elif p.name in extra:
+            g, own = extra[p.name]
+            PHASES[i] = Phase(p.name, p.inputs, p.run, lambda w, a=p.gate, b=_lazy(g): a(w) or b(w), p.owner or own)
+
+
+_wire_qa()
+
+
 # ---- the runner ---------------------------------------------------------------------------------------------------
 
 def _hashes(files) -> dict:
@@ -222,10 +245,16 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
     if _fresh(w, p, ph):
         print("%s: skipped (inputs and outputs unchanged)" % p.name)
         return None
-    max_rounds, rounds = int(w.cfg.get("max_rounds", 3)), 0
+    max_rounds, rounds, own = int(w.cfg.get("max_rounds", 3)), 0, None
+    names = list(by_name)
     while True:
-        if rounds and p.owner and (err := _step(w, by_name[p.owner], st, by_name)):
-            return err
+        if rounds and own:                  # the owner and every phase after it, so p sees new inputs
+            chain = names[names.index(own):names.index(p.name)]
+            for n in chain:
+                st[n] = {}
+            for n in chain:
+                if err := _step(w, by_name[n], st, by_name):
+                    return err
         ins = _hashes(p.inputs(w))
         outs = p.run(w)
         bad = p.gate(w)
@@ -233,17 +262,19 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
         if bad is None:
             print("%s: done" % p.name)
             return None
-        if not p.owner or rounds >= max_rounds:
+        own = p.owner(w) if callable(p.owner) else p.owner
+        if own and (own not in names or names.index(own) >= names.index(p.name)):
+            raise SystemExit("phase %s: owner %r must be an earlier phase" % (p.name, own))
+        if not own or rounds >= max_rounds:
             return "gate failed after %d round(s): %s" % (rounds, bad)
         rounds += 1
-        st[p.owner] = {}                # force the owner to run again
 
 
 def check_phases() -> None:
     """An owner must be an earlier phase (no self or forward retry, so no recursion)."""
     names = [p.name for p in PHASES]
     for i, p in enumerate(PHASES):
-        if p.owner and (p.owner not in names or names.index(p.owner) >= i):
+        if isinstance(p.owner, str) and (p.owner not in names or names.index(p.owner) >= i):
             raise SystemExit("phase %s: owner %r must be an earlier phase" % (p.name, p.owner))
 
 
