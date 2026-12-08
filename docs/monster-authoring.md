@@ -74,7 +74,7 @@ facing -y) and skins it. The work folder gets `classification.json` (chains by r
 reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
 weighted, the dominant bone belongs to the vertex's body part (below), joints inside the mesh, and every weighted joint the fit had
 to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error; `absent`
-gives each chain left at rest and why), `overlay.png`, `stress.png` and `fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
+gives each chain left at rest and why), `overlay.png`, `stress.png` and `fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh, with every bone under them (mandibles). The jaw and tongue may only weight the head below the hinge (`rigfit.mouth_region`): a vertex bone heat gives them elsewhere (a front shell, the skull) is moved to the nearest trunk bone (`mouth_filled`), and `gate.json` `mouth` gives each one's vertices and those `outside` (any fails the gate). A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
 with no mesh at the donor's bend (a straighter limb than the donor's) goes onto the measured limb axis. When no donor
 chain is found on the mesh, `gate.json` fails with an `error` and nothing is weighted. Each chain may only claim its own body part: a chain
 of a role in `--absent` (the spec's anatomy) is dropped first; a limb whose measured axis turns more than 90 degrees from
@@ -84,8 +84,9 @@ no weight and is listed with its reason; a chain dropped by those two rules fail
 role with `absent:` (or the mesh gets the part). A vertex's body part is the nearest present limb whose fitted bones lie
 within twice the limb's radius (its median cross-section) and nearer than the trunk's, else the trunk; a vertex bone
 heat gave to a limb outside every limb's part (a shell over the thighs) is moved to the nearest trunk bone
-(`trunk_filled` counts them), and a limb's joints centre only in mesh near its measured axis. Central chains (trunk,
-tail) keep root and tip on the symmetry plane. Limits:
+(`trunk_filled` counts them), and a limb's joints centre in mesh near its measured axis, or in all the mesh around
+them when at least 90% of it is the limb's own part (a spider's bent knee stays bent, a high donor knee does not sink
+into a shell). Central chains (trunk, tail) keep root, tip and joints on the symmetry plane. Limits:
 the mesh must be symmetric about a plane; two same-side legs can still claim each other's vertices; a donor limb whose
 mesh part lies more than 90 degrees from the donor's pose is dropped, not bent; read `overlay.png`.
 
