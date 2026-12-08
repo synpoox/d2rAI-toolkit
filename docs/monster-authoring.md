@@ -119,6 +119,11 @@ table under "The steps" is what the phases run, kept for doing one step alone.
   re-generated part (head, hand), its glb, its crop and the crop box. It places each part from its crop (`place.py`: the
   quarter turn whose silhouette matches the crop, the crop box in the side view, the width from the front view, no
   constants), takes the neck origin and axis from the donor rig when `rig` is given, grafts, fuses and gates the mesh.
+  A hand or foot names its donor chain (`"chain": "arm_R"`, needs `rig`): it is grafted at the chain's hand/wrist (or
+  foot/ankle) bone measured on the body, centred in x on the front silhouette there, and the cut removes only the old
+  hand, not the body beyond the wrist plane. The gate fails a part stretched more than `max_stretch` (largest over smallest
+  axis scale, default 1.25): its generated proportions differ from its crop's, so re-generate it rather than distort it.
+  The run deletes the previous `mesh.npz` and report first, so a failed run leaves nothing stale for the gates.
   A mesh glb from a provider must be plain (float positions, no Draco or quantization): `read_glb` raises otherwise.
 - `image3d` reads `<work dir>/image3d.json` (format in `phases.py`): per mesh an image (or a sheet and a crop box, cut by
   `gen crop`), seed, quality and the glb to write, made by the `[monster3d.gen]` mesh provider (TripoSG). refine.json

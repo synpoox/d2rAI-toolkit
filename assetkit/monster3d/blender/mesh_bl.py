@@ -49,12 +49,25 @@ def _arrays(ob, remove=True):
     return v.reshape(-1, 3), t.reshape(-1, 3)
 
 
-def capped_bisect(v, f, origin, normal, keep_above):
+def capped_bisect(v, f, origin, normal, keep_above, reach=None):
     """Cut by the plane (origin, normal) and cap the cut, so the piece stays a closed volume (an open cut double-shells in a
-    voxel remesh). keep_above keeps the side the normal points to."""
+    voxel remesh). keep_above keeps the side the normal points to. With `reach` (keep_above false only) only the piece beyond
+    the plane connected to the cut's ring within `reach` of `origin` is cut away (meshmath.cut_faces), the rest is kept."""
+    import bmesh
     ob = _obj(v, f)
     bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.mesh.remove_doubles(threshold=1e-5)
+    if reach is not None:                      # welded first: a seam split would cut the piece into islands
+        bm = bmesh.from_edit_mesh(ob.data)
+        bm.verts.index_update(); bm.faces.ensure_lookup_table()
+        vv = np.array([x.co[:] for x in bm.verts])
+        ff = np.array([[x.index for x in fc.verts] for fc in bm.faces])
+        sel = mm.cut_faces(vv, ff, np.asarray(origin, float), normal, 0.0, reach)
+        for x in (*bm.verts, *bm.edges, *bm.faces):
+            x.select = False
+        for i in np.nonzero(sel)[0]:
+            bm.faces[int(i)].select_set(True)
+        bmesh.update_edit_mesh(ob.data)
     bpy.ops.mesh.bisect(plane_co=tuple(origin), plane_no=tuple(normal), use_fill=True, clear_inner=keep_above,
                         clear_outer=not keep_above)
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -120,7 +133,7 @@ def graft_part(bv, bf, pv, pf, region, voxel):
     ratio = mm.ratio_grid(Rb, Rp, top, region["inset"], region["sigma"])
     pv = mm.morph_part(loc(pv), ratio, h0, dz, region["h_full"], region["h_end"]) @ R + o
     n = R[2]                                                   # the axis in world space
-    bv, bf = capped_bisect(bv, bf, o + n * region["body_cut"], n, False)
+    bv, bf = capped_bisect(bv, bf, o + n * region["body_cut"], n, False, region["reach_body"])
     pv, pf = capped_bisect(pv, pf, o + n * region["part_cut"], n, True)
     v, f = voxel_remesh(*mm.join((bv, bf), (pv, pf)), voxel)
     ob = _obj(v, f)

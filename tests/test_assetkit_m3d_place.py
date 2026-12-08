@@ -135,6 +135,37 @@ class Region(unittest.TestCase):
         self.assertIsNone(mm.neck_region(lm, body))
 
 
+def tube(cx, z0, z1, r=0.3, n=12, m=20):
+    """an open tube mesh (verts, faces) around the vertical line x = cx from z0 to z1"""
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    v = np.array([[cx + r * np.cos(t), r * np.sin(t), z] for z in np.linspace(z0, z1, m) for t in a])
+    f = [[i * n + j, i * n + (j + 1) % n, (i + 1) * n + j] for i in range(m - 1) for j in range(n)]
+    f += [[i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j] for i in range(m - 1) for j in range(n)]
+    return v, np.array(f)
+
+
+class LimbCut(unittest.TestCase):
+    def test_cut_takes_only_the_piece_at_the_ring(self):
+        arm, leg = tube(2.0, 2.0, 5.0), tube(0.0, 0.0, 3.0)
+        v, f = mm.join(arm, leg)
+        m = mm.cut_faces(v, f, np.array([2.0, 0, 3.5]), [0, 0, -1], 0.0, 0.5)   # a hanging hand cut at its wrist
+        c = v[f].mean(1)
+        self.assertTrue(m[(c[:, 0] > 1) & (c[:, 2] < 3.4)].all())               # the hand goes
+        self.assertFalse(m[c[:, 0] < 1].any())                                  # the leg below the wrist stays
+        self.assertFalse(m[c[:, 2] > 3.7].any())                                # and so does the forearm
+
+    def test_limb_region_at_the_end_joint(self):
+        body = np.concatenate([column(0.4, 4.0), tube(0.7, 1.0, 3.0, 0.15, 24, 60)[0]])
+        lm = {"height": 4.0, "chains": {"arm_R": {"present": True, "root": [0.7, 0, 3.0], "tip": [0.7, 0, 1.0], "length": 2.0},
+                                        "leg_L": {"present": False, "reason": "no mesh part found for it"}}}
+        r = mm.limb_region(lm, body, "arm_R", 0.75)
+        self.assertLess(np.abs(np.array(r["origin"]) - [0.7, 0, 1.5]).max(), 0.05)
+        self.assertLess(abs(r["axis"][2] + 1), 0.01)                            # toward the hand
+        self.assertAlmostEqual(mm.default_region(body, r)["reach_body"], 1.7 * 0.15, delta=0.05)   # the arm, not the trunk
+        with self.assertRaisesRegex(ValueError, "no mesh part"):
+            mm.limb_region(lm, body, "leg_L", 0.8)
+
+
 def l_part(n=30000, seed=2):
     """an L-shaped solid in world axes (y, z): a base 2 wide and 1 high, and a block on its -y end up to z = 2; 1 thick in x"""
     g = np.random.default_rng(seed)
@@ -198,6 +229,33 @@ class Place(unittest.TestCase):
         self.assertAlmostEqual(float(np.ptp(out[:, 0])), 2.0, delta=0.15)
         plain, _ = place.place_part(world, crop, org, self.side)
         self.assertAlmostEqual(float(np.ptp(plain[:, 0])), 1.0, delta=0.15)   # without a front view: the y/z scale
+
+    def test_stretch_is_reported(self):
+        world = l_part()
+        crop, org = self.crop_of(world, self.side)
+        front = place.View(10.0, 100.0, 50.0, centre=0.0)
+        fm = np.zeros((120, 100), bool)
+        fm[:, 45:55] = True                                                   # as wide as the L: no stretch
+        _, rep = place.place_part(world * 3.0, crop, org, self.side, front, fm)
+        self.assertAlmostEqual(rep["stretch"], 1.0, delta=0.1)
+        _, rep = place.place_part(world * [6.0, 3.0, 3.0], crop, org, self.side, front, fm)   # generated twice too wide
+        self.assertAlmostEqual(rep["stretch"], 2.0, delta=0.2)
+
+    def test_off_centre_part_from_its_own_silhouette(self):
+        try:
+            import scipy  # noqa: F401
+        except ImportError:
+            self.skipTest("needs scipy")
+        world = l_part()
+        crop, org = self.crop_of(world, self.side)
+        front = place.View(10.0, 100.0, 50.0, centre=0.0)
+        fm = np.zeros((120, 160), bool)
+        fm[:, 45:55] = True                                                   # the trunk
+        fm[78:100, 100:130:4] = fm[78:100, 101:130:4] = True                  # a claw at x 5..8: three-pixel gaps between fingers
+        fm[80:84, 100:130] = True                                             # its palm, joining the fingers
+        out, rep = place.place_part(world, crop, org, self.side, front, fm, at_x=6.0)
+        self.assertAlmostEqual(float(out[:, 0].mean()), 6.5, delta=0.3)       # on the claw, not the trunk or the hint
+        self.assertAlmostEqual(float(np.ptp(out[:, 0])), 3.0, delta=0.3)      # the whole claw, not one finger
 
     def test_a_crop_that_does_not_match_is_reported(self):
         world = l_part()

@@ -180,17 +180,35 @@ def neck_region(landmarks, v, chain=None):
     e = ch.get(chain) if chain else next((c for k, c in sorted(ch.items()) if k.startswith("axial") and c.get("present")), None)
     if not e or not e.get("present") or "neck" not in e:
         return None
+    return _on_chain(e, e["neck"][1], v, 0.15 * landmarks["height"])
+
+
+def _on_chain(e, frac, v, near_r):
+    """{"origin", "axis"}: the point `frac` of the way along the measured chain e (root -> tip), re-centred on the body points
+    within `near_r` of the chain axis in its plane, and the direction from it to the tip."""
     r, tip = np.asarray(e["root"], float), np.asarray(e["tip"], float)
     u = (tip - r) / np.linalg.norm(tip - r)
-    p = r + e["neck"][1] * np.linalg.norm(tip - r) * u
+    p = r + frac * np.linalg.norm(tip - r) * u
     rel = v - p
     t = rel @ u
-    near = v[(np.abs(t) < 0.02 * e["length"]) & (np.linalg.norm(rel - np.outer(t, u), axis=1) < 0.15 * landmarks["height"])]
-    if len(near) >= 20:                       # centred on the body in the neck's plane
+    near = v[(np.abs(t) < 0.02 * e["length"]) & (np.linalg.norm(rel - np.outer(t, u), axis=1) < near_r)]
+    if len(near) >= 20:                       # centred on the body in the chain's plane
         c = near.mean(0) - p
         p = p + c - (c @ u) * u
     a = tip - p
     return {"origin": p.tolist(), "axis": (a / np.linalg.norm(a)).tolist()}
+
+
+def limb_region(landmarks, v, chain, frac):
+    """{"origin", "axis", "band"} of a limb end (a hand at the wrist, a foot at the ankle) from the donor classification's
+    landmarks: `frac` is the end joint's fraction along the donor chain (root -> tip); the axis runs to the measured tip. The
+    body is measured within a tenth of the limb's length of its axis (`band`), so the trunk beside a hanging hand stays out."""
+    e = landmarks["chains"].get(chain)
+    if not e or not e.get("present"):
+        raise ValueError("the body has no %s to graft onto%s" % (chain, ": " + e["reason"] if e and e.get("reason") else ""))
+    reg = _on_chain(e, frac, v, 0.15 * e["length"])
+    reg["band"] = 0.1 * e["length"] / landmarks["height"]
+    return reg
 
 
 def default_region(body, spec=None, **neck):
@@ -201,7 +219,7 @@ def default_region(body, spec=None, **neck):
     spec = spec or {}
     if "origin" in spec:
         origin, axis = list(spec["origin"]), list(spec.get("axis", [0, 0, 1]))
-        r = radius_at(body, np.asarray(origin, float), axis)
+        r = radius_at(body, np.asarray(origin, float), axis, spec.get("band", 0.15))
     else:
         z, r, xy = find_neck(body, **neck)
         origin, axis = [xy[0], xy[1], z], [0, 0, 1]
@@ -212,6 +230,23 @@ def default_region(body, spec=None, **neck):
     reg["seam_fade"] = 0.01 * H
     reg.update(spec or {})
     return reg
+
+
+def cut_faces(v, f, origin, axis, at, reach):
+    """Faces a plane cut (normal `axis`, `at` along it from `origin`) removes from the mesh: those touching its far side that are
+    connected, through far-side vertices, to the ring the cut makes (far vertices within `reach` of the cut point). A plane
+    cut of the whole mesh would also take every other body part beyond the plane (the legs below a hanging hand's wrist)."""
+    a = np.asarray(axis, float) / np.linalg.norm(axis)
+    far = (v - origin) @ a > at
+    ring = far & (np.linalg.norm(v - (np.asarray(origin, float) + at * a), axis=1) < reach)
+    touch = far[f].any(1)
+    g = f[touch].copy()
+    near = ~far[g]
+    g[near] = len(v) + np.arange(near.sum())                 # a near corner of its own: components join through far vertices
+    lab, _ = islands(g, len(v) + int(near.sum()))
+    m = np.zeros(len(f), bool)
+    m[touch] = np.isin(lab[g[:, 0]], np.unique(lab[np.nonzero(ring)[0]]))
+    return m
 
 
 def frame(origin, axis):

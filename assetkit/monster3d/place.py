@@ -3,13 +3,15 @@ hand step (numpy; Pillow and scipy only to read a reference image, see ref_mask)
 
   View.from_mask(mask, height, centre)       calibrate a reference view from its silhouette and the body height
   side_sign(view, body_v)                    which way the side view looks (image right = +y or -y), by silhouette overlap
-  place_part(pv, crop, origin, side, front)  -> (placed verts, report): orientation, fit box, width
+  place_part(pv, crop, origin, side, front)  -> (placed verts, report): orientation, fit box, width, per-axis stretch
 
 Blender axes (meshmath): z up, the monster faces -y, feet at z = 0, +x is the viewer's right in the front view. Nothing is a
 pixel constant: a view's scale and feet row come from its silhouette (the body is `height` tall, feet at the silhouette's bottom),
 its trunk column from the silhouette at the trunk height (the same slice meshmath.normalise centres the body on). The part's
 orientation is the quarter turn about z whose silhouette best matches the crop's; its box is the crop's silhouette box mapped to
-world; its width is the front silhouette's over the part's height range.
+world; its width is the front silhouette's over the part's height range, measured on the silhouette run nearest `at_x` (a
+hand's wrist from the donor classification) or the trunk. `stretch` (largest over smallest axis scale) shows a part whose
+proportions differ from its crop's: refine gates it against `max_stretch`.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import numpy as np
 
 CELLS = 32          # resolution of the silhouette comparison
 MIN_IOU = 0.5       # a placed part whose silhouette overlaps its crop less than this is reported as not matching
+MAX_STRETCH = 1.25  # default refine.json `max_stretch`: largest over smallest axis scale of a placed part
 
 
 @dataclass
@@ -127,19 +130,35 @@ def _run(row_mask, c):
     return cols[lo], cols[hi]
 
 
+def _spans(mask, r0, r1, c):
+    """{row: (first, last) column} of the mask's component nearest (middle row, column c) within rows r0..r1: a claw's fingers
+    are several runs in a row but one component with the palm and wrist above them."""
+    from scipy import ndimage
+    r0, r1 = max(r0, 0), min(r1, mask.shape[0] - 1)
+    lab, _ = ndimage.label(mask[r0:r1 + 1])
+    ys, xs = np.nonzero(lab)
+    if not len(ys):
+        return {}
+    i = int(np.argmin(np.hypot(ys - (r1 - r0) / 2, xs - c)))
+    ys, xs = np.nonzero(lab == lab[ys[i], xs[i]])
+    return {int(r) + r0: (int(xs[ys == r].min()), int(xs[ys == r].max())) for r in np.unique(ys)}
+
+
 def _rotz(v, k):
     c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][k % 4]
     return v @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]], float)
 
 
-def place_part(pv, crop, origin, side, front=None, front_mask=None):
+def place_part(pv, crop, origin, side, front=None, front_mask=None, at_x=None):
     """Place the part vertices `pv` (Blender axes, any scale, z up, any quarter turn) in body space.
 
     crop: bool mask of the part's silhouette in its crop (the crop's alpha); origin: (x0, y0) pixel of the crop's corner in the
     reference image `side` looks at. The part's quarter turn about z is the one whose side silhouette best matches the crop's;
     its silhouette box is mapped onto the crop's box in world (y and z from `side`); its width (x) is scaled so that it equals
-    the `front` view's silhouette (`front_mask`) across the middle of its height range, centred on the front view's trunk, or
-    (no front view) the mean of the y and z scales. Returns (verts, report)."""
+    the `front` view's silhouette (`front_mask`) across the middle of its height range, or (no front view) the mean of the y
+    and z scales. With `at_x` (world x of an off-centre part, a hand) the silhouette is the front mask's component nearest it
+    over the part's rows and x is centred on it; else the run holding the trunk column, centred on the trunk. Without a front
+    mask x is centred on `at_x` or the trunk. Returns (verts, report)."""
     ys, xs = np.nonzero(crop)
     if not len(ys):
         raise ValueError("place_part: the crop has no silhouette")
@@ -161,23 +180,31 @@ def place_part(pv, crop, origin, side, front=None, front_mask=None):
     out[:, 1], out[:, 2] = side.world(col, row)
     sy, sz = (c1 - c0) / side.ppu / (u.max() - u.min()), (r1 - r0) / side.ppu / (z.max() - z.min())
     kx = (sy + sz) / 2
-    cx = 0.0 if front is None else front.centre
-    out[:, 0] = cx + (q[:, 0] - (q[:, 0].max() + q[:, 0].min()) / 2) * kx
+    cx = at_x if at_x is not None else 0.0 if front is None else front.centre
+    out[:, 0] = (q[:, 0] - (q[:, 0].max() + q[:, 0].min()) / 2) * kx     # centred on 0 until cx is known
     if front is not None and front_mask is not None:
-        ratios = []
+        ratios, mids = [], []
+        c_at = float(front.pixel(cx, 0)[0])
         zlo, zhi = out[:, 2].min(), out[:, 2].max()
         h = (zhi - zlo) / 18
+        span = None if at_x is None else _spans(front_mask, int(front.feet - zhi * front.ppu),
+                                                 int(front.feet - zlo * front.ppu), c_at)
         for zz in np.linspace(zlo + 0.2 * (zhi - zlo), zhi - 0.2 * (zhi - zlo), 9):
             sel = out[np.abs(out[:, 2] - zz) < h, 0]
             r = int(round(front.feet - zz * front.ppu))
-            run = _run(front_mask[r], front.cx) if 0 <= r < front_mask.shape[0] else None
+            run = span.get(r) if span is not None else _run(front_mask[r], c_at) if 0 <= r < front_mask.shape[0] else None
             w = np.percentile(sel, 99) - np.percentile(sel, 1) if len(sel) > 20 else 0
             if run and w > 0:
                 ratios.append((run[1] - run[0] + 1) / front.ppu / w)
+                mids.append(float(front.world((run[0] + run[1] + 1) / 2, 0)[0]))
         if ratios:
             kw = float(np.median(ratios))
-            out[:, 0] = cx + (out[:, 0] - cx) * kw
+            out[:, 0] *= kw
             kx *= kw
-    rep = dict(turn=int(k) * 90, iou=iou, ok=bool(iou >= MIN_IOU), scale_y=float(sy), scale_z=float(sz), scale_x=float(kx),
-               box_px=[int(c0), int(r0), int(c1), int(r1)])
+            if at_x is not None:                     # an off-centre part (a hand): x from its own silhouette run
+                cx = float(np.median(mids))
+    out[:, 0] += cx
+    sc = (float(kx), float(sy), float(sz))
+    rep = dict(turn=int(k) * 90, iou=iou, ok=bool(iou >= MIN_IOU), scale_y=sc[1], scale_z=sc[2], scale_x=sc[0],
+               stretch=max(sc) / min(sc), box_px=[int(c0), int(r0), int(c1), int(r1)])
     return out, rep
