@@ -104,7 +104,7 @@ def main():
         b.use_deform = keep[b.name]
     vs = body.data.vertices
     bare = [v.index for v in vs if not any(g.weight > 1e-4 for g in v.groups)]
-    if bare:
+    if bare and len(bare) < len(vs):   # nothing weighted at all (no chain found): the gate fails on it below
         from mathutils.kdtree import KDTree
         sb = set(bare)
         kd = KDTree(len(vs) - len(bare))
@@ -122,7 +122,9 @@ def main():
     names = {g.index: g.name for g in body.vertex_groups}
     dominant = [names[max(v.groups, key=lambda g: g.weight).group] if v.groups else None for v in vs]
     gate = rigfit.weight_gate(V, dominant, cls, lm, joints, moves)
-    gate["islands_filled"] = len(bare)
+    gate["islands_filled"] = len(bare) if len(bare) < len(vs) else 0
+    if vs and len(bare) == len(vs):
+        gate.setdefault("error", "bone heat weighted no vertex (joints outside a thin mesh, or the donor does not match)")
     gate["max_influences"] = max((len(v.groups) for v in vs), default=0)
 
     present = {i for i, e in lm["chains"].items() if e["present"]}

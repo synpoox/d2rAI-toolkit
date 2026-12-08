@@ -74,8 +74,11 @@ facing -y) and skins it. The work folder gets `classification.json` (chains by r
 reads, documented in `assetkit/monster3d/rigfit.py`), `landmarks.json`, `joints.json`, `gate.json` (every vertex
 weighted, the dominant bone agrees with the nearest chain, joints inside the mesh, and every weighted joint the fit had
 to push into the mesh listed under `snaps`; a push over 5% of the body height fails the gate, it is a fit error), `overlay.png`, `stress.png` and
-`fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Limits: the mesh must be roughly
-upright and symmetric about a plane; two same-side legs of a quadruped can claim each other's vertices.
+`fit.blend`. The jaw hinge and tongue go to a mouth landmark measured on the head of the mesh. A limb the mesh does not have stays at rest and takes no weight. Leg tips are looked for on the floor; a joint
+with no mesh at the donor's bend (a straighter limb than the donor's) goes onto the measured limb axis. When no donor
+chain is found on the mesh, `gate.json` fails with an `error` and nothing is weighted. Limits: the mesh must be
+symmetric about a plane; two same-side legs can still claim each other's vertices; the gate checks that weights agree with the fitted joints, not that each chain is the right
+limb, so read `overlay.png` (a donor arm or tail with no such part on the mesh can still be fitted across the body).
 
 [examples/monster_author/proto_biped_bl.py](../examples/monster_author/proto_biped_bl.py) builds step 3 by script: a
 capsule biped on the `megademon1` profile with keyed clips for every mode. It proves the route before any real art.

@@ -91,11 +91,16 @@ def classify(rig):
     for i in range(n):
         visit(i)
     role, ws = [None] * n, [words(b["name"]) for b in bones]
+    own = [next((r for r, w in ROLE_WORDS if set(ws[i]) & w), None) for i in range(n)]
+    trunk_below = [False] * n   # a bone named as trunk somewhere under this one
+    for i in reversed(order):
+        trunk_below[i] = any(own[c] == "axial" or trunk_below[c] for c in kids[i])
     for i in order:
-        own = next((r for r, w in ROLE_WORDS if set(ws[i]) & w), None)
         p = bones[i]["parent"]
-        # an unnamed bone takes its parent's role, except under the trunk: an unknown leaf there is a face/body detail
-        role[i] = own or ("extra" if p >= 0 and role[p] == "axial" else role[p] if p >= 0 else "none")
+        # an unnamed bone takes its parent's role, except under the trunk: an unknown leaf there is a face/body detail,
+        # but an unknown bone between trunk bones (a thorax between cog and head) is trunk
+        under_trunk = p >= 0 and role[p] == "axial"
+        role[i] = own[i] or (("axial" if trunk_below[i] else "extra") if under_trunk else role[p] if p >= 0 else "none")
     axial = [i for i in range(n) if role[i] == "axial"]
     if not axial:
         raise ValueError("no spine/neck/head bones in the skeleton: not a body rig")
@@ -286,6 +291,9 @@ def measure_landmarks(V, rig, c):
                 dist = np.linalg.norm(rel, axis=1)
                 axis = T[j] - R[j]
                 ok = rel @ axis > (0.5 if chs[j]["role"] == "axial" else 0.0) * dist * np.linalg.norm(axis)
+                if chs[j]["role"] == "leg":   # a leg ends on the floor (the global map put the feet there)
+                    low = ok & (A[:, 2] < V[:, 2].min() + 0.15 * H)
+                    ok = low if low.any() else ok
                 if ok.any() and dist[ok].max() > 0.1 * L0s[j]:
                     T[j] = A[ok][dist[ok] >= 0.97 * dist[ok].max()].mean(axis=0)
                     fresh[j] = True
@@ -365,9 +373,13 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
             perp = R @ (rel - (rel @ d0) * d0) * sc
             p = r + f * Lm * a + perp
             if k != mem[0]:   # centre across the axis: the mean of the mesh in a thin slab around the joint
-                for _ in range(2):
+                for it in range(2):
                     t = (V - p) @ a
                     m = (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
+                    if m.sum() < 8 and it == 0:   # no mesh there: the limb is straighter than the donor's, use its axis
+                        p = r + f * Lm * a
+                        t = (V - p) @ a
+                        m = (np.abs(t) < 0.04 * Lm) & (np.linalg.norm(V - p - np.outer(t, a), axis=1) < 0.25 * Lm)
                     if m.sum() < 8:
                         break
                     q = V[m].mean(axis=0)
@@ -420,7 +432,7 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
 
 def mouth_hinge(V, lm, cid):
     """Jaw hinge landmark of the axial chain `cid`: the head is the mesh beyond the neck (less a tenth of the chain, a snout hangs below it); its mouth is the forward-most
-    cluster (the monster faces -y), at that cluster's height along the chain; the hinge sits 40% of the way from the
+    cluster (the monster faces -y), at that cluster's height along the chain (along z when the trunk lies forward); the hinge sits 40% of the way from the
     head's centre to the mouth, on the symmetry plane."""
     V = np.asarray(V, float)
     e = lm["chains"][cid]
@@ -428,14 +440,16 @@ def mouth_hinge(V, lm, cid):
     L = float(np.linalg.norm(a))
     a = a / L
     fwd = np.array([0.0, -1.0, 0.0])
-    fwd = fwd - (fwd @ a) * a
+    fwd, up = fwd - (fwd @ a) * a, a
+    if np.linalg.norm(fwd) < 0.5:   # the trunk lies forward (a quadruped): height is the mesh's z, not the trunk axis
+        fwd, up = np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, 1.0])
     fwd /= np.linalg.norm(fwd)
     head = V[((V - r) @ a) > ((e["neck"][1] if "neck" in e else 0.85) - 0.1) * L]
     s = head @ fwd
     mouth = head[s >= s.max() - 0.1 * (s.max() - s.min())].mean(axis=0)
     ctr = head.mean(axis=0)
     ctr[0] = lm["center_x"]
-    return ctr + 0.4 * ((mouth - ctr) @ fwd) * fwd + ((mouth - ctr) @ a) * a
+    return ctr + 0.4 * ((mouth - ctr) @ fwd) * fwd + ((mouth - ctr) @ up) * up
 
 
 def weighted_bones(c, lm):
@@ -460,6 +474,9 @@ def weight_gate(V, dominant, c, lm, joints, moves=None):
     body height each weighted joint moved to get inside the mesh) exceeds SNAP_CAP."""
     V = np.asarray(V, float)
     ids = [i for i, e in lm["chains"].items() if e["present"]]
+    if not ids:
+        return {"unweighted": sum(d is None for d in dominant), "agree": 0.0, "chains": {}, "pass": False,
+                "error": "no donor chain was found on the mesh, nothing to weight (check the donor matches the body plan)"}
     dist = np.full((len(V), len(ids)), np.inf)
     for j, i in enumerate(ids):
         for n in next(ch["bones"] for ch in c["chains"] if ch["id"] == i):
