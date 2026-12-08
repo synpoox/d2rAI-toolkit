@@ -25,8 +25,9 @@ The pipeline, its files and its gates are in [monster authoring](../../../docs/m
    separate Codex worker (Claude Code and Codex orchestrators alike; never your own image tool). A revision passes the
    current image as `--init` and the judge's notes in the prompt. Each image gets `<out.png>.json` provenance.
    If the adapter raises a Codex blocker (no `codex`, no ChatGPT login, `image_generation` off, no image returned),
-   stop and tell the owner the exact message. Never switch provider on your own. Owner-supplied pictures (`image =
-   "files"` in `[monster3d.gen]`) or a local adapter are choices the owner makes in `assetkit.toml`.
+   stop and tell the owner the exact message. Never switch provider on your own. Without Codex, the owner supplies the pictures (`image =
+   "files"` in `[monster3d.gen]` of `assetkit.toml`); only `codex` and `files` exist. A local diffusers adapter is a
+   slot in `gen/__init__.py`, not yet built.
 4. **Concept approval: the one routine owner stop.** When the run stops with "concept awaiting owner approval", show
    the owner the `concept/` sheets and ask. Only the owner runs `author approve <work>`; never create or edit
    `concept.approved` yourself. A changed sheet needs a new approval.
@@ -46,5 +47,6 @@ The pipeline, its files and its gates are in [monster authoring](../../../docs/m
 
 Current limits (report them, do not work around them silently): [the doc's limits](../../../docs/monster-authoring.md#limits-today);
 rig fit needs a body symmetric about a plane and does not yet check that each chain is the right body part (#504, in
-progress); clip loops and pivot (#499, in progress); refine hand placement and stretch gate (#501); texture
+progress); the runner's `image3d`, `texture`, `rig`, `clips`, `export` and `integrate` phases are still stubs, run by
+hand from [the steps](../../../docs/monster-authoring.md#the-steps) until #506 lands; refine hand placement and stretch gate (#501); texture
 overlap grid resolution (#503).
