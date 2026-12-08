@@ -1,0 +1,337 @@
+"""Parametric clips for any skeleton (numpy-free, no Blender): the pure half of blender/clips_bl.py.
+
+The rig fit's classification (rigfit.py, schema 1: chains with a role and a side, bones with a role) says what is a
+limb, the axial chain, a tail or a wing; this module turns it, with the rest pose (parents and bone heads), into a rig
+description, and a clip template (blender/clip_templates.json) into keyed poses at fractions of the clip:
+
+  describe(cls, parents, heads)         -> rig: root, spine, neck, jaw, tails, limbs (upper/lower/end joints), posture, gait
+  clip_keys(templates, rig, name, ...)  -> [(t, pose, ground)] with pose = {bone: {"rot": [(axis, deg)], "loc": (x, y, z)}}
+  event_fraction(modes, clip, kinds)    -> where the contact / release key goes
+
+No bone name is read: a chain's order comes from the parents, its tip from the bone farthest from its root, and a
+limb's joints skip a short root segment (a clavicle). A rotation is about a rest axis of the rig (the Blender side
+turns it into the bone's own frame with M^-1 q M); a chain move is a tip total spread down the chain, so nothing
+accumulates into a lift.
+"""
+import fnmatch
+import json
+import math
+from pathlib import Path
+
+TEMPLATES = Path(__file__).resolve().parent / "blender" / "clip_templates.json"
+SCHEMA = 1
+
+
+def load_templates(path=None):
+    return json.loads(Path(path or TEMPLATES).read_text(encoding="utf-8"))
+
+
+# --- rig description ---------------------------------------------------------------------------------------------------
+
+def _dist(a, b):
+    return math.dist(a, b)
+
+
+def _path(root, members, parents, heads):
+    """The chain's main line from its root: at every fork the child whose subtree reaches farthest from the root;
+    trailing bones that add (almost) no length (end markers, lids) are dropped."""
+    kids = {}
+    for b in members:
+        p = parents.get(b)
+        if p in members:
+            kids.setdefault(p, []).append(b)
+
+    def reach(b):
+        return max([_dist(heads[b], heads[root])] + [reach(k) for k in kids.get(b, [])])
+    out, b = [root], root
+    while kids.get(b):
+        b = max(kids[b], key=reach)
+        out.append(b)
+    seg = [_dist(heads[out[i]], heads[out[i + 1]]) for i in range(len(out) - 1)]
+    if seg:
+        ref = max(seg)
+        while len(out) > 2 and seg[-1] < 0.12 * ref:
+            out.pop()
+            seg.pop()
+    return out
+
+
+def _joints(path, heads):
+    """upper / lower / end bones of a limb: a short first segment (a clavicle) is skipped."""
+    seg = [_dist(heads[path[i]], heads[path[i + 1]]) for i in range(len(path) - 1)]
+    s = 0
+    while len(seg) - s >= 3 and seg[s] < 0.35 * max(seg[s:]):
+        s += 1
+    names = ("upper", "lower", "end")
+    return {n: path[s + i] for i, n in enumerate(names) if s + i < len(path)}
+
+
+def describe(cls, parents, heads):
+    """cls: classification.json; parents {bone: parent or None}; heads {bone: (x, y, z)} at rest, Blender space (z up,
+    forward -y, +x its left). Returns the rig description the poses are resolved on."""
+    if cls.get("schema") != SCHEMA:
+        raise ValueError("classification schema %r, expected %d" % (cls.get("schema"), SCHEMA))
+    allh = list(heads.values())
+    height = (max(h[2] for h in allh) - min(h[2] for h in allh)) or 1.0
+    rig = {"height": height, "spine": [], "neck": [], "root": None, "jaw": None, "tails": [], "limbs": []}
+    for ch in cls["chains"]:
+        members = set(ch["bones"])
+        path = _path(ch["root"], members, parents, heads)
+        role = ch["role"]
+        if role == "axial":
+            rig["root"] = path[0]
+            rest = path[1:]
+            k = max(1, math.ceil(len(rest) / 3)) if len(rest) > 1 else 0
+            rig["spine"], rig["neck"] = rest[:len(rest) - k], rest[len(rest) - k:]
+            rig["axial"] = path
+            rig["axial_members"] = members
+        elif role == "tail":
+            rig["tails"].append(path)
+        elif role in ("arm", "leg", "wing"):
+            x = heads[ch["root"]][0]
+            side = ch.get("side") or "C"
+            if side == "C":
+                side = "L" if x >= 0 else "R"
+            rig["limbs"].append({"role": role, "side": side, "root": ch["root"], "joints": _joints(path, heads),
+                                 "y": heads[ch["root"]][1]})
+    if rig["root"] is None:
+        raise ValueError("classification has no axial chain")
+    # the jaw: a skin-weighted extra under the axial chain whose own parent is not such an extra (not the tongue)
+    ex = [b for b, v in cls["bones"].items() if v["role"] == "extra" and v.get("weighted") and v.get("follows") == "axial_C"]
+    ex = [b for b in ex if parents.get(b) not in ex and parents.get(b) in rig["axial_members"]]
+    if ex:
+        top = heads[rig["axial"][-1]]
+        rig["jaw"] = min(ex, key=lambda b: _dist(heads[b], top))
+    ax = rig["axial"]
+    v = [heads[ax[-1]][i] - heads[ax[0]][i] for i in range(3)]
+    legs = [l for l in rig["limbs"] if l["role"] == "leg"]
+    rig["posture"] = "floating" if not legs else ("horizontal" if abs(v[2]) < math.hypot(v[0], v[1]) else "upright")
+    ground = legs + ([l for l in rig["limbs"] if l["role"] == "arm"] if rig["posture"] == "horizontal" else [])
+    rig["gait"] = ("floating" if not legs else "biped" if len(ground) <= 2 else
+                   "quadruped" if len(ground) == 4 and rig["posture"] == "horizontal" else "many")
+    rows = sorted({round(l["y"] / (0.05 * height)) for l in ground})
+    for l in rig["limbs"]:
+        l["row"] = rows.index(round(l["y"] / (0.05 * height))) if l in ground else None
+    return rig
+
+
+# --- poses -------------------------------------------------------------------------------------------------------------
+
+def weights(kind, n):
+    if n == 1:
+        return [1.0]
+    w = {"even": [1.0] * n, "tip": [(i + 1) ** 1.5 for i in range(n)],
+         "root": [0.6] + [0.4 / (n - 1)] * (n - 1)}[kind]
+    s = sum(w)
+    return [x / s for x in w]
+
+
+def spread(total, n, kind="even"):
+    """A tip total over n bones: the parts add up to the total."""
+    return [total * w for w in weights(kind, n)]
+
+
+def _add(pose, bone, rot=(), loc=None):
+    o = pose.setdefault(bone, {"rot": []})
+    o["rot"] = o["rot"] + list(rot)
+    if loc is not None:
+        o["loc"] = tuple(a + b for a, b in zip(o.get("loc", (0, 0, 0)), loc))
+
+
+def merge(*poses):
+    out = {}
+    for p in poses:
+        for b, s in p.items():
+            _add(out, b, s.get("rot", []), s.get("loc"))
+    return out
+
+
+def _mir(rots, sign):
+    """A pose written for the left side on side `sign` (+1 left, -1 right): y and z turns flip."""
+    return [(a, d if a == "x" else d * sign) for a, d in rots]
+
+
+def chain_pose(bones, spec, k=1.0):
+    out = {}
+    for ax, deg, *kind in spec.get("rot", []):
+        for b, d in zip(bones, spread(deg * k, len(bones), (kind or ["even"])[0])):
+            _add(out, b, [(ax, d)])
+    return out
+
+
+def limb_pose(limb, spec, sign, k=1.0):
+    out = {}
+    for j, rots in spec.items():
+        if j in limb["joints"]:
+            _add(out, limb["joints"][j], _mir([(a, d * k) for a, d in rots], sign))
+    return out
+
+
+def resolve(rig, spec, kr=1.0, kl=1.0):
+    """A template pose (target -> spec) on this rig; targets the rig has no bones for are skipped."""
+    h = rig["height"] / 10
+    out = {}
+    strike = None
+    arms = [l for l in rig["limbs"] if l["role"] == "arm"]
+    if arms:
+        strike = next((a for a in arms if a["side"] == "R"), arms[0])
+    for tgt, s in spec.items():
+        if tgt == "cog":
+            _add(out, rig["root"], [(a, d * kr) for a, d in s.get("rot", [])], [v * h * kl for v in s.get("loc", (0, 0, 0))])
+        elif tgt in ("spine", "neck"):
+            out = merge(out, chain_pose(rig[tgt], s, kr))
+        elif tgt == "tail":
+            for t in rig["tails"]:
+                out = merge(out, chain_pose(t, s, kr))
+        elif tgt == "jaw":
+            if rig["jaw"]:
+                _add(out, rig["jaw"], [(a, d * kr) for a, d in s["rot"]])
+        elif tgt == "arm.strike":
+            if strike:
+                out = merge(out, limb_pose(strike, s, 1 if strike["side"] == "R" else -1, kr))   # written for the right
+        elif tgt == "arm.other":
+            for a in arms:
+                if a is not strike:
+                    out = merge(out, limb_pose(a, s, 1 if a["side"] == "L" else -1, kr))
+        else:
+            role = tgt.split(".")[0]
+            for l in rig["limbs"]:
+                if l["role"] == role:
+                    out = merge(out, limb_pose(l, s, 1 if l["side"] == "L" else -1, kr))
+    return out
+
+
+# --- generators --------------------------------------------------------------------------------------------------------
+
+def idle(rig, T, ph, kl=1.0):
+    P = T["idle"]
+    s = math.sin(2 * math.pi * ph)
+    legsw = {"upper": [["x", -P["leg"][0]]], "lower": [["x", P["leg"][1]]], "end": [["x", -P["leg"][2]]]}
+    spec = {"cog": {"loc": [0, 0, -P["cog"] * (1 + s)]}, "spine": {"rot": [["x", -P["breath"] * s]]},
+            "neck": {"rot": [["x", P["neck"] * s, "tip"]]}, "jaw": {"rot": [["x", P["jaw"][0] + P["jaw"][1] * s]]},
+            "arm.*": {"upper": [["y", -2 * s]], "lower": [["x", -P["arm"][1] - P["arm"][2] * s]]},
+            "leg.*": legsw, "wing.*": {"upper": [["y", -P["wing"] * s]], "lower": [["y", -P["wing"] * s]]},
+            "tail": {"rot": [["z", P["tail"] * math.sin(2 * math.pi * ph - 0.8), "tip"]]}}
+    return resolve(rig, spec, 1.0, kl)
+
+
+def gait(rig, T, ph, kr=1.0, kl=1.0):
+    """Cycle pose at phase ph (0..1): every ground limb swings on a phase of its row and side, arms of an upright
+    body counter-swing the leg on their side, wings flap, the tail sways."""
+    G = T["gaits"][rig["gait"]]
+    two_pi = 2 * math.pi
+    out = {}
+    for l in rig["limbs"]:
+        sign = 1 if l["side"] == "L" else -1
+        if l["row"] is not None:
+            phi = 0.5 * ((l["row"] + (l["side"] == "R")) % 2)
+            th = two_pi * (ph - phi)
+            spec = {"upper": [["x", -G["upper"] * kr * math.cos(th)]],
+                    "lower": [["x", G["lower"] * kr * max(0.0, -math.sin(th))]],
+                    "end": [["x", G["end"] * kr * math.cos(th)]]}
+            out = merge(out, limb_pose(l, spec, sign))
+        elif l["role"] == "arm":
+            th = two_pi * (ph - (0.5 if l["side"] == "L" else 0.0))      # against the leg on its side
+            out = merge(out, limb_pose(l, {"upper": [["x", -G["arm"] * kr * math.cos(th)]], "lower": [["x", -12]]}, 1))
+        elif l["role"] == "wing":
+            f = G["flap"] * kr * math.sin(two_pi * ph)
+            out = merge(out, limb_pose(l, {"upper": [["y", -f]], "lower": [["y", -f]]}, sign))
+    sw = math.sin(two_pi * ph)
+    spec = {"cog": {"loc": [0, 0, -G["bob"] * math.cos(2 * two_pi * ph)]},
+            "spine": {"rot": [["x", G["lean"] * kr], ["z", G["twist"] * kr * sw]]},
+            "tail": {"rot": [["z", -G["tail"] * kr * sw, "tip"]]}}
+    return merge(out, resolve(rig, spec, 1.0, kl))
+
+
+# --- clips -------------------------------------------------------------------------------------------------------------
+
+def clip_kind(T, name):
+    for kind, pats in T["match"].items():
+        if any(fnmatch.fnmatch(name.lower(), p) for p in pats):
+            return kind
+    return None
+
+
+def event_fraction(T, kind, modes, clip):
+    """The fraction of the clip the contact / release key goes at: the first event of a matching kind in a mode that
+    plays the clip, as frame / frames; the template's default when no mode names one."""
+    spec = T["events"].get(kind)
+    if not spec:
+        return None
+    for want in spec["kinds"]:
+        for m in modes.values():
+            if m["clip"] == clip:
+                for f, k in m.get("events", {}).items():
+                    if int(k) == want:
+                        return event_check(int(f), int(m["frames"]), clip)
+    return spec["default"]
+
+
+def event_check(frame, frames, clip=""):
+    """An event frame must be inside the clip; the key sits at frame / frames, kept off the first pose."""
+    if not 0 <= frame < frames:
+        raise ValueError("event frame %d outside clip %s (%d frames)" % (frame, clip, frames))
+    return min(max(frame / frames, 0.2), 0.9)
+
+
+def knobs(style=None):
+    s = {"weight": 1.0, "speed": 1.0, "aggression": 1.0}
+    s.update(style or {})
+    s["lightness"] = 1.0 / max(s["weight"], 1e-3)
+    return s
+
+
+def _tval(t, c):
+    if isinstance(t, dict):
+        return t["of"] * c if "of" in t else c + t["after"] * (1 - c)
+    return float(t)
+
+
+def _named(T, rig, spec, kr, kl, variant, clip_t, bounce=0.0):
+    """A key's pose: a spec dict, or 'neutral', 'gethit' (the flinch) or 'down_B' (the variant's final pose, B degrees
+    off its fall)."""
+    if isinstance(spec, dict):
+        return resolve(rig, spec, kr, kl)
+    if spec == "neutral":
+        return idle(rig, T, 0.0, kl)
+    if spec == "gethit":
+        return resolve(rig, T["clips"]["gethit"]["keys"][1]["pose"], kr, kl)
+    if spec.startswith("down_"):
+        down = json.loads(json.dumps(variant["down"]))
+        tg, ax, _ = variant["bounce"]
+        down[tg]["rot"] = [[a, d - float(spec[5:])] if a == ax else [a, d] for a, d in down[tg]["rot"]]
+        return resolve(rig, down, kr, kl)
+    raise KeyError(spec)
+
+
+def clip_keys(T, rig, name, modes=None, style=None):
+    """[(t, pose, ground)] for clip `name`; loop clips end on their first pose. The template comes from the name
+    (`match`), else its `fallback` clip, else neutral."""
+    modes = modes or {}
+    kind = clip_kind(T, name)
+    kn = knobs(style)
+    if kind is None:
+        kind = "neutral"
+    spec = T["clips"][kind]
+    if "from" in spec:                       # dead: the last pose of death, held
+        last = clip_keys(T, rig, spec["from"], modes, style)[-1]
+        return [(0.0, last[1], True), (1.0, last[1], True)]
+    ks = spec.get("knobs", {})
+    kr, kl = kn.get(ks.get("rot"), 1.0), kn.get(ks.get("loc"), 1.0)
+    if spec.get("gen") == "idle":
+        keys = [(p / 4, idle(rig, T, p / 4, kl), False) for p in range(4)]
+    elif spec.get("gen") == "gait":
+        keys = [(p / 8, gait(rig, T, p / 8, kr, kl), False) for p in range(8)]
+    else:
+        variant = spec.get("variants", {}).get(rig["posture"]) or spec.get("variants", {}).get("upright") or spec
+        c = event_fraction(T, kind, modes, name) if "event" in spec else 0.5
+        stance = resolve(rig, spec["stance"], kr, kl) if "stance" in spec else {}
+        keys = []
+        for k in variant["keys"]:
+            pose = _named(T, rig, k["pose"], kr, kl, variant, c)
+            if k.get("with") == "stance":
+                pose = merge(stance, pose)
+            keys.append((_tval(k["t"], c), pose, bool(k.get("ground"))))
+    if spec.get("loop", False):
+        keys.append((1.0, keys[0][1], False))
+    return keys

@@ -1,0 +1,121 @@
+"""Parametric clip library (assetkit.monster3d.clips): pure parts, on a synthetic skeleton."""
+import unittest
+
+from assetkit.monster3d import clips
+
+
+def skeleton(arms=True, legs=True, tail=True):
+    """A biped: bones along z/x, names are arbitrary. Returns (classification, parents, heads)."""
+    heads, parents, chains, bones = {}, {}, [], {}
+
+    def add(name, parent, head, role, chain, **kw):
+        heads[name], parents[name] = head, parent
+        bones[name] = {"role": role, "chain": chain, "follows": chain, "weighted": True, **kw}
+
+    add("r0", None, (0, 0, 0), "none", None)
+    ax = [("c0", (0, 0, 5)), ("c1", (0, 0, 6)), ("c2", (0, 0, 7)), ("c3", (0, 0, 8)), ("c4", (0, 0, 9)), ("c5", (0, 0, 10))]
+    p = "r0"
+    for n, h in ax:
+        add(n, p, h, "axial", "axial_C")
+        p = n
+    chains.append({"id": "axial_C", "role": "axial", "side": "C", "root": "c0", "bones": [n for n, _ in ax]})
+    add("jawb", "c5", (0, -0.3, 9.8), "extra", None, follows="axial_C")
+    for side, sx in (("L", 1), ("R", -1)):
+        if legs:
+            names = []
+            for i, (n, z) in enumerate((("hip", 5), ("knee", 3), ("ankle", 1), ("toe", 0.2))):
+                nm = "%s_%s" % (side, n)
+                add(nm, "c0" if i == 0 else names[-1], (sx * 0.5, 0, z), "leg", "leg_" + side)
+                names.append(nm)
+            chains.append({"id": "leg_" + side, "role": "leg", "side": side, "root": names[0], "bones": names})
+        if arms:
+            names = []
+            for i, (n, x, z) in enumerate((("clav", 0.4, 9), ("up", 1.0, 9), ("fore", 3.0, 8), ("hand", 4.5, 7), ("tip", 4.6, 6.9))):
+                nm = "%s_%s" % (side, n)
+                add(nm, "c4" if i == 0 else names[-1], (sx * x, 0, z), "arm", "arm_" + side)
+                names.append(nm)
+            chains.append({"id": "arm_" + side, "role": "arm", "side": side, "root": names[0], "bones": names})
+    if tail:
+        names = []
+        for i in range(4):
+            add("t%d" % i, "c0" if i == 0 else "t%d" % (i - 1), (0, 0.5 * (i + 1), 5), "tail", "tail_C")
+            names.append("t%d" % i)
+        chains.append({"id": "tail_C", "role": "tail", "side": "C", "root": "t0", "bones": names})
+    return {"schema": 1, "chains": chains, "bones": bones}, parents, heads
+
+
+MODES = {"A1": {"clip": "attack1", "frames": 14, "speed": 200, "events": {"7": 1}},
+         "S1": {"clip": "skill1", "frames": 10, "speed": 168, "events": {"7": 2}}}
+
+
+class ClipsTest(unittest.TestCase):
+    def setUp(self):
+        self.T = clips.load_templates()
+        self.rig = clips.describe(*skeleton())
+
+    def test_describe_reads_roles_not_names(self):
+        r = self.rig
+        self.assertEqual((r["posture"], r["gait"], r["root"], r["jaw"]), ("upright", "biped", "c0", "jawb"))
+        self.assertEqual(r["spine"] + r["neck"], ["c1", "c2", "c3", "c4", "c5"])
+        arm = next(l for l in r["limbs"] if l["role"] == "arm")
+        self.assertEqual(arm["joints"], {"upper": arm["joints"]["upper"], "lower": arm["joints"]["lower"], "end": arm["joints"]["end"]})
+        self.assertNotIn("clav", arm["joints"]["upper"])      # the short root segment is skipped
+
+    def test_chain_tip_total_is_spread_not_accumulated(self):
+        for kind in ("even", "tip", "root"):
+            self.assertAlmostEqual(sum(clips.spread(40, 5, kind)), 40)
+        pose = clips.chain_pose(["a", "b", "c"], {"rot": [["z", 60, "tip"]]})
+        self.assertAlmostEqual(sum(d for b in pose.values() for _, d in b["rot"]), 60)
+
+    def test_event_frame_sets_the_contact_key(self):
+        keys = clips.clip_keys(self.T, self.rig, "attack1", MODES)
+        self.assertIn(0.5, [round(k[0], 6) for k in keys])
+        cast = clips.clip_keys(self.T, self.rig, "skill1", MODES)
+        self.assertIn(0.7, [round(k[0], 6) for k in cast])
+
+    def test_event_outside_clip_is_refused(self):
+        with self.assertRaises(ValueError):
+            clips.event_check(14, 14)
+        self.assertEqual(clips.event_check(0, 10), 0.2)
+
+    def test_every_template_clip_keys_inside_the_clip(self):
+        for name in ("neutral", "walk", "attack1", "skill1", "gethit", "death", "dead", "knockback"):
+            keys = clips.clip_keys(self.T, self.rig, name, MODES)
+            ts = [k[0] for k in keys]
+            self.assertEqual((min(ts), max(ts)), (0.0, 1.0), name)
+            self.assertEqual(ts, sorted(ts), name)
+
+    def test_death_is_grounded_after_the_fall_and_dead_is_held_grounded(self):
+        keys = clips.clip_keys(self.T, self.rig, "death", MODES)
+        self.assertFalse(keys[0][2])
+        self.assertTrue(keys[-1][2])
+        self.assertTrue(all(g for _, _, g in clips.clip_keys(self.T, self.rig, "dead", MODES)))
+
+    def test_missing_limbs_still_animate(self):
+        for kw in ({"arms": False}, {"legs": False}, {"arms": False, "legs": False, "tail": False}):
+            rig = clips.describe(*skeleton(**kw))
+            for name in ("neutral", "walk", "attack1", "skill1", "gethit", "death"):
+                keys = clips.clip_keys(self.T, rig, name, MODES)
+                self.assertTrue(any(p for _, p, _ in keys), (kw, name))
+        self.assertEqual(clips.describe(*skeleton(legs=False))["gait"], "floating")
+
+    def test_right_side_mirrors_y_and_z_turns(self):
+        arms = [l for l in self.rig["limbs"] if l["role"] == "arm"]
+        pose = clips.resolve(self.rig, {"arm.*": {"upper": [["y", 30], ["x", 10]]}})
+        by = {l["side"]: dict(pose[l["joints"]["upper"]]["rot"]) for l in arms}
+        self.assertEqual((by["L"]["y"], by["R"]["y"], by["L"]["x"], by["R"]["x"]), (30, -30, 10, 10))
+
+    def test_style_knobs_scale_the_attack(self):
+        def amp(style):
+            k = clips.clip_keys(self.T, self.rig, "attack1", MODES, style)
+            return max(abs(d) for _, p, _ in k for s in p.values() for _, d in s["rot"])
+        self.assertGreater(amp({"aggression": 1.5}), amp({}))
+
+    def test_gait_legs_alternate(self):
+        legs = [l for l in self.rig["limbs"] if l["role"] == "leg"]
+        a, b = (clips.gait(self.rig, self.T, 0.0)[l["joints"]["upper"]]["rot"][0][1] for l in legs)
+        self.assertAlmostEqual(a, -b)
+
+
+if __name__ == "__main__":
+    unittest.main()

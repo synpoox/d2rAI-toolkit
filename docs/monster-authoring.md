@@ -99,6 +99,25 @@ one report line, and a gate that names an owning phase re-runs it first (at most
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
 - To add a phase, write `run(w)` (and a `gate(w)` returning `None` or a report) and replace its stub in `run.PHASES`.
 
+### Parametric clips for any skeleton (step 3's actions)
+
+`assetkit/monster3d/blender/clips_bl.py` writes one action per clip of the monster config (neutral, walk/run, attack,
+cast, gethit, death, dead; knockback and sequence fall back to gethit and neutral) from
+`blender/clip_templates.json`, on the skeleton the rig fit classified (`classification.json`, see `rigfit.py`):
+
+```
+BL -b master.blend -noaudio --python clips_bl.py -- clips m.json classification.json [--report r.json]
+BL -b master.blend -noaudio --python clips_bl.py -- sheet m.json frames/ [yaw]
+python -m assetkit.monster3d clipsheet m.json frames/ clips.png     # a row per mode, event frames boxed in red
+```
+
+Bones are found by role and geometry, never by name; a missing limb is skipped and the rest still moves. Poses are
+keyed at fractions of the clip, so any `frames`/`speed` fits; the attack's contact key and a cast's release key sit at
+`event frame / frames` of the mode that plays the clip (an event outside the clip is an error). Turns are about rest axes
+(`M^-1 q M`), chain moves are tip totals spread down the chain, and the death fall is grounded on the mesh's lowest
+point. The gait comes from the limb count and the body's posture (biped, quadruped, many-legged, floating). Three
+optional numbers in the monster config tune the feel: `"style": {"weight": 1, "speed": 1, "aggression": 1}`.
+
 ## The master in Blender
 
 - Bones keep the donor's names and parents. Their D2R bind is stored per bone as `d2r_offset`, so you may move bones in
