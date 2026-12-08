@@ -148,7 +148,7 @@ Facts it relies on, checked in game on build 95032 with a test monster in both H
 death, corpse, click-targeting):
 
 - Keep the classic frame counts and COF speeds and nothing in `animdata.d2` changes; the HD clip only has to last
-  `frames / (25 x speed / 256)` seconds. Hit and cast moments come from the COF events in both renderers.
+  `frames / (25 x speed / 256)` seconds. Hit and cast moments stay at the frame events `animdata.d2` and the COF already hold; write the same events.
 - Classic directions are stored in the order 0 SW, 1 NW, 2 NE, 3 SE, 4 S, 5 W, 6 N, 7 E (screen terms).
 - The classic camera is orthographic, 30 degrees down, 11.314 px per world unit (a 2-unit sub-tile is 32 px across).
 - Palette indices 1..224 are the same in every act palette; 0 is transparent. Art kept in that range looks the same in
