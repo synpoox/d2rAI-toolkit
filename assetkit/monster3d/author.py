@@ -274,9 +274,18 @@ def cmd_hd(a):
         raise SystemExit("the master has no 'neutral' action")
     idx = {n: i for i, n in enumerate(names)}
     fix = {n: F for n in names if n in donor and (F := clip_scale_fix(donor[n], worlds[n])) is not None}
+    # a mode clip the donor's file has no slot for (skeleton1 has no "cast"): carried in a spare slot, its state bound to it
+    slots = [an["Name"] for an in tree["Animations"]]
+    spare = [s for s in slots if s not in clips and s not in aliases and s not in length]
+    spare.sort(key=lambda s: not s.startswith("skill"))
+    host = {}
+    for clip in sorted({mm["clip"] for mm in m["modes"].values()} - set(slots)):
+        if not spare:
+            raise SystemExit("hd: the donor's animations have no slot for %s and no spare one" % clip)
+        host[spare.pop(0)] = clip
     for an in tree["Animations"]:
         slot = an["Name"]
-        src = slot if slot in clips else aliases.get(slot)
+        src = slot if slot in clips else host.get(slot) or aliases.get(slot)
         held = src not in clips
         c = np.load(clips["neutral" if held else src])
         L = length.get(slot) or length.get(src) or float(an["Duration"])
@@ -298,7 +307,8 @@ def cmd_hd(a):
     for st in sm["states"]:
         for mode, mm in m["modes"].items():
             if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
-                st["animationBindings"] = {k: [mm["clip"]] for k in st["animationBindings"]}
+                bound = next((h for h, c in host.items() if c == mm["clip"]), mm["clip"])
+                st["animationBindings"] = {k: [bound] for k in st["animationBindings"]}
     sm_path.write_text(json.dumps(sm, indent=1), encoding="utf-8")
 
     # unit scale: the torso entity carries the master's d2r_scale
