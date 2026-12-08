@@ -254,14 +254,22 @@ def _cross_section(V, r, a, Lm, f):
 MIN_LEN = 0.35     # a chain whose measured length is under this fraction of the donor's (scaled) is absent
 
 
-def measure_landmarks(V, rig, c, absent=()):
+def measure_landmarks(V, rig, c, absent=(), joints=None, props=()):
     """Per chain, its root (snapped to the middle of the mesh at the donor's place) and tip (the extremity of the mesh
     vertices nearest to the chain, found by k-means on the chain axes starting from the donor's, limbs on their own side
     of the mesh); `present` is false when the mesh has no such limb, and `reason` then says why. A chain of a role in
     `absent` (the spec's anatomy, e.g. ("wing",)) is dropped before the fit; a limb whose measured axis turns more than
     90 degrees from the donor's lies on another body part (a spider's palp running back over a beetle's shell) and
-    is dropped too, then the remaining chains are measured again without it."""
+    is dropped too, then the remaining chains are measured again without it.
+    `joints` ({chain id: [[x, y, z], ...] root to tip, mesh frame}) hand-fits chains: they are used as given (present,
+    no detection) and the others are measured around them. `props` ([{"chain": id, "box": [[x0, y0, z0], [x1, y1, z1]]}])
+    is held props (a sword): the vertices in the box are that chain's part and follow its end bone (`regions`)."""
     V = np.asarray(V, float)
+    joints = {k: np.asarray(v, float) for k, v in (joints or {}).items()}
+    bad = [k for k in joints if k not in {ch["id"] for ch in c["chains"]} or len(joints[k]) < 2]
+    if bad:
+        raise ValueError("joints: %s not a donor chain with at least 2 points (chains: %s)"
+                         % (", ".join(bad), ", ".join(ch["id"] for ch in c["chains"])))
     gm = _global_map(rig, c, V)
     H = float(V[:, 2].max() - V[:, 2].min())
     cx = float((c["center_x"] - gm["origin"][0]) * gm["scale"] + gm["target"][0])
@@ -270,12 +278,13 @@ def measure_landmarks(V, rig, c, absent=()):
     G0, GT = [_g(r_, gm) for r_, _ in fr], [_g(t_, gm) for _, t_ in fr]
     L0s = [float(np.linalg.norm(GT[i] - G0[i])) for i in range(len(chs))]
     drop = {j: "the spec says the monster has no %s" % ch["role"] for j, ch in enumerate(chs)
-            if ch["role"] in absent and ch["role"] != "axial"}
+            if ch["role"] in absent and ch["role"] != "axial" and ch["id"] not in joints}
+    fixed = {j: joints[ch["id"]] for j, ch in enumerate(chs) if ch["id"] in joints}
     while True:
-        R, T, count, fresh = _kmeans(V, chs, G0, GT, L0s, H, cx, drop)
+        R, T, count, fresh = _kmeans(V, chs, G0, GT, L0s, H, cx, drop, fixed)
         wrong = {}
         for j, ch in enumerate(chs):
-            if j in drop or not fresh[j] or ch["role"] == "axial":
+            if j in drop or j in fixed or not fresh[j] or ch["role"] == "axial":
                 continue
             cos = float((T[j] - R[j]) @ (GT[j] - G0[j])) / max(float(np.linalg.norm(T[j] - R[j])) * L0s[j], 1e-9)
             if cos < 0:
@@ -284,16 +293,28 @@ def measure_landmarks(V, rig, c, absent=()):
         if not wrong:
             break
         drop.update(wrong)
-    return _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, absent)
+    lm = _landmarks(V, rig, c, gm, H, cx, G0, GT, L0s, R, T, count, fresh, drop, absent)
+    for k, pts in joints.items():   # as given: no reason, no drop, the polyline kept for fit_joints
+        e = lm["chains"][k]
+        e.update(present=True, root=pts[0].tolist(), tip=pts[-1].tolist(), given=pts.tolist(),
+                 length=float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()))
+        e.pop("reason", None)
+        e.pop("dropped", None)
+    if props:
+        lm["props"] = [{"chain": q["chain"], "box": np.asarray(q["box"], float).tolist()} for q in props]
+    return lm
 
 
-def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
+def _kmeans(V, chs, G0, GT, L0s, H, cx, drop, fixed=None):
     """(roots, tips, vertex counts, fresh flags) of the chains not in `drop`, which take no vertices."""
     R = [mean_shift(G0[i], V, 0.12 * max(L0s[i], 0.1 * H)) for i in range(len(chs))]
     for i, ch in enumerate(chs):
         if ch["side"] == "C":   # a central root sits on the symmetry plane (the nearest blob may be one leg's)
             R[i][0] = cx
-    T = list(GT)
+    fixed = fixed or {}
+    for j, pts in fixed.items():   # a hand-fitted chain: its own root and tip, never moved
+        R[j] = pts[0].copy()
+    T = [fixed[j][-1].copy() if j in fixed else GT[j] for j in range(len(chs))]
     mask = [np.zeros(len(V), bool) if j in drop else np.ones(len(V), bool) if ch["side"] == "C"
             else (V[:, 0] - cx) * (1 if ch["side"] == "L" else -1) > 0 for j, ch in enumerate(chs)]
     count, fresh = [0] * len(chs), [j not in drop for j in range(len(chs))]
@@ -310,6 +331,9 @@ def _kmeans(V, chs, G0, GT, L0s, H, cx, drop):
                 continue
             A = V[own == j]
             count[j] = len(A)
+            if j in fixed:
+                fresh[j] = True
+                continue
             fresh[j] = False
             if len(A) and chs[j]["role"] == "axial":   # the trunk: only what lies close to its axis (not a tail's far end)
                 ax = T[j] - R[j]
@@ -416,6 +440,13 @@ def fit_joints(rig, c, lm, V, snap=None, moves=None):
         sc = Lm / L0
         frame[ch["id"]] = (R, sc)
         near = np.ones(len(V), bool) if ch["role"] == "axial" else _seg_dist(V, r, tp) < 0.25 * Lm
+        if "given" in info:   # hand-fitted: each member at its donor fraction along the given polyline, as given
+            pts = np.array(info["given"], float)
+            cum = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+            for k in mem:
+                f = min(max(float((G[k] - g0) @ d0) / L0, 0.0), 1.0) * cum[-1]
+                N[k] = [np.interp(f, cum, pts[:, x]) for x in range(3)]
+            continue
         for k in mem:
             rel = G[k] - g0
             f = float(rel @ d0) / L0
@@ -620,6 +651,21 @@ def regions(V, c, lm, joints):
         d = np.min([_seg_dist(V, np.array(joints[n]["head"]), np.array(joints[n]["tail"])) for n in ch["bones"]], axis=0)
         win = (d < 2 * rad) & (d < best)
         out[win], best[win] = ch["id"], d[win]
+    for q in lm.get("props", []):   # a held prop is its hand's part, however far from the limb
+        lo, hi = np.array(q["box"])
+        out[((V >= lo) & (V <= hi)).all(axis=1)] = q["chain"]
+    return out
+
+
+def prop_bones(c, lm, joints):
+    """[(vertex box, end bone)] per held prop: the chain's weighted member farthest from its root (the hand)."""
+    out = []
+    for q in lm.get("props", []):
+        ch = next(x for x in c["chains"] if x["id"] == q["chain"])
+        r = np.array(joints[ch["root"]]["head"])
+        end = max((n for n in ch["bones"] if c["bones"][n]["weighted"]),
+                  key=lambda n: np.linalg.norm(np.array(joints[n]["head"]) - r))
+        out.append((np.array(q["box"], float), end))
     return out
 
 

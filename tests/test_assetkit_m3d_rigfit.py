@@ -375,6 +375,25 @@ class BodyParts(unittest.TestCase):
         self.assertAlmostEqual(a["donor_length"], b["donor_length"], places=6)
         self.assertAlmostEqual(a["neck"][1], b["neck"][1], delta=0.02)
 
+    def test_hand_fitted_joints_and_a_prop(self):
+        # refine.json `joints` places a chain as given; `props` gives a box of vertices to that chain's hand
+        c = rigfit.classify(BIPED)
+        arm = [[-.25, 0, 1.5], [-.45, 0, 1.1], [-.6, -.05, .8]]
+        box = [[-.7, -.2, 0], [-.5, .2, .75]]
+        V = np.concatenate([MESH, capsule((-.6, -.05, .75), (-.6, -.05, .05), .03)])
+        lm = rigfit.measure_landmarks(V, BIPED, c, joints={"arm_R": arm}, props=[{"chain": "arm_R", "box": box}])
+        e = lm["chains"]["arm_R"]
+        self.assertTrue(e["present"])
+        self.assertEqual((e["root"], e["tip"]), (arm[0], arm[-1]))
+        j = rigfit.fit_joints(BIPED, c, lm, V)
+        self.assertLess(np.linalg.norm(np.array(j["R_Wrist"]["head"]) - arm[-1]), 0.12)
+        part = rigfit.regions(V, c, lm, j)
+        self.assertTrue((part[len(MESH):][V[len(MESH):, 2] < .7] == "arm_R").all())
+        (_, end), = rigfit.prop_bones(c, lm, j)
+        self.assertEqual(c["bones"][end]["chain"], "arm_R")
+        with self.assertRaises(ValueError):
+            rigfit.measure_landmarks(V, BIPED, c, joints={"arm_X": arm})
+
     def test_mouth_hinge_without_a_head_is_a_clear_error(self):
         lm = {"center_x": 0.0, "chains": {"axial_C": {"root": [0, 0, 0], "tip": [0, 0, 5.0]}}}
         with self.assertRaisesRegex(ValueError, "no mesh beyond the neck"):
