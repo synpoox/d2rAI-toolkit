@@ -85,6 +85,8 @@ capsule biped on the `megademon1` profile with keyed clips for every mode. It pr
 
 ## The runner
 
+An agent drives it with the [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill: brief in, the owner's concept approval as the one stop, shipped HD and Legacy unit out. Images come from `gen image` (`[monster3d.gen] image`: `codex`, the default, a separate Codex worker; `files`, owner-supplied pictures).
+
 `python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]` runs the phases in order (`spec`,
 `concept`, then the later ones) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
 result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate stops the run with
