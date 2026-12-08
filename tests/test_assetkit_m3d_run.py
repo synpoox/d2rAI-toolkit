@@ -117,6 +117,23 @@ class Spec(unittest.TestCase):
             with self.assertRaises(SystemExit):                # frame 8 of an 8-frame clip
                 run.build_spec(brief)
 
+    def test_monseq_file_is_a_spec_input(self):
+        with tempfile.TemporaryDirectory() as t:
+            brief = self._seq_project(t, "seq_x\tWL\t1\t\t\n")
+            self.assertIn(Path(t) / "files/data/global/excel/monseq.txt", run.load_spec(brief)[1])
+
+    def test_sequence_only_mode_error_and_missing_sequence(self):
+        with tempfile.TemporaryDirectory() as t:
+            brief = self._seq_project(t, "seq_x\tWL\t1\t\t\n")
+            (Path(t) / "files/data/global/monsters/zz/cof/zzwlhth.cof").unlink()
+            with self.assertRaises(SystemExit) as e:
+                run.build_spec(brief)
+            self.assertIn("monseq sequence", str(e.exception))
+            (Path(t) / "files/data/global/excel/monseq.txt").write_text("sequence\tmode\tframe\nseq_other\tA1\t1\n")
+            with self.assertRaises(SystemExit) as e:
+                run.build_spec(brief)
+            self.assertIn("seq_x", str(e.exception))
+
     def test_every_mode_token_has_a_slot(self):
         tokens = {"NU", "WL", "RN", "GH", "A1", "A2", "BL", "SC", "S1", "S2", "S3", "S4", "DT", "DD", "KB", "SQ"}
         self.assertEqual(tokens - set(run.CLIPS) - set(run.ALIAS_MODES), set())

@@ -99,20 +99,30 @@ def table_row(path: Path, row: str) -> dict:
     raise SystemExit("spec: no row %r in %s" % (row, path))
 
 
-def sequence_frames(row: dict, roots) -> dict:
-    """{mode: [frames]} the monster's Sk1mode..Sk8mode monseq sequences play (monseq.txt, first data folder holding it)."""
+def sequence_frames(row: dict, roots):
+    """({mode: [frames]}, monseq.txt or None) for the monster's Sk1mode..Sk8mode `seq_` names (first data folder holding
+    monseq.txt). A name the table does not hold is an error, never skipped."""
     names = {row.get("Sk%dmode" % i, "").strip().lower() for i in range(1, 9)} - {""}
+    names = {n for n in names if n.startswith("seq_")}
     f = next((Path(r) / "global/excel/monseq.txt" for r in roots if (Path(r) / "global/excel/monseq.txt").is_file()), None)
     out = {}
+    if not names:
+        return out, f
     if f is None:
-        return out
+        raise SystemExit("spec: sequences %s are used but no monseq.txt is in any data folder" % ",".join(sorted(names)))
     lines = f.read_text(encoding="latin-1").splitlines()
     head = lines[0].split("	")
+    found = set()
     for ln in lines[1:]:
         r = dict(zip(head, ln.split("	")))
-        if r.get("sequence", "").strip().lower() in names and r.get("frame", "").strip().isdigit():
-            out.setdefault(r["mode"].strip().upper(), []).append(int(r["frame"]))
-    return out
+        n = r.get("sequence", "").strip().lower()
+        if n in names:
+            found.add(n)
+            if r.get("frame", "").strip().isdigit():
+                out.setdefault(r["mode"].strip().upper(), []).append(int(r["frame"]))
+    if names - found:
+        raise SystemExit("spec: sequence %s is used in monstats but has no row in %s" % (",".join(sorted(names - found)), f))
+    return out, f
 
 
 def project_data(project: Path) -> Path:
@@ -148,18 +158,21 @@ def load_spec(brief: dict, extra_roots=()):
                          % ",".join(m for m in on if m not in CLIPS))
     if not on:
         raise SystemExit("spec: monstats2 row %s turns no mode on" % name)
-    seq = {m: fr for m, fr in sequence_frames(row, (data, *extra_roots)).items() if m not in ALIAS_MODES}
+    seq, seqfile = sequence_frames(row, (data, *extra_roots))
+    seq = {m: fr for m, fr in seq.items() if m not in ALIAS_MODES}
     if [m for m in seq if m not in CLIPS]:
         raise SystemExit("spec: monseq plays modes %s with no clip slot" % ",".join(m for m in seq if m not in CLIPS))
+    row2_on = set(on)
     on += [m for m in seq if m not in on]      # a sequence replays its mode's clip, so that mode is required
-    modes, files = {}, []
+    modes, files = {}, ([Path(seqfile)] if seqfile else [])
     for mode in CLIPS:
         if mode not in on:
             continue
         rel = Path("global/monsters") / token / "cof" / ("%s%s%s.cof" % (token, mode.lower(), wclass))
         f = next((r / rel for r in (data, *extra_roots) if (Path(r) / rel).is_file()), None)
         if f is None:
-            raise SystemExit("spec: mode %s is on in monstats2 but %s is in no data folder" % (mode, rel.as_posix()))
+            raise SystemExit("spec: mode %s is %s but %s is in no data folder"
+                             % (mode, "on in monstats2" if mode in row2_on else "played by a monseq sequence", rel.as_posix()))
         files.append(Path(f))
         c = classic.read_cof(Path(f).read_bytes())
         if seq.get(mode) and max(seq[mode]) >= c.frames:
