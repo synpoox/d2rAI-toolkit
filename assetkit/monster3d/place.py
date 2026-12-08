@@ -1,0 +1,183 @@
+"""Part placement: a re-generated part (head, hand, ...) made from a crop of a reference view lands in body space with no
+hand step (numpy; Pillow and scipy only to read a reference image, see ref_mask).
+
+  View.from_mask(mask, height, centre)       calibrate a reference view from its silhouette and the body height
+  side_sign(view, body_v)                    which way the side view looks (image right = +y or -y), by silhouette overlap
+  place_part(pv, crop, origin, side, front)  -> (placed verts, report): orientation, fit box, width
+
+Blender axes (meshmath): z up, the monster faces -y, feet at z = 0, +x is the viewer's right in the front view. Nothing is a
+pixel constant: a view's scale and feet row come from its silhouette (the body is `height` tall, feet at the silhouette's bottom),
+its trunk column from the silhouette at the trunk height (the same slice meshmath.normalise centres the body on). The part's
+orientation is the quarter turn about z whose silhouette best matches the crop's; its box is the crop's silhouette box mapped to
+world; its width is the front silhouette's over the part's height range.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+CELLS = 32          # resolution of the silhouette comparison
+MIN_IOU = 0.5       # a placed part whose silhouette overlaps its crop less than this is reported as not matching
+
+
+@dataclass
+class View:
+    """A reference view: `ppu` pixels per unit, `feet` the row of z = 0, `cx` the column of the trunk, which is world
+    `centre` (x for a front view, y for a side view). `sign` is +1 when image right is +axis, -1 when it is -axis."""
+    ppu: float
+    feet: float
+    cx: float
+    centre: float = 0.0
+    sign: int = 1
+
+    @classmethod
+    def from_mask(cls, mask, height, centre=0.0, trunk=0.62, sign=1) -> "View":
+        rows = np.nonzero(mask.any(1))[0]
+        feet, top = rows.max() + 1.0, float(rows.min())
+        ppu = (feet - top) / height
+        r = int(round(feet - trunk * height * ppu))
+        tol = max(1, int(0.005 * height * ppu))
+        cols = np.nonzero(mask[max(r - tol, 0):r + tol + 1].any(0))[0]
+        c = float(np.median(cols))
+        for _ in range(3):                                   # as meshmath.trunk_centre: a lone arm or tail does not pull it
+            near = cols[np.abs(cols - c) < 0.1 * height * ppu]
+            if len(near):
+                c = float(np.median(near))
+        return cls(float(ppu), float(feet), c, float(centre), int(sign))
+
+    def world(self, col, row):
+        """(horizontal world coordinate, z) of image points."""
+        return self.centre + self.sign * (np.asarray(col, float) - self.cx) / self.ppu, (self.feet - np.asarray(row, float)) / self.ppu
+
+    def pixel(self, h, z):
+        return self.cx + self.sign * (np.asarray(h, float) - self.centre) * self.ppu, self.feet - np.asarray(z, float) * self.ppu
+
+
+def ref_mask(path, thr=28.0):
+    """Silhouette of a reference image: its alpha when it has any, else the colour distance to the corner colour over `thr`;
+    the largest component, holes filled."""
+    from PIL import Image
+    from scipy import ndimage
+    im = Image.open(path)
+    if im.mode in ("RGBA", "LA") and np.asarray(im.getchannel("A")).min() < 250:
+        m = np.asarray(im.getchannel("A")) > 128
+    else:
+        a = np.asarray(im.convert("RGB")).astype(float)
+        bg = np.median(np.concatenate([a[:8, :8].reshape(-1, 3), a[:8, -8:].reshape(-1, 3)]), 0)
+        m = np.linalg.norm(a - bg, axis=2) > thr
+    lab, n = ndimage.label(m)
+    if n:
+        m = lab == (np.argmax(ndimage.sum(m, lab, range(1, n + 1))) + 1)
+    return ndimage.binary_fill_holes(m)
+
+
+def _occupancy(h, v, h0, h1, v0, v1, n=CELLS):
+    """n x n grid (rows from the top: v1 down to v0) of cells holding at least one point, over the box."""
+    ok = (h >= h0) & (h <= h1) & (v >= v0) & (v <= v1)
+    c = np.minimum(((h[ok] - h0) / max(h1 - h0, 1e-12) * n).astype(int), n - 1)
+    r = np.minimum(((v1 - v[ok]) / max(v1 - v0, 1e-12) * n).astype(int), n - 1)
+    g = np.zeros((n, n), bool)
+    g[r, c] = True
+    return g
+
+
+def _mask_cells(mask, n=CELLS):
+    """The mask cropped to its own box, as an n x n grid of cells holding any mask pixel."""
+    ys, xs = np.nonzero(mask)
+    m = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    ri = np.linspace(0, m.shape[0], n + 1).astype(int)
+    ci = np.linspace(0, m.shape[1], n + 1).astype(int)
+    return np.array([[m[ri[i]:max(ri[i + 1], ri[i] + 1), ci[j]:max(ci[j + 1], ci[j] + 1)].any() for j in range(n)]
+                     for i in range(n)])
+
+
+def _iou(a, b):
+    return float((a & b).sum() / max((a | b).sum(), 1))
+
+
+def side_sign(mask, height, body_v, centre=0.0):
+    """The side view's View: whether image right is +y or -y is the sign whose body projection overlaps the silhouette more."""
+    best = None
+    for s in (1, -1):
+        view = View.from_mask(mask, height, centre, sign=s)
+        col, row = view.pixel(body_v[:, 1], body_v[:, 2])
+        n = 32
+        g = _occupancy(col, -row, 0, mask.shape[1], -mask.shape[0], 0, n)
+        ri = np.linspace(0, mask.shape[0], n + 1).astype(int)
+        ci = np.linspace(0, mask.shape[1], n + 1).astype(int)
+        m = np.array([[mask[ri[i]:ri[i + 1], ci[j]:ci[j + 1]].any() for j in range(n)] for i in range(n)])
+        iou = _iou(g, m)
+        if best is None or iou > best[0]:
+            best = (iou, view)
+    return best[1]
+
+
+def _run(row_mask, c):
+    """(first, last) column of the run of True that holds, or lies nearest to, column c."""
+    cols = np.nonzero(row_mask)[0]
+    if not len(cols):
+        return None
+    i = int(np.argmin(np.abs(cols - c)))
+    lo = hi = i
+    while lo > 0 and cols[lo - 1] == cols[lo] - 1:
+        lo -= 1
+    while hi + 1 < len(cols) and cols[hi + 1] == cols[hi] + 1:
+        hi += 1
+    return cols[lo], cols[hi]
+
+
+def _rotz(v, k):
+    c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][k % 4]
+    return v @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]], float)
+
+
+def place_part(pv, crop, origin, side, front=None, front_mask=None):
+    """Place the part vertices `pv` (Blender axes, any scale, z up, any quarter turn) in body space.
+
+    crop: bool mask of the part's silhouette in its crop (the crop's alpha); origin: (x0, y0) pixel of the crop's corner in the
+    reference image `side` looks at. The part's quarter turn about z is the one whose side silhouette best matches the crop's;
+    its silhouette box is mapped onto the crop's box in world (y and z from `side`); its width (x) is scaled so that it equals
+    the `front` view's silhouette (`front_mask`) across the middle of its height range, centred on the front view's trunk, or
+    (no front view) the mean of the y and z scales. Returns (verts, report)."""
+    ys, xs = np.nonzero(crop)
+    if not len(ys):
+        raise ValueError("place_part: the crop has no silhouette")
+    x0, y0 = origin
+    c0, c1, r0, r1 = xs.min() + x0, xs.max() + 1 + x0, ys.min() + y0, ys.max() + 1 + y0
+    target = _mask_cells(crop)
+    best = None
+    for k in range(4):
+        q = _rotz(pv, k)
+        u = side.sign * q[:, 1]
+        iou = _iou(_occupancy(u, q[:, 2], u.min(), u.max(), q[:, 2].min(), q[:, 2].max()), target)
+        if best is None or iou > best[0]:
+            best = (iou, k, q)
+    iou, k, q = best
+    u, z = side.sign * q[:, 1], q[:, 2]
+    col = c0 + (u - u.min()) / (u.max() - u.min()) * (c1 - c0)           # the part's silhouette box onto the crop's, in pixels
+    row = r1 - (z - z.min()) / (z.max() - z.min()) * (r1 - r0)
+    out = np.empty_like(q)
+    out[:, 1], out[:, 2] = side.world(col, row)
+    sy, sz = (c1 - c0) / side.ppu / (u.max() - u.min()), (r1 - r0) / side.ppu / (z.max() - z.min())
+    kx = (sy + sz) / 2
+    cx = 0.0 if front is None else front.centre
+    out[:, 0] = cx + (q[:, 0] - (q[:, 0].max() + q[:, 0].min()) / 2) * kx
+    if front is not None and front_mask is not None:
+        ratios = []
+        zlo, zhi = out[:, 2].min(), out[:, 2].max()
+        h = (zhi - zlo) / 18
+        for zz in np.linspace(zlo + 0.2 * (zhi - zlo), zhi - 0.2 * (zhi - zlo), 9):
+            sel = out[np.abs(out[:, 2] - zz) < h, 0]
+            r = int(round(front.feet - zz * front.ppu))
+            run = _run(front_mask[r], front.cx) if 0 <= r < front_mask.shape[0] else None
+            w = np.percentile(sel, 99) - np.percentile(sel, 1) if len(sel) > 20 else 0
+            if run and w > 0:
+                ratios.append((run[1] - run[0] + 1) / front.ppu / w)
+        if ratios:
+            kw = float(np.median(ratios))
+            out[:, 0] = cx + (out[:, 0] - cx) * kw
+            kx *= kw
+    rep = dict(turn=int(k) * 90, iou=iou, ok=bool(iou >= MIN_IOU), scale_y=float(sy), scale_z=float(sz), scale_x=float(kx),
+               box_px=[int(c0), int(r0), int(c1), int(r1)])
+    return out, rep
