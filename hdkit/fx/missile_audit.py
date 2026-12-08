@@ -10,6 +10,9 @@ missiles.txt `Skill`, inherited down explosion / sub-missile chains), then repor
   filtered-out     error  the definition draws, but every drawing entity is skill-filtered away for a skill that fires it
   hd-null          warn   legacy art, the key maps to `null` (info `null-in-base` when the base game does the same for this art)
   hd-empty         warn   the definition has no drawing entity (info `empty-in-base` when a base-game missile with art uses it)
+  chained-attack-filter warn  no skill names the missile (another missile makes it) and its definition has a layer
+                           filtered on skill 0 (Attack): seen in game to hide the whole definition (ZharNovaOrbHitMissile);
+                           info `chained-attack-filter-in-base` when the base game does the same
   skill-layer-missing warn  a firing skill gets only the unfiltered layers while the skill it was cloned from has its own:
                            the clone was never added to the filter (PR 1405 pattern). A clone is a mod skill (not in the
                            base game) with the template's srv/clt st/do functions and a name built on it; when a base
@@ -60,13 +63,17 @@ class Index:
     def __init__(self, tables: C.Tables):
         self.t = tables
         self.skills: dict[str, set] = {}
+        self.direct: set = set()        # missiles a skill column or the missile's own Skill names
+        self.attack = (tables.row("skills", "#0") or {}).get("skill") or "Attack"   # skill 0: a source skill of none
         for s in tables.rows("skills"):
             for c, v in s.items():
                 if v and SKILL_MISSILE.fullmatch(c):
                     self.skills.setdefault(v.lower(), set()).add(s["skill"])
+                    self.direct.add(v.lower())
         for m in tables.rows("missiles"):
             if m.get("skill"):
                 self.skills.setdefault(m["missile"].lower(), set()).add(m["skill"])
+                self.direct.add(m["missile"].lower())
         for m in tables.rows("missiles"):          # children are drawn for their parent's source skill
             self._inherit(m["missile"], set(self.skills.get(m["missile"].lower(), ())), set())
 
@@ -116,8 +123,10 @@ class Base:
         self.art_models: set = set()
         self.null_cels: set = set()
         self.keyless_cels: set = set()
+        self.chained_models: set = set()    # models the base game gives a missile no skill names directly
         if fs is None or not tables.has("missiles"):
             return
+        direct = Index(tables).direct if tables.has("skills") else None
         for r in tables.rows("missiles"):
             if not has_art(r):
                 continue
@@ -131,6 +140,8 @@ class Base:
                 self.art_models.add(me.model.lower())
                 if me.path and drawing(me.bindings):
                     self.by_cel.setdefault(cel, me.model)
+                if direct is not None and r["missile"].lower() not in direct:
+                    self.chained_models.add(me.model.lower())
 
 
 def _norm(name: str) -> str:
@@ -216,6 +227,15 @@ def audit(fs, tables: C.Tables, names: list, base: Base, index: Index) -> list[d
                             "%r draws only the unfiltered layers of %s; %r (same do-functions) has its own: %s" % (
                                 k, me.model, tpl, ", ".join(b.entity for b in draw if b.source_skill.lower() == tpl.lower())),
                             skill=k, template=tpl)
+            if name.lower() not in index.direct and any(b.source_skill.lower() == index.attack.lower() for b in draw):
+                if me.model.lower() in base.chained_models:
+                    add("chained-attack-filter-in-base", "info", "%s has a %r layer; the base game also uses it for a "
+                        "missile no skill names" % (me.model, index.attack))
+                else:
+                    add("chained-attack-filter", "warn",
+                        "no skill names this missile (another missile makes it) and %s has a layer filtered on %r (skill 0): "
+                        "proven to hide ZharNovaOrbHitMissile in game (d2rAI-toolkit#467)" % (me.model, index.attack),
+                        attack=index.attack)
         rec["status"] = max((f["severity"] for f in rec["findings"]), key=["info", "warn", "error"].index, default="ok")
     return out
 
@@ -248,6 +268,22 @@ def add_filtered_copies(defn: dict, template: str, skill: str) -> dict:
     return d
 
 
+def without_filters(defn: dict, name: str) -> dict:
+    """`defn` renamed, with only its default layers (no skill filter, or an empty one) and no filter left: what a
+    chained missile should draw whatever source skill it gets."""
+    d = copy.deepcopy(defn)
+    d["name"] = name
+    keep = []
+    for e in d.get("entities", []):
+        f = C._comps(e).get("UnitSourceSkillFilterComponent")
+        if f and f.get("sourceSkill"):
+            continue
+        e["components"] = [c for c in e.get("components", []) if c.get("type") != "UnitSourceSkillFilterComponent"]
+        keep.append(e)
+    d["entities"] = keep
+    return d
+
+
 def write_fixes(fs, recs: list, out: Path) -> list[str]:
     written, keys, defs = [], {}, {}
     for r in recs:
@@ -256,6 +292,10 @@ def write_fixes(fs, recs: list, out: Path) -> list[str]:
                 keys[r["key"]] = f["stand_in"]
                 if r["missile"] != r["key"]:
                     keys[r["missile"]] = f["stand_in"]
+            elif f["code"] == "chained-attack-filter":
+                p = "hd/missiles/%s_chained.json" % r["model"]
+                defs.setdefault(p, without_filters(json.loads(fs.read(r["path"])), r["model"] + "_chained"))
+                keys[r["key"]] = keys[r["missile"]] = r["model"] + "_chained"
             elif f["code"] == "skill-layer-missing":
                 p = r["path"]
                 d = defs.get(p) or json.loads(fs.read(p))

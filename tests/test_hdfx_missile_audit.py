@@ -36,12 +36,18 @@ MOD = {
     "hd/missiles/tail.json": unit("tail"),
     "hd/missiles/boom.json": unit("boom", ent("e_gen", "p/gen.particles"), ent("e_arma", "p/arma.particles", "Armageddon")),
     "hd/missiles/skilled.json": unit("skilled", ent("e_only", "p/only.particles", "Fire Wall")),
+    "hd/missiles/enova.json": unit("enova", ent("e_nova", "p/nova.particles", ""), ent("e_sm", "p/sm.particles", "Attack"),
+                                   ent("e_other", "p/o.particles", "Nova")),
+    "hd/missiles/enova2.json": unit("enova2", ent("e_nova", "p/nova.particles", ""), ent("e_sm", "p/sm.particles", "Attack")),
 }
+MOD["hd/missiles/missiles.json"].update({"ringhit": "enova", "basering": "enova2"})
 BASE = {
     "hd/missiles/missiles.json": {"basebolt": "bolt", "basetail": "tail", "basenull": "null"},
     "hd/missiles/bolt.json": MOD["hd/missiles/bolt.json"],
     "hd/missiles/tail.json": MOD["hd/missiles/tail.json"],
+    "hd/missiles/enova2.json": MOD["hd/missiles/enova2.json"],
 }
+BASE["hd/missiles/missiles.json"].update({"baseringhit": "enova2"})
 MISSILES = ("Missile\tCelFile\tSkill\tExplosionMissile\n"
             "Bolt\tbolt\t\t\n"
             "MissingBolt\tbolt\t\t\n"      # no key at all; the base draws `bolt` art with model bolt
@@ -53,7 +59,11 @@ MISSILES = ("Missile\tCelFile\tSkill\tExplosionMissile\n"
             "Boom\tboom\t\t\n"
             "Skilled\tskilled\t\t\n"
             "Ctrl\tnull\t\t\n"             # no art: intentional
-            "OldPiece\toldart\t\t\n")      # no key, as in the base game for this art
+            "OldPiece\toldart\t\t\n"       # no key, as in the base game for this art
+            "Orb\tnull\t\tRingHit\n"       # no art; its explosion is the ring
+            "RingHit\tenova\t\t\n"         # chained: no skill names it, its definition has an Attack layer
+            "Rock2\tnull\t\tBaseRing\n"
+            "BaseRing\tenova2\t\t\n")      # chained too, as the base game does for this model
 SKILLS = ("skill\tsrvdofunc\tcltdofunc\tsrvstfunc\tcltstfunc\tsrvmissilea\tcltmissileb\n"
           "Armageddon\t124\t\t\t\tRock\t\n"
           "MyArmageddon\t124\t\t\t\tRock\t\n"
@@ -62,7 +72,8 @@ SKILLS = ("skill\tsrvdofunc\tcltdofunc\tsrvstfunc\tcltstfunc\tsrvmissilea\tcltmi
           "BossMeteor\t124\t\t\t\tRock\t\n"    # named after Meteor (unfiltered), not Armageddon
           "Barrage\t8\t17\t\t\t\tSkilled\n")
 MONSTATS = "Id\tSkill1\tSkill2\tMissA1\nZed\tMyArmageddon\t\tBolt\n"
-BASE_MISSILES = "Missile\tCelFile\nBaseBolt\tbolt\nBaseTail\ttail\nBaseNull\tnullart\nBasePiece\toldart\n"
+BASE_MISSILES = ("Missile\tCelFile\tExplosionMissile\nBaseBolt\tbolt\t\nBaseTail\ttail\t\nBaseNull\tnullart\t\n"
+                 "BasePiece\toldart\t\nBaseOrb\tnull\tBaseRingHit\nBaseRingHit\tenova2\t\n")
 BASE_SKILLS = "skill\tsrvdofunc\nArmageddon\t124\nOther\t9\nMeteor\t124\n"
 
 
@@ -112,6 +123,9 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.codes("Skilled"), ["filtered-out"])
         self.assertEqual(self.recs["Ctrl"]["status"], "intentional")
         self.assertEqual(self.codes("OldPiece"), ["no-key-in-base"])
+        self.assertEqual(self.codes("RingHit"), ["chained-attack-filter"])
+        self.assertEqual(self.codes("BaseRing"), ["chained-attack-filter-in-base"])
+        self.assertEqual(self.recs["Bolt"]["findings"], [])     # skill-named: never chained
 
     def test_skill_layer_missing_only_for_clone(self):
         # Boom is Rock's explosion: it inherits Rock's firing skills; only the clone with Armageddon's do-functions is flagged
@@ -135,7 +149,12 @@ class Audit(unittest.TestCase):
         self.assertEqual(C._comps(copy_)["VfxDefinitionComponent"]["filename"], "p/arma.particles")
         self.assertEqual(len({e["id"] for e in d["entities"]}), 3)
         keys = json.loads((self.out / "fixes/hd/missiles/missiles.json.additions.json").read_text())
-        self.assertEqual(keys, {"missingbolt": "bolt", "MissingBolt": "bolt", "nullorb": "bolt", "NullOrb": "bolt"})
+        self.assertEqual(keys, {"missingbolt": "bolt", "MissingBolt": "bolt", "nullorb": "bolt", "NullOrb": "bolt",
+                                "ringhit": "enova_chained", "RingHit": "enova_chained"})
+        d = json.loads((self.out / "fixes/hd/missiles/enova_chained.json").read_text())
+        self.assertEqual(d["name"], "enova_chained")
+        self.assertEqual([e["name"] for e in d["entities"]], ["e_nova"])     # only the default layer, filter gone
+        self.assertNotIn("UnitSourceSkillFilterComponent", C._comps(d["entities"][0]))
 
     def test_cli(self):
         rc = A.main(["--root", "mod=%s" % (self.root / "mod"), "--tables", str(self.root / "mod/global/excel"),
