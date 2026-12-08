@@ -46,6 +46,8 @@ Everything lives in **`hdkit/fx/`** (a package next to `hdkit/view`). No project
 | `fx/sceneunits.py` | r3-aura2 | more units in the viewer's scene (scene-units JSON: unit, `at` sub-tiles or `pos`, yaw, mode/clip, timing), the clip of a unit mode from its state machine (`mode_clip`), units read from a capture's model draws (`from_capture`) |
 | `fx/wallcast.py` | r4-firewall | Fire Wall's missiles as the game lays them (srvdofunc 24: two makers from the target, one fire per sub-tile they enter, one on the target; `layout`, `children`, `range_of` for a Range formula like the mod's `7+2*lvl`); `cast()` calls it |
 | `fx/firemakers.py` | r4-firemakers | Open-ground Molten Boulder trail, Blaze movement trail and Immolation Arrow impact disc. The cast driver resolves server sub-missiles from the tables and reuses the Fire Wall driver for stationary fires. |
+| `fx/missile_audit.py` | missile-audit | which missiles draw in legacy but not, or only in part, in HD: missing or null keys, missing or empty definitions, skill filters that drop a firing skill, clone skills with no layers of their own; can propose fixes for review (`python -m hdkit.fx.missile_audit --help`) |
+| `testing/missile_sweep.py` | missile-audit | the live layer: fires each missile in a test slot (test-only plugin `testing/plugins/missile-sweep`) and compares HD with legacy frames per owner; `missile_audit --live` merges it. Both layers: [missile-audit.md](missile-audit.md) |
 
 Tests: `tests/test_hdfx_<module>.py`, unittest, no game files needed (synthetic files or a fixture folder that is
 skipped when absent). Game files: the `HDKIT_VIEW_ROOTS` roots (`name=folder`, os.pathsep separated) or `--root casc`.

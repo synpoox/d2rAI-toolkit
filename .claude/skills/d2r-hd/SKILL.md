@@ -14,6 +14,7 @@ description: Use for D2R HD effects, models, classic-to-HD maps and automap, spr
 | Convert a map or check automap cells | [HD maps](../../../knowledge/hd-maps.md). Keep the experimental automap void pass out of releases. |
 | Use classic monster art in HD | [HD monsters](../../../knowledge/hd-monsters.md) and the [sprite-to-3D workflow](../../../docs/monster-sprite-to-3d.md) |
 | Import a model or write textures and model index entries | [HD graphics](../../../knowledge/hd-graphics.md#new-models-and-textures-at-new-paths) |
+| Find missiles that draw in classic but not in HD | [Missile audit](../../../docs/missile-audit.md): the offline audit for data causes, then the slot sweep for engine-side misses |
 | Render, compare or diagnose an art mismatch | [HD viewer](../../../knowledge/hd-viewer.md). Read the calibration limits for the property you are judging. |
 
 3. Build the change in the mod, then inspect matching offline renders with the same camera, pose and scene. Use classic art as the reference for conversions. Report observed differences and unverified properties. Configure the viewer to recognize the project's slot locks and respect every GPU-gate refusal.
