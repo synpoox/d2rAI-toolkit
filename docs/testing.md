@@ -593,6 +593,12 @@ Run checks on Hell, where monsters live long enough to show a skill.
 
 The level-99 edit command was documented before it had been run on a real save.
 
+### The get-hit (GH) check character
+
+Level-99 characters one-shot monsters, so a stock monster never plays its get-hit animation. For a GH check use `testgh`: a level 99 Barbarian with no items, 30 strength, no skill points, 5000 life, Hell open. Its unarmed hit does 0-2 damage, so a Hell monster takes many hits. It exists in slots 10 and 11 (`D2RToolsTest-Slot<N>`). Make it in another slot, game closed, from a retail (`0x69`) save of a Barbarian (the `0x44520005` test characters are not listed by D2R 3.4 with loader 1.4.0):
+`python -c "import sys; sys.path.insert(0,'testing'); import save_edit; save_edit.clone_character(r'<cartos.d2s>', 'testgh', bare=True)"`, then `python -m modkit save-set <testgh.d2s> statpts=0 hitpoints=5000 maxhp=5000`.
+Play it with debug mode on but **turn the saved cheats off first**: `cheat easykill 0`, `cheat nogethit 0`, `cheat mongod 0`, `cheat god 0` (they persist between sessions; `easykill` kills every monster the first hit that does damage). Spawn with `cheat mspawn <monster id>,1` and hit it with shift-click. The combat log panel (Combat Log, top bar; Copy to Clipboard) shows the damage and the monster's hit points.
+
 ## Evidence levels
 
 What a result proves, from weakest to strongest. Say which level you reached.
