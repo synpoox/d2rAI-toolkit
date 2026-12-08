@@ -1,4 +1,4 @@
-// missile-sweep: TEST-ONLY plugin for testing/missile_sweep.py (the live layer of hdkit.fx.missile_audit). Never ship it.
+// missile-sweep: TEST-ONLY plugin for testing/missile_sweep.py (the live layer of assetkit.fx.missile_audit). Never ship it.
 //
 //   msweep <missile row> [player|monster] [skill id] [flags]
 //

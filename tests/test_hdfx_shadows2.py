@@ -6,14 +6,14 @@ import unittest
 from pathlib import Path
 
 try:
-    import numpy, PIL, scipy  # noqa: E401,F401  (hdkit's own dependencies: pip install -r hdkit/requirements.txt)
+    import numpy, PIL, scipy  # noqa: E401,F401  (assetkit's own dependencies: pip install -r assetkit/requirements.txt)
 except ImportError as _e:
-    raise unittest.SkipTest("hdkit needs numpy, Pillow and scipy (hdkit/requirements.txt): %s" % _e)
+    raise unittest.SkipTest("assetkit needs numpy, Pillow and scipy (assetkit/requirements.txt): %s" % _e)
 import numpy as np
 
 TOOLS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TOOLS))
-from hdkit.view import shadow  # noqa: E402
+from assetkit.view import shadow  # noqa: E402
 
 
 class _R:
@@ -151,7 +151,7 @@ class TestSpot(unittest.TestCase):
         self.assertAlmostEqual(u[63], 0.0005, places=7)
 
     def test_game_points_keep_spot(self):
-        from hdkit.view import gpu
+        from assetkit.view import gpu
         g = {"points": [{"pos": (0, 1, 0), "radius": 5, "color": [1, 1, 1], "spot": {"dir": [0, -1, 0], "cone": 0.9}}]}
         self.assertEqual(gpu.game_points(g)[0]["spot"]["cone"], 0.9)
 
@@ -187,7 +187,7 @@ class TestCube(unittest.TestCase):
 class TestShaders(unittest.TestCase):
     def test_stubs_and_hooks(self):
         for name in ("shaders.wgsl", "fx.wgsl"):
-            src = (TOOLS / "hdkit" / "view" / name).read_text("utf-8")
+            src = (TOOLS / "assetkit" / "view" / name).read_text("utf-8")
             stub = shadow.STUB_RE.search(src).group(0)
             self.assertIn("fn shd_local(", stub)                  # the browser page: a plain point light
             self.assertIn("shd_local(", src[src.index("@shadow-stub-end"):])
@@ -209,7 +209,7 @@ def _gpu_free():
 class TestGpu(unittest.TestCase):
     def test_pipelines_build(self):
         # the patched receivers, the casters (slices, spot maps, cube) and the ground pass compile and bind
-        from hdkit.view import gpu
+        from assetkit.view import gpu
         R = gpu.Renderer()
         sm = R.shadow
         sm._alloc(64, 32, 16)
@@ -217,8 +217,8 @@ class TestGpu(unittest.TestCase):
         sm._cube_pipe()
         dev = R.device
         dev.create_shader_module(code=shadow.RECEIVER_WGSL + shadow.GROUND_WGSL)
-        dev.create_shader_module(code=shadow.patch((TOOLS / "hdkit" / "view" / "shaders.wgsl").read_text("utf-8")))
-        from hdkit.fx import render as fr
+        dev.create_shader_module(code=shadow.patch((TOOLS / "assetkit" / "view" / "shaders.wgsl").read_text("utf-8")))
+        from assetkit.fx import render as fr
         sm._fx_pipe(fr.FxRenderer(R, None))                 # the effect casters (vs_fx wrapped for the depth clamp)
 
 

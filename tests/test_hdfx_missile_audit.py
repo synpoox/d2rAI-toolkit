@@ -6,14 +6,14 @@ import unittest
 from pathlib import Path
 
 try:
-    import numpy  # noqa: F401  (hdkit's own dependency: pip install -r hdkit/requirements.txt)
+    import numpy  # noqa: F401  (assetkit's own dependency: pip install -r assetkit/requirements.txt)
 except ImportError as _e:
-    raise unittest.SkipTest("hdkit needs numpy (hdkit/requirements.txt): %s" % _e)
+    raise unittest.SkipTest("assetkit needs numpy (assetkit/requirements.txt): %s" % _e)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hdkit.fx import context as C  # noqa: E402
-from hdkit.fx import missile_audit as A  # noqa: E402
-from hdkit.view import vfs  # noqa: E402
+from assetkit.fx import context as C  # noqa: E402
+from assetkit.fx import missile_audit as A  # noqa: E402
+from assetkit.view import vfs  # noqa: E402
 
 
 def ent(name, file, skill=None):

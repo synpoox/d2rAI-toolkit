@@ -3,13 +3,13 @@ import os
 import unittest
 
 try:
-    import numpy, PIL, scipy  # noqa: E401,F401  (hdkit's own dependencies: pip install -r hdkit/requirements.txt)
+    import numpy, PIL, scipy  # noqa: E401,F401  (assetkit's own dependencies: pip install -r assetkit/requirements.txt)
 except ImportError as _e:
-    raise unittest.SkipTest("hdkit needs numpy, Pillow and scipy (hdkit/requirements.txt): %s" % _e)
+    raise unittest.SkipTest("assetkit needs numpy, Pillow and scipy (assetkit/requirements.txt): %s" % _e)
 import numpy as np
 
-from hdkit.fx import render
-from hdkit.view import camera, gpu
+from assetkit.fx import render
+from assetkit.view import camera, gpu
 
 
 @unittest.skipUnless(os.environ.get("HDFX_GPU_TESTS") == "1", "GPU test: set HDFX_GPU_TESTS=1")

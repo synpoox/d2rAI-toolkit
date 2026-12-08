@@ -51,7 +51,7 @@ The [knowledge base](../knowledge/README.md) is the reference for the engine and
 | Planning a new game system (data vs plugin, hooks, state, UI) | [new-game-systems.md](../knowledge/new-game-systems.md) |
 | Tables (`.txt`) | [tables.md](../knowledge/tables.md) |
 | Strings | [strings.md](../knowledge/strings.md) |
-| HDKit offline tools and agent setup | [hdkit.md](hdkit.md) |
+| assetkit offline tools and agent setup | [assetkit.md](assetkit.md) |
 | HD art, sprites, animations | [hd-graphics.md](../knowledge/hd-graphics.md) |
 | HD UI layouts | [ui-layouts.md](../knowledge/ui-layouts.md) |
 | Saves | [saves.md](../knowledge/saves.md) |

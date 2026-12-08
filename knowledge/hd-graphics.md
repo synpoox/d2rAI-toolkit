@@ -5,7 +5,7 @@ files are needed even in HD. A mod overrides any file by shipping the same path 
 
 Classic art carried into HD has its own pages: maps and the minimap in [hd-maps.md](hd-maps.md), monsters (sprite cards,
 facing, 3D models) in [hd-monsters.md](hd-monsters.md), the offline viewer, its calibration and the in-game sign-off in
-[hd-viewer.md](hd-viewer.md). The tools are the `hdkit/` package; the skill is `.claude/skills/d2r-hd`.
+[hd-viewer.md](hd-viewer.md). The tools are the `assetkit/` package; the skill is `.claude/skills/d2r-hd`.
 
 ## `.sprite` (SpA1) format
 
@@ -208,7 +208,7 @@ Other rules for new units:
 - D2RLoader's ResourceService can serve plugin files at new paths too (limits: 256 MiB per plugin load, 64 MiB per
   file), but models still need the index entry. Plain mod-folder files are simpler.
 - `model_lod_desc.bin` stores bounds and mesh counts, **no vertex or index counts**, so a new mesh needs no padding to a
-  donor's counts. An entry with records of its own can hold any number of LODs and meshes (`hdkit/formats/model_lod_desc.py`
+  donor's counts. An entry with records of its own can hold any number of LODs and meshes (`assetkit/formats/model_lod_desc.py`
   `add_own`). A donor file is still useful as a template for the Granny type tree and the material.
 - **Mesh limits**: 65,535 vertices per mesh with 16-bit indices (read unsigned; packing them signed caps a writer at
   32,767); 32-bit indices above that (stock meshes reach 353,038 vertices). Prop models of 23,314 vertices and 27,739
@@ -220,7 +220,7 @@ Other rules for new units:
   and ORM maps, 0x3F BC4 masks, 0x1F RGBA8. Normal maps and ORM have traps: rules E3 and E5 below.
 - **Outside models** (glTF/GLB or OBJ, e.g. a CC0 model): normalise to Y up and a height in cells, decimate for the LODs,
   write `.model` x N, albedo / normal / ORM `.texture`, and a `model_lod_desc.bin` entry; keep a licence record per asset.
-  A CC0 statue drew in game with the scene's lights and shadows this way. `hdkit/formats/` holds the readers and writers
+  A CC0 statue drew in game with the scene's lights and shadows this way. `assetkit/formats/` holds the readers and writers
   (`d2r_model` for Granny GR2 `.model` / `.skeleton` / `.animations` with BitKnit2, `hd_gltf` for `.model` <-> `.glb`,
   `d2r_texture`, `model_lod_desc`, `dcc`).
 - **A monster model built by hand against its classic sprite**: the worked method is

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Live missile HD sweep: fire every missile in a running test slot and report each one legacy draws and HD does not.
 
-The live layer of hdkit.fx.missile_audit (its static checks cannot see an engine path that drops a visual). For each
+The live layer of assetkit.fx.missile_audit (its static checks cannot see an engine path that drops a visual). For each
 missile row in scope (default: every row with legacy art, missile_audit.has_art) and each owner (the player, and a
 monster: owner-dependent engine paths exist), the test-only plugin testing/plugins/missile-sweep creates the missile
 next to the player (`msweep <row> <owner> <skill>`), flying screen-right. Two passes, all HD then all legacy (key g once
@@ -24,8 +24,8 @@ Set the slot up first (a locked slot 2+ with the plugin installed, in a game out
          [--owners player,monster] [--save-frames]
 
 Writes <out>/missile_sweep.json; the state is kept in <out>/missile_sweep.state.json after every trial, so a rerun with
-the same --out resumes (a trial the game crashed on is recorded as such and skipped). `python -m hdkit.fx.missile_audit ... --live <out>/missile_sweep.json` merges it.
-Needs numpy (the detector, and hdkit for the scope). Both layers: docs/missile-audit.md.
+the same --out resumes (a trial the game crashed on is recorded as such and skipped). `python -m assetkit.fx.missile_audit ... --live <out>/missile_sweep.json` merges it.
+Needs numpy (the detector, and assetkit for the scope). Both layers: docs/missile-audit.md.
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ PLAYER = (0.45, 0.30, 0.545, 0.53)  # the player and the test character's animat
 
 
 # ---------------------------------------------------------------- frame maths (pure, tested without a game)
-# numpy: already needed by the scope (hdkit); per-pixel maths in pure Python is too slow for ~12 frames a trial
+# numpy: already needed by the scope (assetkit); per-pixel maths in pure Python is too slow for ~12 frames a trial
 
 def grid(img, roi=ROI):
     """The region of a frame as an int16 (h, w, 3) array, cropped to whole blocks."""
@@ -185,8 +185,8 @@ def scope(tables_dir: str, names: list[str] | None = None, rows: list[int] | Non
     """[{row, missile, skill}] of the rows to fire: every row with legacy art, or the named ones. `skill` is the
     skills.txt row of the first skill that fires it (0: none), so skill-filtered HD layers apply as in play."""
     sys.path.insert(0, os.path.dirname(HERE))
-    from hdkit.fx import context as C
-    from hdkit.fx import missile_audit as ma
+    from assetkit.fx import context as C
+    from assetkit.fx import missile_audit as ma
     t = C.Tables.from_dir(tables_dir)
     index = ma.Index(t)
     skill_rows = {s["skill"].lower(): i for i, s in enumerate(t.rows("skills"))}
