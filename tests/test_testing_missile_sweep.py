@@ -37,6 +37,12 @@ def trial(drawn, created=True, seen=True, dirty=False):
 
 
 class Frames(unittest.TestCase):
+    def setUp(self):
+        try:
+            import numpy  # noqa: F401  (the detector's, as hdkit's)
+        except ImportError:
+            self.skipTest("needs numpy")
+
     def test_missile_drawn_in_two_frames(self):
         base = grids([frame()] * 4)
         posts = grids([frame([(300, 100, 20)]), frame([(320, 100, 20)])])
@@ -56,7 +62,7 @@ class Frames(unittest.TestCase):
     def test_player_box_never_judged(self):
         f = frame()
         fixed = ms.player_cells(f)
-        self.assertTrue(fixed)
+        self.assertTrue(fixed.any())
         l, t, _, _ = f.box(*ms.PLAYER)
         spot = [(l + 2, t + 2, 16)]
         r = ms.judge(grids([f] * 4), grids([frame(spot)] * 3), fixed)
@@ -72,7 +78,10 @@ class Frames(unittest.TestCase):
         self.assertFalse(ms.is_legacy(frame()))
 
     def test_dilate_stays_in_grid(self):
-        self.assertEqual(ms.dilate({0}, 3, 2), {0, 1, 3, 4})
+        import numpy as np
+        m = np.zeros((4, 4), bool)
+        m[0, 0] = True
+        self.assertEqual(int(ms.dilate(m, 1).sum()), 4)
 
 
 class Classify(unittest.TestCase):

@@ -34,6 +34,7 @@ CLIENT_UNITS = 0x2a23910       # RVA: + type * 0x400: 128 x Unit* each, for play
 CLIENT_MISSILES = 0x2a25d10    # RVA: 128 x Unit*
 BUCKETS = 128
 UNIT_TYPE, UNIT_CLASS, UNIT_ID, UNIT_MODE, UNIT_NEXT = 0x00, 0x04, 0x08, 0x0c, 0x158
+UNIT_PATH = 0x38               # Unit*: the dynamic path, x at +0x2 and y at +0x6 (uint16 subtiles)
 PLAYER, MONSTER, OBJECT, MISSILE, ITEM = 0, 1, 2, 3, 4
 MONSTER_GONE = (0, 12)         # monmode death and dead: the client keeps corpses in the table
 MAX_LIST = 4096                # a broken list must not hang a check
@@ -185,6 +186,28 @@ class UnitProbe:
     def units(self, kind: int) -> dict[int, int]:
         """unit id -> class row of every client unit of this type alive now (dead monsters left out)."""
         return walk(self.read, self.base, kind, self.layout)
+
+    def positions(self, kind: int = MISSILE) -> dict[int, tuple[int, int, int]]:
+        """unit id -> (class row, x, y) in subtiles: the dynamic path's position (unit +0x38, x +0x2, y +0x6) of every
+        client unit of this type alive now, for the moving types (players, monsters, missiles)."""
+        out = {}
+        unit_size = max(max(self.layout.unit_fields) + 4, self.layout.unit_next + 8)
+        table = self.read(table_address(self.base, kind, self.layout), BUCKETS * 8)
+        for unit in struct.unpack(f"<{BUCKETS}Q", table):
+            for _ in range(MAX_LIST):
+                if not unit:
+                    break
+                try:
+                    head = self.read(unit, unit_size)
+                    found, row, uid, _mode = (struct.unpack_from("<I", head, o)[0] for o in self.layout.unit_fields)
+                    path = struct.unpack_from("<Q", self.read(unit + UNIT_PATH, 8))[0]
+                    if found == kind and path:
+                        p = self.read(path, 8)
+                        out[uid] = (row, struct.unpack_from("<H", p, 2)[0], struct.unpack_from("<H", p, 6)[0])
+                except OSError:
+                    break
+                unit = struct.unpack_from("<Q", head, self.layout.unit_next)[0]
+        return out
 
     def missiles(self) -> dict[int, int]:
         """unit id -> missiles.txt row of every client missile alive now."""

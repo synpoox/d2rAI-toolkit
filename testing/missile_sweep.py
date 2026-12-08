@@ -7,10 +7,10 @@ monster: owner-dependent engine paths exist), the test-only plugin testing/plugi
 next to the player (`msweep <row> <owner> <skill>`), flying screen-right. Two passes, all HD then all legacy (key g once
 between them), then an HD recheck of every missing-hd candidate. Per spawn:
 
-  baseline   4 frames just before the command; cells that change between them (an aura, rain, a torch) are masked
+  baseline   4 frames just before the command; pixels that change between them (an aura, rain, a torch) are masked
   spawn      the plugin's reply in its log (OK + missile id) and unit_probe's read of the client's missiles: a spawn the
              client never had is never reported as a missing visual
-  after      ~12 frames over ~1 s; a frame draws the missile when enough unmasked cells of the region around the player
+  after      ~12 frames over ~1 s; a frame shows the missile when enough unmasked pixels (or 4 px block means) of the play area
              changed against the last baseline frame
 
 and per missile and owner: visible (both draw), missing-hd (legacy draws, HD did not in any of its trials), no-legacy
@@ -25,7 +25,7 @@ Set the slot up first (a locked slot 2+ with the plugin installed, in a game out
 
 Writes <out>/missile_sweep.json; the state is kept in <out>/missile_sweep.state.json after every trial, so a rerun with
 the same --out resumes (a trial the game crashed on is recorded as such and skipped). `python -m hdkit.fx.missile_audit ... --live <out>/missile_sweep.json` merges it.
-Standard library only (plus the toolkit's hdkit for the scope).
+Needs numpy (the detector, and hdkit for the scope). Both layers: docs/missile-audit.md.
 """
 from __future__ import annotations
 
@@ -38,11 +38,15 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-ROI = (0.40, 0.20, 0.92, 0.66)  # around the player (screen centre) and screen-right of it, above the HUD
-CELL = 8                        # cell size in pixels; a cell is the mean of every second pixel and row
-CELL_DELTA = 14                 # grey levels a cell must change by
-MIN_CELLS = 6                   # unmasked changed cells for "drawn" (legacy ZharBolts: a 15 px spark)
-MIN_FRAMES = 2                  # frames that must reach it: a one-frame blip is noise
+ROI = (0.13, 0.08, 0.87, 0.78)  # the play area inside the legacy bars, above the HUD (a fast missile leaves a small box)
+PIX_DELTA = 24                  # a pixel changed: its largest channel moved this much
+BLOCK = 8                       # pixels are counted per BLOCK x BLOCK block...
+BLOCK_MIN = 6                   # ...and only blocks with this many changed pixels count (scattered noise drops out;
+                                # a 2 px arrow crossing a block changes 16)
+MIN_PIXELS = 40                 # counted pixels for a frame that shows the missile, plus 3x the noise left
+MIN_FRAMES = 2                  # frames that must show it: a one-frame blip is noise
+MEAN_DELTA = 14                 # block-mean detector: grey levels a 4 px cell's mean must move
+MIN_BLOCKS = 8                  # ... and cells for a frame that shows the missile, plus 3x the noise left
 NOISY = 0.20                    # a baseline masking this share of the region is too noisy to judge
 LEGACY_BAR = (0.02, 0.30, 0.10, 0.60)  # legacy view: black pillarbox bar at 16:9
 PLAYER = (0.45, 0.30, 0.545, 0.53)  # the player and the test character's animated aura, never judged (missiles start
@@ -50,66 +54,93 @@ PLAYER = (0.45, 0.30, 0.545, 0.53)  # the player and the test character's animat
 
 
 # ---------------------------------------------------------------- frame maths (pure, tested without a game)
+# numpy: already needed by the scope (hdkit); per-pixel maths in pure Python is too slow for ~12 frames a trial
 
-def grid(img, roi=ROI, cell=CELL) -> tuple[int, int, list[float]]:
-    """(cols, rows, cell means of R+G+B / 3) over the region; every second row and pixel."""
+def grid(img, roi=ROI):
+    """The region of a frame as an int16 (h, w, 3) array, cropped to whole blocks."""
+    import numpy as np
     l, t, r, b = img.box(*roi)
-    cols, rows = (r - l) // cell, (b - t) // cell
-    w, rgb = img.width, img.rgb
-    sums = [0] * (cols * rows)
-    n = ((cell + 1) // 2) ** 2 * 3
-    for cy in range(rows):
-        for y in range(t + cy * cell, t + (cy + 1) * cell, 2):
-            row = rgb[(y * w + l) * 3:(y * w + l + cols * cell) * 3]
-            base = cy * cols
-            for cx in range(cols):
-                seg = row[cx * cell * 3:(cx + 1) * cell * 3]
-                sums[base + cx] += sum(seg[0::6]) + sum(seg[1::6]) + sum(seg[2::6])
-    return cols, rows, [s / n for s in sums]
+    a = np.frombuffer(img.rgb, np.uint8).reshape(img.height, img.width, 3)
+    h, w = (b - t) // BLOCK * BLOCK, (r - l) // BLOCK * BLOCK
+    return a[t:t + h, l:l + w].astype(np.int16)
 
 
-def changed(a: list[float], b: list[float], delta: float = CELL_DELTA) -> set[int]:
-    return {i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > delta}
+def changed(a, b):
+    """Pixels whose largest channel moved by more than PIX_DELTA."""
+    import numpy as np
+    return np.abs(a - b).max(axis=2) > PIX_DELTA
 
 
-def dilate(cells: set[int], cols: int, rows: int) -> set[int]:
-    out = set()
-    for i in cells:
-        cx, cy = i % cols, i // cols
-        out.update(ny * cols + nx for ny in range(max(cy - 1, 0), min(cy + 2, rows))
-                   for nx in range(max(cx - 1, 0), min(cx + 2, cols)))
+def dilate(m, n: int = 2):
+    """The mask grown by n pixels each way."""
+    import numpy as np
+    out = m.copy()
+    for dy in range(-n, n + 1):
+        for dx in range(-n, n + 1):
+            out[max(dy, 0):m.shape[0] + min(dy, 0), max(dx, 0):m.shape[1] + min(dx, 0)] |=                 m[max(-dy, 0):m.shape[0] + min(-dy, 0), max(-dx, 0):m.shape[1] + min(-dx, 0)]
     return out
 
 
-def player_cells(img, roi=ROI, cell=CELL) -> set[int]:
-    """Cells of grid() that fall in the PLAYER box."""
+def counted(m) -> int:
+    """Changed pixels in blocks that hold at least BLOCK_MIN of them."""
+    h, w = m.shape
+    per = m.reshape(h // BLOCK, BLOCK, w // BLOCK, BLOCK).sum(axis=(1, 3))
+    return int(per[per >= BLOCK_MIN].sum())
+
+
+def player_cells(img, roi=ROI):
+    """Mask (region-sized, True = never judged) of the PLAYER box."""
+    import numpy as np
     l, t, r, b = img.box(*roi)
     pl, pt, pr, pb = img.box(*PLAYER)
-    cols, rows = (r - l) // cell, (b - t) // cell
-    return {cy * cols + cx for cy in range(rows) for cx in range(cols)
-            if pl <= l + cx * cell + cell // 2 < pr and pt <= t + cy * cell + cell // 2 < pb}
+    h, w = (b - t) // BLOCK * BLOCK, (r - l) // BLOCK * BLOCK
+    m = np.zeros((h, w), bool)
+    m[max(pt - t, 0):max(pb - t, 0), max(pl - l, 0):max(pr - l, 0)] = True
+    return m
 
 
-def judge(baselines: list, posts: list, fixed: set[int] = frozenset()) -> dict:
-    """baselines (4+), posts: grid() results; fixed: cells never judged. The cells that change between the first
-    baselines are masked (dilated); the last baseline pair, against that mask, estimates the noise still left, and a
-    post frame shows the missile when its unmasked changed cells reach MIN_CELLS plus three times that noise; MIN_FRAMES
-    such frames draw it. drawn
-    True/False, or None when the baseline is too noisy to say."""
-    cols, rows, _ = baselines[-1]
-    mask = set(fixed)
+def judge(baselines: list, posts: list, fixed=None) -> dict:
+    """baselines (4+), posts: grid() arrays; fixed: a mask never judged. Pixels that change between the first baselines
+    are masked (grown by 2 px); the last baseline pair, against that mask, estimates the noise left, and a post frame
+    shows the missile when its counted unmasked changes reach MIN_PIXELS plus three times that noise; MIN_FRAMES such
+    frames draw it. drawn True/False, or None when the baseline is too noisy to say."""
+    import numpy as np
+    mask = np.zeros(baselines[-1].shape[:2], bool) if fixed is None else fixed.copy()
     for a, b in zip(baselines[:-1], baselines[1:-1]):
-        mask |= changed(a[2], b[2])
-    mask = dilate(mask, cols, rows)
-    noise = len(changed(baselines[-1][2], baselines[-2][2]) - mask)
-    mask |= dilate(changed(baselines[-1][2], baselines[-2][2]), cols, rows)
-    ref = baselines[-1][2]
-    scores = [len(changed(p[2], ref) - mask) for p in posts]
-    need = MIN_CELLS + 3 * noise
-    masked = len(mask - set(fixed)) / max(cols * rows - len(fixed), 1)
+        mask |= changed(a, b)
+    mask = dilate(mask)
+    last = changed(baselines[-1], baselines[-2])
+    noise = counted(last & ~mask)
+    mask |= dilate(last)
+    ref = baselines[-1]
+    scores = [counted(changed(p, ref) & ~mask) for p in posts]
+    need = MIN_PIXELS + 3 * noise
+    free = mask.size - (0 if fixed is None else int(fixed.sum()))
+    masked = (int(mask.sum()) - (0 if fixed is None else int(fixed.sum()))) / max(free, 1)
     hits = sum(x >= need for x in scores)
-    drawn = True if hits >= MIN_FRAMES else (None if masked > NOISY else False)
-    return {"drawn": drawn, "signal": max(scores, default=0), "hits": hits, "need": need, "masked": round(masked, 3)}
+    # second detector, block means: robust where per-pixel noise is high (legacy's dithered light), blind to thin lines
+    means = [blocks(x) for x in baselines + posts]
+    bm = np.zeros(means[0].shape, bool) if fixed is None else blocks(fixed.astype(np.int16)[..., None]) > 0
+    for a, b in zip(means[:len(baselines) - 1], means[1:len(baselines) - 1]):
+        bm |= np.abs(a - b) > MEAN_DELTA
+    bnoise = int((np.abs(means[len(baselines) - 1] - means[len(baselines) - 2]) > MEAN_DELTA & ~bm).sum())
+    bm |= np.abs(means[len(baselines) - 1] - means[len(baselines) - 2]) > MEAN_DELTA
+    bref = means[len(baselines) - 1]
+    bscores = [int(((np.abs(m - bref) > MEAN_DELTA) & ~bm).sum()) for m in means[len(baselines):]]
+    bneed = MIN_BLOCKS + 3 * bnoise
+    bhits = sum(x >= bneed for x in bscores)
+    shown = hits >= MIN_FRAMES or bhits >= MIN_FRAMES
+    drawn = True if shown else (None if masked > NOISY else False)
+    return {"drawn": drawn, "signal": max(scores, default=0), "hits": hits, "need": need,
+            "blocks": max(bscores, default=0), "block_need": bneed, "masked": round(masked, 3)}
+
+
+def blocks(a):
+    """Grey mean (channel sum / 3) per BLOCK/2 square: the block-mean detector's cells."""
+    c = BLOCK // 2
+    g = a.sum(axis=2) / a.shape[2]
+    h, w = g.shape
+    return g[:h // c * c, :w // c * c].reshape(h // c, c, w // c, c).mean(axis=(1, 3))
 
 
 def is_legacy(img) -> bool:
