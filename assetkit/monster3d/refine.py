@@ -13,7 +13,7 @@ runner imports this without them.
   parts       [{"glb": part.glb, "crop": the part's RGBA crop (`gen crop`), "box": [x0, y0, x1, y1] the crop box in the side
               view, "region": optional graft region overrides (a hand gives origin and axis)}]
 
-Writes <work>/mesh.npz (verts, faces: what the rig and qa phases read), refine/body.npz (verts, faces, uv),refine/part_<i>.npz (placed parts) and refine/report.json (placements and gate).
+Writes <work>/mesh.npz (verts, faces: what the rig and qa phases read), refine/body.npz (verts, faces, uv), refine/part_<i>.npz (placed parts) and refine/report.json (placements and gate).
 """
 from __future__ import annotations
 
