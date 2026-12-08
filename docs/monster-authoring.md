@@ -86,6 +86,9 @@ one report line, and a gate that names an owning phase re-runs it first (at most
 - `concept` stops until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
   `concept.approved` (the sha256 of the sheets). Every later phase refuses without a matching marker, so a changed sheet
   needs a new approval. This is the only routine stop.
+- Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
+  tool's own defaults apply. `BaseW` must be set in `monstats2`.
+- A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it.
 - To add a phase, write `run(w)` (and a `gate(w)` returning `None` or a report) and replace its stub in `run.PHASES`.
 
 ## The master in Blender

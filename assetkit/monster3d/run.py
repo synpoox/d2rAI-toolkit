@@ -73,8 +73,7 @@ CLIPS = {"NU": "neutral", "WL": "walk", "A1": "attack1", "A2": "attack2", "S1": 
          "S4": "skill4", "GH": "gethit", "DT": "death", "DD": "dead"}
 ALIASES = {"walk2": "walk", "run": "walk", "knockback": "gethit", "sequence": "neutral"}
 ALIAS_MODES = ("KB", "SQ", "RN")      # no COF of their own: the aliases above fill their slots
-LEGACY = {"comp": "tr", "style": "lit", "wclass": "hth", "dirs": 8, "canvas": [240, 200], "anchor": [120, 165],
-          "palette": "act1"}
+LEGACY = {"comp": "tr", "style": "lit", "dirs": 8}   # pipeline choices; canvas, anchor, palette only from the brief
 
 
 def read_brief(path: Path) -> dict:
@@ -105,8 +104,14 @@ def project_data(project: Path) -> Path:
 
 
 def build_spec(brief: dict, extra_roots=()) -> dict:
-    """monster.json from the brief plus the project's tables and COFs. Modes, frames, speeds and events are read, never
-    invented; extra_roots are further data folders searched for a COF the project does not hold."""
+    return load_spec(brief, extra_roots)[0]
+
+
+def load_spec(brief: dict, extra_roots=()):
+    """(monster.json dict, the COF files read) from the brief plus the project's tables and COFs. Modes, frames, speeds
+    and events are read, never invented; extra_roots are further data folders searched for a COF the project does not
+    hold. Legacy canvas, anchor and palette come only from the optional brief keys `canvas` ("w,h"), `anchor` ("x,y") and
+    `palette`; when absent the author tool's own defaults apply."""
     data = project_data(brief["project"])
     name = brief["name"]
     row = table_row(data / "global/excel/monstats.txt", name)
@@ -114,7 +119,9 @@ def build_spec(brief: dict, extra_roots=()) -> dict:
     if not token:
         raise SystemExit("spec: monstats row %s has no Code" % name)
     row2 = table_row(data / "global/excel/monstats2.txt", row.get("MonStatsEx") or name)
-    wclass = row2["BaseW"] or "hth"
+    wclass = row2["BaseW"].strip()
+    if not wclass:
+        raise SystemExit("spec: monstats2 row %s has no BaseW" % name)
     on = [k[1:] for k, v in row2.items() if re.fullmatch(r"m[A-Z][A-Z0-9]", k) and v.strip() == "1"
           and k[1:] not in ALIAS_MODES]
     if [m for m in on if m not in CLIPS]:
@@ -122,7 +129,7 @@ def build_spec(brief: dict, extra_roots=()) -> dict:
                          % ",".join(m for m in on if m not in CLIPS))
     if not on:
         raise SystemExit("spec: monstats2 row %s turns no mode on" % name)
-    modes = {}
+    modes, files = {}, []
     for mode in CLIPS:
         if mode not in on:
             continue
@@ -130,6 +137,7 @@ def build_spec(brief: dict, extra_roots=()) -> dict:
         f = next((r / rel for r in (data, *extra_roots) if (Path(r) / rel).is_file()), None)
         if f is None:
             raise SystemExit("spec: mode %s is on in monstats2 but %s is in no data folder" % (mode, rel.as_posix()))
+        files.append(Path(f))
         c = classic.read_cof(Path(f).read_bytes())
         m = {"clip": CLIPS[mode], "frames": c.frames, "speed": c.speed}
         ev = {str(i): e for i, e in enumerate(c.events) if e}
@@ -140,28 +148,39 @@ def build_spec(brief: dict, extra_roots=()) -> dict:
     spec = {"name": name, "unit": unit, "folder": "hd/character/enemy/" + unit, "donor": brief["donor"], "token": token}
     if brief.get("body_material"):
         spec["body_material"] = brief["body_material"]
-    spec.update(scale=float(brief["size"]), modes=modes, aliases=ALIASES, legacy={**LEGACY, "wclass": wclass})
-    return spec
+    legacy = {**LEGACY, "wclass": wclass}
+    for k in ("canvas", "anchor"):
+        if k in brief:
+            legacy[k] = [int(x) for x in brief[k].split(",")]
+    if "palette" in brief:
+        legacy["palette"] = brief["palette"]
+    spec.update(scale=float(brief["size"]), modes=modes, aliases=ALIASES, legacy=legacy)
+    return spec, files
 
 
 def _project(w: Work) -> Path:
     return Path(w.cfg.get("project") or read_brief(w.dir / "brief.md")["project"])
 
 
-def spec_run(w: Work) -> list:
+def _spec(w: Work):
     brief = {**read_brief(w.dir / "brief.md"), "project": str(_project(w))}
     try:
         from assetkit.monster3d import common
-        roots = [common.D2R]
-    except Exception:  # noqa: BLE001  (no game data configured: the project must hold every COF)
+        roots = [Path(common.D2R)]
+    except (ImportError, OSError, ValueError) as e:       # no usable game data: the project must hold every COF
+        print("spec: game data folder not usable (%s); reading the project only" % e, file=sys.stderr)
         roots = []
-    (w.dir / "monster.json").write_text(json.dumps(build_spec(brief, roots), indent=1) + "\n", encoding="utf-8")
+    return load_spec(brief, roots)
+
+
+def spec_run(w: Work) -> list:
+    (w.dir / "monster.json").write_text(json.dumps(_spec(w)[0], indent=1) + "\n", encoding="utf-8")
     return ["monster.json"]
 
 
 def spec_inputs(w: Work) -> list:
     d = project_data(_project(w))
-    return [w.dir / "brief.md", d / "global/excel/monstats.txt", d / "global/excel/monstats2.txt"]
+    return [w.dir / "brief.md", d / "global/excel/monstats.txt", d / "global/excel/monstats2.txt", *_spec(w)[1]]
 
 
 # ---- phase 2: concept (the owner's stop) ----------------------------------------------------------------------------
@@ -220,10 +239,19 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
         st[p.owner] = {}                # force the owner to run again
 
 
+def check_phases() -> None:
+    """An owner must be an earlier phase (no self or forward retry, so no recursion)."""
+    names = [p.name for p in PHASES]
+    for i, p in enumerate(PHASES):
+        if p.owner and (p.owner not in names or names.index(p.owner) >= i):
+            raise SystemExit("phase %s: owner %r must be an earlier phase" % (p.name, p.owner))
+
+
 def run(work: Path, start: str | None = None, only: str | None = None) -> int:
     work = Path(work)
     cfgf = work / "author.json"
     w = Work(work, json.loads(cfgf.read_text(encoding="utf-8")) if cfgf.is_file() else {})
+    check_phases()
     names = [p.name for p in PHASES]
     for n in (start, only):
         if n and n not in names:

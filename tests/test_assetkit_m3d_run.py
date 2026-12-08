@@ -102,6 +102,34 @@ class Spec(unittest.TestCase):
             with self.assertRaises(SystemExit):                # WL is on but has no COF: never invented
                 run.build_spec(brief)
 
+    def test_cof_edit_reruns_spec_and_bad_owner_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "proj/files/data/global"
+            (d / "excel").mkdir(parents=True)
+            (d / "monsters/zz/cof").mkdir(parents=True)
+            (d / "excel/monstats.txt").write_text("Id\tMonStatsEx\tCode\nFoo\tfoo\tzz\n")
+            (d / "excel/monstats2.txt").write_text("Id\tBaseW\tmNU\nfoo\thth\t1\n")
+            f = d / "monsters/zz/cof/zznuhth.cof"
+            wr = lambda n: f.write_bytes(cof.write_cof(n, 8, 128, (-1, 1, -2, 0), [("tr", "hth")]))
+            wr(4)
+            w = Path(t) / "w"
+            w.mkdir()
+            (w / "brief.md").write_text("name: foo\ndonor: dn\nsize: 1\nproject: %s\ncanvas: 10,20\n" % (Path(t) / "proj").as_posix())
+            saved = run.PHASES[:]
+            run.PHASES[:] = [saved[0]]
+            try:
+                self.assertEqual(run.run(w), 0)
+                m = json.loads((w / "monster.json").read_text())
+                self.assertEqual((m["modes"]["NU"]["frames"], m["legacy"]["canvas"], "anchor" in m["legacy"]), (4, [10, 20], False))
+                wr(9)
+                self.assertEqual(run.run(w), 0)
+                self.assertEqual(json.loads((w / "monster.json").read_text())["modes"]["NU"]["frames"], 9)
+                run.PHASES[:] = [run.Phase("a", lambda w: [], lambda w: [], owner="a")]
+                with self.assertRaises(SystemExit):
+                    run.check_phases()
+            finally:
+                run.PHASES[:] = saved
+
 
 if __name__ == "__main__":
     unittest.main()
