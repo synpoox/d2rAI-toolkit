@@ -256,7 +256,7 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
 4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
    phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
-   tools. It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
+   tools. A complete run to copy from, every script in order: [the King Leoric reference run](../examples/monster_author/leoric/README.md). It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
    [the runner](#the-runner) phase by phase,
    opening each phase's images (`refine/`, `rig/overlay.png`, `texture/`, the clip sheet, `qa/<round>/`) and judging
    them by eye, gate green or not.
@@ -329,7 +329,8 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   head.
 - Trim the close-up too: remove what the body already has (pauldron bits, a second collar).
 - Seat the part on its own collar (the concept's collar, neck cloth, medallions) so it rests on the body with no gap.
-  Place it by ICP against the body's version first, then adjust by hand (a head often sits lower than ICP puts it).
+  Place it by ICP against the body's version first, then adjust by hand (a head often sits lower than ICP puts it)
+  (Leoric: [`icp_head.py`](../examples/monster_author/leoric/remake/icp_head.py)).
 - Check the join from 4 angles (front, side, three-quarter, back), raw and textured.
 - Weapons are rigid on the wrist bone (one weight, no blending). A generated hand that grips the weapon is rigid on the
   wrist as well.
@@ -346,7 +347,8 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   set from `refine/body_high.npz`, with `texture.json` `cage` and `ray`.
 - Roughness and metal are not baked by the toolkit: they are packed into each set's ORM from the set's images
   (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, transfer its colour,
-  roughness and metal onto the game mesh's UVs by hand in Blender (selected-to-active) and save them as those images.
+  roughness and metal onto the game mesh's UVs by hand in Blender (selected-to-active) and save them as those images
+  (Leoric: [`colbake_bl.py`](../examples/monster_author/leoric/remake/colbake_bl.py), [`rmbake_bl.py`](../examples/monster_author/leoric/remake/rmbake_bl.py)).
   Bake colour through `EMIT`, never `DIFFUSE`: a diffuse colour bake multiplies by (1 - metal).
 - Watch for near-black AO (a two-sided high-poly sheet: the ray leaving its back hits the body; lower `ray` or fix the
   sheet), inverted normals on two-sided sheets, and inside-out faces after the voxel skin. Look at every baked map and a
@@ -407,8 +409,8 @@ Render every step where quality can degrade, identically, and write what each on
   Leoric, 30 passes took the walk's worst stretch from 82x to 11x.
 - Armour and bare bone on a limb move rigidly with it (`fidelity weights --envelope`). It picks vertices by distance
   only: choose an `--envelope-radius` small enough to miss the robe beside the limb, and check the report's envelope
-  count. An envelope that reaches the robe drags the robe with the arm. On Leoric a rigid upper arm (a script in the run
-  folder) tore the shoulder, so leave the shoulder to the smoothing.
+  count. An envelope that reaches the robe drags the robe with the arm. On Leoric a rigid upper arm ([`fix_bl.py`](../examples/monster_author/leoric/rig2/fix_bl.py),
+  `LEO_LUA_R`) tore the shoulder, so leave the shoulder to the smoothing.
 - Long cloth panels (a tabard, a front flap) go on the rig's cloth chain, if it has one. Near the legs, blend each
   vertex from the thigh and calf weights to the chain by its distance from the leg bones, so the panel's back stays
   on the legs. Hang
@@ -467,7 +469,7 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
 - A bulky armoured elbow pointed at the camera reads as a cannon in the front facing. Tuck the arm's IK pole down.
 - Review every gameplay frame of every facing at full size, in one grid per clip and facing (frames in a row). Check
   for two hands on the grip, missing limbs, floating pieces, stretch and the loop seam (the last frame against the
-  first). Keep the grids in the run folder as provenance.
+  first). Keep the grids in the run folder as provenance (Leoric: [`review/`](../examples/monster_author/leoric/review/)).
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
   speed). Judge them yourself before the final export and record them in the provenance.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
