@@ -229,8 +229,9 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
    `<out.png>.json` provenance. `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
    with OpenAI image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
-   `gen/__init__.py`, not built yet. The agent never switches adapter on its own; a Codex blocker (no `codex`, no
-   ChatGPT login, `image_generation` off, no image) goes to the owner with the concept, the one point the run waits.
+   `gen/__init__.py`, not built yet. The agent handles a Codex blocker (no `codex`, no ChatGPT login,
+   `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
+   and records the switch in the image's provenance.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner stop.
 4. **Mesh.** The approved concept goes through the `[monster3d.gen]` mesh generator (default TripoSG; the `image3d`
    phase, `image3d.json`).
