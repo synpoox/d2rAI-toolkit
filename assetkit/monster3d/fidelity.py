@@ -10,10 +10,13 @@ monsters after assembly. docs/monster-fidelity-tools.md is the guide (what each 
   python -m assetkit.monster3d fidelity weights <master.blend> --save out.blend [--wrist R_Wrist --wrist-radius R]
                                                 [--arm-reach R --cloth-bone chest] [--to-rest] [--max-hops 2] [--cut-bridges]
   python -m assetkit.monster3d fidelity grip    <master.blend> --hand R_Wrist --weapon-material sword [--min-sectors 7] [--max-gap G]
+                                                [--seat [--save out.blend]]
+  python -m assetkit.monster3d fidelity gripframes <master.blend> --hand R_Wrist --weapon-material sword --thumb x,y,z
+                                                [--max-angle 30] [--off-hand L_Wrist --off-centre x,y,z [--off-tol 0.1]]
   python -m assetkit.monster3d fidelity headcheck --root <stage>/overlay [--asset A] [--dir64 0,16,32,48] [--top 0.18 | --box x0,y0,x1,y1]
   python -m assetkit.monster3d fidelity colbake <master.blend> --high NAME --out dir [--size 2048] [--cage 0.06] [--ray 0.12]
 
-calib, lumcmp, lift and headcheck run here (numpy); islands, weights, grip and colbake run blender/fidelity_bl.py.
+calib, lumcmp, lift and headcheck run here (numpy); islands, weights, grip, gripframes and colbake run blender/fidelity_bl.py.
 """
 from __future__ import annotations
 
@@ -436,11 +439,11 @@ def main(argv=None):
     li = s.add_parser("lift", help="opt-in uniform albedo lift with a soft highlight cap")
     li.add_argument("images", nargs="+"); li.add_argument("--factor", type=float, required=True)
     li.add_argument("--knee", type=float, default=0.85)
-    for n in ("islands", "weights", "grip", "colbake"):
+    for n in ("islands", "weights", "grip", "gripframes", "colbake"):
         b = s.add_parser(n, help="Blender: see docs/monster-fidelity-tools.md")
         b.add_argument("blend")
     a, extra = p.parse_known_args(argv)
-    if a.cmd in ("islands", "weights", "grip", "colbake"):
+    if a.cmd in ("islands", "weights", "grip", "gripframes", "colbake"):
         return cmd_blender(a, a.cmd, extra)
     if extra:
         p.error("unknown arguments: %s" % " ".join(extra))

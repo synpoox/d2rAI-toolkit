@@ -5,11 +5,13 @@
         [--wrist R_Wrist[,L_Wrist] --wrist-radius R [--wrist-extend E]] [--arm-reach R --cloth-bone chest [--arm-bones a,b]]
         [--to-rest] [--max-hops 2] [--cut-bridges] [--limb-words arm,hand,...] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- grip --hand R_Wrist --weapon-material sword [--object NAME]
-        [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H] [--report r.json]
+        [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H] [--seat [--save out.blend]] [--report r.json]
+  blender -b <master.blend> -noaudio --python fidelity_bl.py -- gripframes --hand R_Wrist --weapon-material sword --thumb x,y,z
+        [--tip x,y,z] [--max-angle 30] [--off-hand L_Wrist --off-centre x,y,z [--off-tol 0.1]] [--actions a,b] [--step 1] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- colbake --out dir [--high NAME] [--object NAME] [--size 2048] [--cage 0.06] [--ray 0.12]
 
 The mesh is --object, else the mesh in collection LOD0, else the object named "body"; the rig is its armature (or "rig").
-Every line meant for the caller starts with FID. grip exits 1 when the check fails.
+Every line meant for the caller starts with FID. grip and gripframes exit 1 when the check fails.
 """
 import importlib.util
 import json
@@ -222,20 +224,44 @@ def cmd_weights():
 
 
 # ---------------------------------------------------------------- grip
-def cmd_grip():
-    o = target(); rig = rig_of(o)
-    hand, wm = need("--hand"), need("--weapon-material")
-    if rig:
-        rig.data.pose_position = "REST"                   # bind pose: the mesh data as it is
+def _weapon_and_hand(o, hand, wm):
     mats = [m.name if m else "" for m in o.data.materials]
     wi = {i for i, n in enumerate(mats) if wm.lower() in n.lower()}
     vm = np.zeros(len(o.data.vertices), int)
     for p in o.data.polygons:
         for vi in p.vertices:
             vm[vi] = p.material_index
-    V = np.array([(o.matrix_world @ v.co)[:] for v in o.data.vertices])
     weapon = np.isin(vm, list(wi))
     fist = np.array([not weapon[v.index] and dominant(o, v) == hand for v in o.data.vertices])
+    return weapon, fist
+
+
+def _axis_frame(ax):
+    up = np.array([0, 0, 1.0]) if abs(ax[2]) < 0.9 else np.array([1.0, 0, 0])
+    e1 = np.cross(ax, up); e1 /= np.linalg.norm(e1)
+    return e1, np.cross(ax, e1)
+
+
+def _wrap(F, G, ax, half, rg, reach):
+    """Around the grip slab |t| <= half at G: the 45-degree sectors whose hand vertices come within rg + reach of the axis,
+    the largest of the 8 nearest radii (inf where a sector is empty), and the nearest hand vertex's gap to the grip surface."""
+    e1, e2 = _axis_frame(ax)
+    t = (F - G) @ ax; radial = (F - G) - t[:, None] * ax; r = np.linalg.norm(radial, axis=1); q = np.abs(t) <= half
+    if not q.any():
+        return 0, float("inf"), float("inf")
+    sec = (np.degrees(np.arctan2(radial[q] @ e2, radial[q] @ e1)) % 360 // 45).astype(int)
+    near = np.full(8, np.inf)
+    np.minimum.at(near, sec, r[q])
+    return int((near < rg + reach).sum()), float(near.max()), float(r[q].min() - rg)
+
+
+def cmd_grip():
+    o = target(); rig = rig_of(o)
+    hand, wm = need("--hand"), need("--weapon-material")
+    if rig:
+        rig.data.pose_position = "REST"                   # bind pose: the mesh data as it is
+    V = np.array([(o.matrix_world @ v.co)[:] for v in o.data.vertices])
+    weapon, fist = _weapon_and_hand(o, hand, wm)
     rep = {"hand": hand, "weapon_material": wm, "weapon_verts": int(weapon.sum()), "hand_verts": int(fist.sum())}
     if not weapon.any() or not fist.any():
         rep["pass"] = False; rep["why"] = "no weapon vertices (material %r) or none dominated by %s" % (wm, hand)
@@ -249,24 +275,114 @@ def cmd_grip():
     half = float(opt("--grip-half", 0)) or float(np.percentile(np.abs(t), 50))
     ts = (S - G) @ ax; rs = np.linalg.norm((S - G) - ts[:, None] * ax, axis=1)
     rg = float(np.median(rs[np.abs(ts) <= half])) if (np.abs(ts) <= half).any() else float(np.median(rs))
-    radial = (F - G) - t[:, None] * ax; r = np.linalg.norm(radial, axis=1)
-    reach = float(opt("--reach", 0)) or 4 * rg
-    q = (np.abs(t) <= half) & (r < rg + reach)
-    up = np.array([0, 0, 1.0]) if abs(ax[2]) < 0.9 else np.array([1.0, 0, 0])
-    e1 = np.cross(ax, up); e1 /= np.linalg.norm(e1); e2 = np.cross(ax, e1)
-    ang = np.degrees(np.arctan2(radial[q] @ e2, radial[q] @ e1)) % 360
-    sectors = len(set((ang // 45).astype(int).tolist()))
-    gap = float(r[np.abs(t) <= half].min() - rg) if (np.abs(t) <= half).any() else float("inf")
+    # a sector counts only when the hand closes on it: its nearest vertex within 1.5 grip radii of the grip surface. A wider
+    # reach passes a grip that lies beside a fist (the gauntlet's cuff around it, the finger curl elsewhere)
+    reach = float(opt("--reach", 0)) or 1.5 * rg
     min_sec = int(opt("--min-sectors", 7)); max_gap = float(opt("--max-gap", 0.5 * rg))
+    if "--seat" in A:
+        # the finger curl: the line along the weapon axis that the hand wraps in the most sectors, with the smallest worst
+        # sector radius, never cutting into the fingers by more than a quarter of the grip radius
+        e1, e2 = _axis_frame(ax); ext = float(np.ptp(F, axis=0).max()); best = None
+        steps = np.arange(-0.6, 0.6001, 0.02) * ext
+        for a in steps:
+            for b in steps:
+                for s in np.arange(-0.5, 0.5001, 0.1) * ext:
+                    P = H + a * e1 + b * e2 + s * ax
+                    n, worst, gap = _wrap(F, P, ax, half, rg, reach)
+                    if gap < -0.25 * rg:
+                        continue
+                    if best is None or (n, -worst) > best[0]:
+                        best = ((n, -worst), P)
+        if best is None:
+            rep["pass"] = False; rep["why"] = "--seat: no line through the hand clears the fingers"
+            report(rep); sys.exit(1)
+        P = best[1]; off = (P - G) - ((P - G) @ ax) * ax  # radial only: the weapon keeps its place along its axis
+        rep["seat_offset"] = [round(x, 4) for x in off]
+        mw_inv = o.matrix_world.inverted()
+        for i in np.flatnonzero(weapon):
+            o.data.vertices[i].co = mw_inv @ Vector((V[i] + off).tolist())
+        o.data.update(); S = S + off; c = c + off; G = G + off
+        if opt("--save"):
+            bpy.ops.wm.save_as_mainfile(filepath=opt("--save")); rep["saved"] = opt("--save")
+    sectors, worst, gap = _wrap(F, G, ax, half, rg, reach)
     rep.update({"grip_centre": [round(x, 3) for x in G], "axis": [round(x, 3) for x in ax], "grip_half": round(half, 3),
-                "grip_radius": round(rg, 4), "hand_verts_around_grip": int(q.sum()), "sectors_45deg": sectors,
-                "min_gap": round(gap, 4), "min_sectors": min_sec, "max_gap": round(max_gap, 4),
+                "grip_radius": round(rg, 4), "sectors_45deg": sectors, "worst_sector_radius": round(worst, 4),
+                "min_gap": round(gap, 4), "min_sectors": min_sec, "max_gap": round(max_gap, 4), "reach": round(reach, 4),
                 "pass": bool(sectors >= min_sec and gap <= max_gap)})
     if not rep["pass"]:
-        rep["why"] = "hand closes on %d of 8 sectors (need %d), nearest hand vertex %.3f off the grip surface (limit %.3f)" % (
-            sectors, min_sec, gap, max_gap)
+        rep["why"] = "hand closes on %d of 8 sectors (need %d), nearest hand vertex %.3f off the grip surface (limit %.3f)%s" % (
+            sectors, min_sec, gap, max_gap, "" if "--seat" in A else "; --seat finds the finger curl")
     report(rep)
     sys.exit(0 if rep["pass"] else 1)
+
+
+def _vec(name):
+    return np.array([float(x) for x in need(name).split(",")])
+
+
+def _kabsch(P, Q):
+    """The rigid transform (R, t) taking points P onto Q."""
+    cp, cq = P.mean(0), Q.mean(0)
+    U, _, Vt = np.linalg.svd((P - cp).T @ (Q - cq))
+    d = np.sign(np.linalg.det(Vt.T @ U.T))
+    R = Vt.T @ np.diag([1, 1, d]) @ U.T
+    return R, cq - R @ cp
+
+
+def cmd_gripframes():
+    """Every frame of every action: the angle between the thumb (a rest-pose direction carried by the hand bone) and the
+    weapon's grip-to-tip axis, and, with --off-hand, how far the off hand's closed-fist centre is from the weapon axis."""
+    o = target(); rig = rig_of(o)
+    hand, wm = need("--hand"), need("--weapon-material")
+    thumb = _vec("--thumb"); thumb /= np.linalg.norm(thumb)
+    max_ang = float(opt("--max-angle", 30)); step = int(opt("--step", 1))
+    rig.data.pose_position = "REST"; bpy.context.view_layer.update()
+    V0 = np.array([(o.matrix_world @ v.co)[:] for v in o.data.vertices])
+    weapon, _ = _weapon_and_hand(o, hand, wm)
+    S0 = V0[weapon]; c0 = S0.mean(0); ax0 = np.linalg.svd(S0 - c0, full_matrices=False)[2][0]
+    tip = _vec("--tip") if opt("--tip") else S0[np.argmax(np.abs((S0 - c0) @ ax0))]
+    if (tip - c0) @ ax0 < 0:
+        ax0 = -ax0                                        # the axis points at the tip
+    off = opt("--off-hand"); oc = _vec("--off-centre") if off else None
+    off_tol = float(opt("--off-tol", 0.1))
+    acts = opt("--actions").split(",") if opt("--actions") else [a.name for a in bpy.data.actions]
+    rw = rig.matrix_world; ad = rig.animation_data or rig.animation_data_create()
+    rig.data.pose_position = "POSE"
+    pose_m = lambda n: np.array(rw @ rig.pose.bones[n].matrix @ rig.data.bones[n].matrix_local.inverted() @ rw.inverted())
+    if not acts:
+        report({"hand": hand, "pass": False, "why": "no actions to check"}); sys.exit(1)
+    worst, off_worst, per = (0.0, None), (0.0, None), {}
+    co = np.empty(len(V0) * 3)
+    for name in acts:
+        act = bpy.data.actions[name]; ad.action = act
+        if getattr(act, "slots", None):
+            ad.action_slot = act.slots[0]                 # Blender 4.4+: an action animates nothing without its slot
+        f0, f1 = (int(round(x)) for x in act.frame_range); wa, wo = 0.0, 0.0
+        for f in range(f0, f1 + 1, step):
+            bpy.context.scene.frame_set(f)
+            me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+            me.vertices.foreach_get("co", co); o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh_clear()
+            P = co.reshape(-1, 3) @ np.array(o.matrix_world)[:3, :3].T + np.array(o.matrix_world)[:3, 3]
+            R, t = _kabsch(S0, P[weapon]); ax = R @ ax0; c = R @ c0 + t
+            Mh = pose_m(hand); th = Mh[:3, :3] @ thumb
+            ang = float(np.degrees(np.arccos(np.clip(th @ ax / np.linalg.norm(th), -1, 1))))
+            wa = max(wa, ang)
+            if ang > worst[0]:
+                worst = (ang, "%s:%d" % (name, f))
+            if off:
+                Mo = pose_m(off); p = Mo[:3, :3] @ oc + Mo[:3, 3]; d = (p - c) - ((p - c) @ ax) * ax
+                dist = float(np.linalg.norm(d)); wo = max(wo, dist)
+                if dist > off_worst[0]:
+                    off_worst = (dist, "%s:%d" % (name, f))
+        per[name] = {"thumb_max_deg": round(wa, 1)} | ({"off_hand_max": round(wo, 4)} if off else {})
+    rep = {"hand": hand, "max_angle": max_ang, "thumb_worst_deg": round(worst[0], 1), "thumb_worst_at": worst[1], "actions": per}
+    ok = worst[0] <= max_ang
+    if off:
+        rep.update({"off_hand": off, "off_tol": off_tol, "off_worst": round(off_worst[0], 4), "off_worst_at": off_worst[1]})
+        ok = ok and off_worst[0] <= off_tol
+    rep["pass"] = bool(ok)
+    report(rep)
+    sys.exit(0 if ok else 1)
 
 
 # ---------------------------------------------------------------- colour bake through emission
@@ -311,4 +427,4 @@ def cmd_colbake():
     report({"high": hi.name, "sets": len(mats), "files": files})
 
 
-{"islands": cmd_islands, "weights": cmd_weights, "grip": cmd_grip, "colbake": cmd_colbake}[CMD]()
+{"islands": cmd_islands, "weights": cmd_weights, "grip": cmd_grip, "gripframes": cmd_gripframes, "colbake": cmd_colbake}[CMD]()
