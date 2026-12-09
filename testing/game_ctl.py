@@ -625,10 +625,13 @@ def clipboard_set(text: str | None) -> None:
             h = k.GlobalAlloc(0x42, len(data))  # GMEM_MOVEABLE | GMEM_ZEROINIT
             p = h and k.GlobalLock(h)
             if not p:
+                if h:
+                    k.GlobalFree(ctypes.c_void_p(h))
                 raise GameCtlError("could not allocate clipboard memory")
             ctypes.memmove(p, data, len(data))
             k.GlobalUnlock(h)
             if not u.SetClipboardData(13, ctypes.c_void_p(h)):
+                k.GlobalFree(ctypes.c_void_p(h))  # the system owns the buffer only after success
                 raise GameCtlError("could not set the clipboard")
     finally:
         u.CloseClipboard()

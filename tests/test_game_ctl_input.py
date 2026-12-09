@@ -72,6 +72,20 @@ class Clipboard(unittest.TestCase):
             self.assertEqual(g.copy_log(0.1, 0.2), "dmg=5 hp=10")
         self.assertEqual(board[0], "owner text")
 
+    def test_set_frees_the_buffer_when_the_system_refuses_it(self):
+        import ctypes
+        u, k = mock.MagicMock(), mock.MagicMock()
+        u.OpenClipboard.return_value = 1
+        u.SetClipboardData.return_value = 0
+        k.GlobalAlloc.return_value = 0x1000
+        buf = ctypes.create_string_buffer(64)  # kept alive: memmove writes into it
+        k.GlobalLock.return_value = ctypes.addressof(buf)
+        with mock.patch.object(game_ctl, "need_windows", lambda what: None),                 mock.patch.object(ctypes, "windll", mock.Mock(user32=u, kernel32=k), create=True):
+            with self.assertRaises(game_ctl.GameCtlError):
+                game_ctl.clipboard_set("x")
+        k.GlobalFree.assert_called_once()
+        u.CloseClipboard.assert_called_once()
+
     def test_restored_on_error(self):
         board = ["keep"]
         with self.assertRaises(RuntimeError), game_ctl.clipboard_restored(lambda: board[0], lambda t: board.__setitem__(0, t)):
