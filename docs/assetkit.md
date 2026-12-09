@@ -57,6 +57,7 @@ for specific pipelines. Linux calibration and memory watching have their own pla
 | Build a model from classic monster sprites | [Sprite-to-3D guide](monster-sprite-to-3d.md) and [example](../examples/monster3d/README.md) |
 | Pick the image-to-3D and concept-image providers | [Provider benchmark and defaults](monster-providers.md) |
 | Author an original monster for HD and Legacy from one Blender master | [Authoring guide](monster-authoring.md) |
+| Check and fix an authored monster against native ones (materials, luminance, islands, weights, grip, head) | [Fidelity tools](monster-fidelity-tools.md) |
 | Try the viewer with locally installed D2R assets | [Vanilla example](../examples/hd-vanilla/README.md) |
 
 Live sign-off is optional. Its built-in backends need project-supplied runners, lock handling and a test harness

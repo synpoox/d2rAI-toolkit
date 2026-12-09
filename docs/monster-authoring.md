@@ -251,8 +251,8 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `gen/__init__.py`, not built yet. The agent handles a Codex blocker (no `codex`, no ChatGPT login,
    `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
    and records the switch in the image's provenance.
-3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only mandatory
-   owner stop ([owner stop](#owner-stop)).
+3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner
+   stop ([owner stop](#owner-stop)).
 4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
    phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
@@ -415,7 +415,7 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
   report, without waiting. Never apply it unasked.
 - From the top-down game camera the top of the skull or head can show through a crown or helmet. Check it at 4x and 1x
   and fix the mesh or texture.
-- The tools for these checks are in `docs/monster-fidelity-tools.md` (added by its own PR).
+- The tools for these checks are in [monster-fidelity-tools.md](monster-fidelity-tools.md).
 
 ### Animation
 
