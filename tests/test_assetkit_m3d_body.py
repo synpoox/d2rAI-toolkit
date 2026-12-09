@@ -391,9 +391,9 @@ class BlenderSmoke(unittest.TestCase):
                 cmd = ["prlimit", "--as=10000000000"] + cmd
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
             self.assertIn("MODEL low", r.stdout, r.stdout[-2000:] + r.stderr[-2000:])
-            lo, hi = np.load(Path(d) / "low_base.npz"), np.load(Path(d) / "high_base.npz")
-            self.assertGreater(len(hi["V"]), len(lo["V"]))
-            self.assertLess(np.abs(lo["V"][:, 1] - 0.5).max(), 1.0)      # back in game axes (y up)
+            with np.load(Path(d) / "low_base.npz") as lo, np.load(Path(d) / "high_base.npz") as hi:   # closed: Windows can then delete d
+                self.assertGreater(len(hi["V"]), len(lo["V"]))
+                self.assertLess(np.abs(lo["V"][:, 1] - 0.5).max(), 1.0)      # back in game axes (y up)
 
 
 if __name__ == "__main__":

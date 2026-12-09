@@ -5,7 +5,7 @@
   blender -b new.blend -noaudio --python clips_bl.py -- reapply <src.npz> --save <out.blend> [--actions walk,attack1]
 
 A source (src.npz) holds bone names, parents, the bind world matrices and, per clip, the posed world matrices at every
-integer frame, all in D2R space (y up, column vectors: the master's export space, author_bl.py). `dump` writes one
+whole and keyed frame, all in D2R space (y up, column vectors: the master's export space, author_bl.py). `dump` writes one
 from a master's actions; `reapply donor` from the donor's own clips (assetkit.view.gr2, the root's translation dropped
 as the engine drops it).
 
@@ -13,9 +13,10 @@ The re-apply keeps world-space motion, bone by bone with the same name: each bon
 source's (its rotation is the source's; the D2R bind frames are what the rig fit kept from the donor, so this is the
 rest-axis correction: a bone whose rest pose changed still points where the source pointed). Translations keep the
 target's own bone lengths: a bone's local offset is the target's bind offset plus the source's offset change from its
-bind, scaled by the two skeletons' size ratio (summed bone lengths). Bone scale is not carried (dump names a clip that
-animates it). A clip re-applied onto the same bind comes back unchanged. Bones the
-source lacks stay at the target's bind relative to their parent. The result is keyed on every integer frame, one
+bind, scaled by the two skeletons' size ratio (summed bone lengths). An animated bone scale is carried as each bone's
+own scale channel, by name (keyed only on bones that scale); the worlds are taken with scale at 1. The source holds every whole frame and every keyed frame, fractional
+ones included, so a key between frames survives. A clip re-applied onto the same bind comes back unchanged. Bones the
+source lacks stay at the target's bind relative to their parent. The result is keyed on the source's frames, one
 quaternion hemisphere per bone; polish it by hand.
 """
 import argparse
@@ -70,6 +71,28 @@ def retarget(src_names, src_parent, src_bind, src_worlds, tgt_names, tgt_parent,
     return out
 
 
+def local_scale(src_names, src_scale, tgt_names):
+    """(frames, target bones, 3): each bone's own scale channel in the source, by name; 1 where the source lacks the
+    bone or has no scale. reapply keys it as is, so a scaled parent shears its children as it did in the source."""
+    si = {n: i for i, n in enumerate(src_names)}
+    S = np.asarray(src_scale, float)
+    out = np.ones((len(S), len(tgt_names), 3))
+    for t, n in enumerate(tgt_names):
+        if n in si:
+            out[:, t] = S[:, si[n]]
+    return out
+
+
+def merge_frames(whole, keyed):
+    """Sorted sample frames: the whole frames, the clip end and every keyed frame as authored; only exact repeats
+    (within 1e-6) are merged."""
+    out = []
+    for f in sorted(set(float(x) for x in whole) | set(float(x) for x in keyed)):
+        if not out or f - out[-1] > 1e-6:
+            out.append(f)
+    return out
+
+
 def topo(parent):
     """Bone indices parents first."""
     done, order = set(), []
@@ -91,18 +114,22 @@ def hemisphere(Q):
 
 
 def save_source(path, names, parent, bind, clips):
-    """clips: {name: (frames (n,), worlds (n, bones, 4, 4))}."""
+    """clips: {name: (frames (n,), worlds (n, bones, 4, 4)[, scale channels (n, bones, 3)])}; the worlds are posed
+    with every scale channel at 1, the scale channels carried apart."""
     arrays = {"names": np.array(names), "parent": np.array(parent), "bind": np.asarray(bind, float),
               "clips": np.array(sorted(clips))}
-    for c, (fr, W) in clips.items():
+    for c, (fr, W, *S) in clips.items():
         arrays["frames_" + c] = np.asarray(fr, float)
         arrays["worlds_" + c] = np.asarray(W, float)
+        if S and S[0] is not None:
+            arrays["scale_" + c] = np.asarray(S[0], float)
     np.savez(path, **arrays)
 
 
 def load_source(path):
     with np.load(path) as z:
-        clips = {str(c): (z["frames_" + str(c)], z["worlds_" + str(c)]) for c in z["clips"]}
+        clips = {str(c): (z["frames_" + str(c)], z["worlds_" + str(c)], z["scale_" + str(c)] if "scale_" + str(c) in z else None)
+                 for c in z["clips"]}
         return [str(n) for n in z["names"]], [int(p) for p in z["parent"]], z["bind"], clips
 
 
