@@ -1046,3 +1046,11 @@ See the [upstream audit](upstream-engine-research.md). Validate the current imag
 | 0x14c3b10 | Skill tree tab setter including the controller's item-skills tab | Upstream static 93847 |
 | 0x1ea9b0 | Waypoint tab fill, nine stock button entries | Upstream static and hooked in one port |
 | 0x2d6520 | Item property line formatter, descfunc switch | Upstream hooked in one port |
+
+## Loader 1.4.0 / D2R 1.4.0 findings (RVAs are 1.4.0, not build 93847)
+
+| RVA (1.4.0) | Fact | Source, confidence |
+|---|---|---|
+| `0x1b5380` | `MissileCltDoDefault` can free the missile. After calling it, re-find the missile by id (`ClientFindUnit(id, 3)`) instead of using the old pointer | pd2-resurrected #3147; read from code |
+| `0x44b600` | `QueueHit`: damage flag bit 2 = already filled, so it skips `WeaponDamage` (`0x44c030` there). A hit landed when `(r & 1) && !(r & 0x8380)`. The vanilla functions at `0x922a0` / `0x91e30` are `0x56d050` / `0x56cbe0` here, signature `(game, unit, &dmg)` | pd2-resurrected #3146; verified in the 1.4.0 dump |
+| `0x44ece0` | Per-recipient XP function. It calls the stock level-difference factor `0x44fef0` at +0x90, before the party share and the level cap | pd2-resurrected PR for #2026; read from signature bytes |
