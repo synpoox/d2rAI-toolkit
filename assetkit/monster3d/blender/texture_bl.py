@@ -14,7 +14,7 @@ prep   writes pos, nrm, cov (the rest-pose surface position and normal of every 
        and verts, tris (LOD0 in rest pose) for the numpy depth test, and thick: how far an inward ray from each texel
        travels before it leaves the body (capped at a tenth of the body's height), so thin parts (claws, spikes, horns) can be
        told from the bulk.
-apply  bakes the tangent normal map from the HIGH mesh (when there is one) and ambient occlusion, packs orm.png
+apply  bakes the tangent normal map and ambient occlusion from the HIGH mesh (AO from LOD0 itself when there is none), packs orm.png
        (R occlusion, G roughness, B metal), and points the master's Base Color / Normal / Roughness / Metallic images at the
        new files; orm.png also sits in the material on an unlinked image node named "orm", which author_bl.py export finds.
        The images are found by following the material's links, so a re-bake that made `.001` copies still lands on the right node.
@@ -193,10 +193,14 @@ def cmd_apply(d):
         n.image.filepath_raw = str(d / "normal.png"); n.image.file_format = "PNG"; n.image.save()
         mat.node_tree.nodes.remove(n)
         out["normal"] = d / "normal.png"
-        hi.select_set(False); hi.hide_render = True; hi.hide_set(True)
-    bpy.ops.object.select_all(action="DESELECT"); lo.select_set(True); bpy.context.view_layer.objects.active = lo
     n = bake_target(mat, "ao_bake", True)
-    bpy.ops.object.bake(type="AO", margin=8)
+    if hi is not None:                               # AO of the high-poly's surface, same cage and ray as the normal map
+        bpy.ops.object.bake(type="AO", use_selected_to_active=True, cage_extrusion=float(opt("--cage", 0.06)),
+                            max_ray_distance=float(opt("--ray", 0.12)), margin=8)
+        hi.select_set(False); hi.hide_render = True; hi.hide_set(True)
+    else:
+        bpy.ops.object.select_all(action="DESELECT"); lo.select_set(True); bpy.context.view_layer.objects.active = lo
+        bpy.ops.object.bake(type="AO", margin=8)
     px = np.empty(SIZE * SIZE * 4, np.float32); n.image.pixels.foreach_get(px)
     ao = px.reshape(SIZE, SIZE, 4)[..., 0]
     # the bake leaves texels outside every chart black; mips blend them into chart edges and darken the whole model in game

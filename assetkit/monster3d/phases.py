@@ -3,7 +3,7 @@
   image3d    gen.generate_mesh (after gen.crop.crop_rgba when a box is given) per entry of <work>/image3d.json
   rig        `author rig` (donor rig.json), author_bl.py rig, rig_bl.py on refine's mesh.npz (with monster.json `absent` as --absent) -> rig/fit.blend
   texture    rig/fit.blend + refine's UVs (texture_bl.py uv) -> texproj texture with <work>/texture.json -> texture/master.blend;
-             the tangent normal map and AO are baked from refine/body_high.npz (the raw generated surface) onto the game mesh
+             the tangent normal map and AO are baked from refine/body_high.npz (the generated surface cut and grafted like the game mesh, full resolution) onto the game mesh
   clips      texture/master.blend -> clips_bl.py clips -> <work>/master.blend (the master every later step reads)
   export     author_bl.py export and render, `author hd` and `author legacy` -> export/, stage/overlay, render/, data/
   integrate  stage/overlay and data/ copied into the project's data folder, the unit in its hd/character/monsters.json,

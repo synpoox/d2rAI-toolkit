@@ -27,7 +27,7 @@ runner imports this without them.
               follow that chain's hand bone alone
 
 Writes <work>/mesh.npz (verts, faces: what the rig and qa phases read), refine/body.npz (verts, faces, uv),
-refine/body_high.npz (the generated surface before remesh and decimate: the texture phase bakes normals and AO from it), refine/part_<i>.npz (placed parts) and refine/report.json (placements and gate); all deleted first, so a failed run leaves none.
+refine/body_high.npz (the generated surface with the game mesh's cuts and grafted parts, before remesh and decimate: the texture phase bakes normals and AO from it), refine/part_<i>.npz (placed parts) and refine/report.json (placements and gate); all deleted first, so a failed run leaves none.
 """
 from __future__ import annotations
 

@@ -244,7 +244,8 @@ def cmd_hd(a):
     nrm = img("normal")
     rough = img("roughness", "L")
     orm = img("orm")                                                # R occlusion, G roughness, B metal (texproj apply)
-    spec = int(round(255 * float(m.get("specular", 0.25))))
+    # ORM alpha (specular level): every native monster ORM (character/enemy, build 93847) has 255; "specular" 0 for matte
+    spec = int(round(255 * float(m.get("specular", 1.0))))
     px = {"alb": np.dstack([alb if alb is not None else np.full((size, size, 3), 128, np.uint8),
                             np.full((size, size), 255, np.uint8)]),
           "nrm": dxt5nm(nrm) if nrm is not None else np.tile(np.array([255, 128, 0, 128], np.uint8), (size, size, 1)),
