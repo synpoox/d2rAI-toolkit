@@ -7,6 +7,9 @@
   python testing/game_ctl.py --slot N cursor               is an item held on the cursor? (inventory open)
   python testing/game_ctl.py --slot N key esc enter ctrl+s  keys, as window messages
   python testing/game_ctl.py --slot N click 0.5 0.5 [right] [shift|ctrl]  click at a fraction of the client area
+  python testing/game_ctl.py --slot N hold --button left|right --x FX --y FY --ms 1500 [--shift]  hold a button (walks)
+  python testing/game_ctl.py --slot N copylog --x FX --y FY   click the Combat Log "Copy to Clipboard" button, print the
+                                                              text, put the previous clipboard text back
   python testing/game_ctl.py --slot N console "some command"  a console line, run through the plugin harness
   python testing/game_ctl.py --slot N pair NAME LEVEL,X,Y  warp, light up, save a side-by-side HD|legacy (g) PNG
   python testing/game_ctl.py --slot N moved click FX FY | key KEY..   did the character move? (exit 1 = no)
@@ -584,6 +587,61 @@ def fit_window(hwnd: int, client_w: int, client_h: int, x: int, y: int) -> tuple
     return client_size(hwnd)
 
 
+def clipboard_get() -> str | None:
+    """The clipboard's text, or None when it holds no text. Windows only."""
+    need_windows("the clipboard")
+    import ctypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    u.GetClipboardData.restype = ctypes.c_void_p
+    k.GlobalLock.restype = ctypes.c_void_p
+    if not u.OpenClipboard(None):
+        raise GameCtlError("the clipboard is busy")
+    try:
+        h = u.GetClipboardData(13)  # CF_UNICODETEXT
+        if not h:
+            return None
+        p = k.GlobalLock(h)
+        try:
+            return ctypes.wstring_at(p)
+        finally:
+            k.GlobalUnlock(h)
+    finally:
+        u.CloseClipboard()
+
+
+def clipboard_set(text: str | None) -> None:
+    """Put text on the clipboard; None empties it. Windows only."""
+    need_windows("the clipboard")
+    import ctypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    k.GlobalAlloc.restype = ctypes.c_void_p
+    k.GlobalLock.restype = ctypes.c_void_p
+    if not u.OpenClipboard(None):
+        raise GameCtlError("the clipboard is busy")
+    try:
+        u.EmptyClipboard()
+        if text is not None:
+            data = text.encode("utf-16-le") + b"\0\0"
+            h = k.GlobalAlloc(0x42, len(data))  # GMEM_MOVEABLE | GMEM_ZEROINIT
+            ctypes.memmove(k.GlobalLock(h), data, len(data))
+            k.GlobalUnlock(h)
+            u.SetClipboardData(13, ctypes.c_void_p(h))
+    finally:
+        u.CloseClipboard()
+
+
+@contextlib.contextmanager
+def clipboard_restored(get=None, set_=None):
+    """Keep the person's clipboard: whatever the body copies, the old text is put back. shortcut: text only, an image
+    or file list on the clipboard is not restored (it is emptied); upgrade if a lane needs that."""
+    get, set_ = get or clipboard_get, set_ or clipboard_set
+    old = get()
+    try:
+        yield
+    finally:
+        set_(old)
+
+
 def post(hwnd: int, msg: int, wparam: int, lparam: int) -> None:
     _user32().PostMessageW(hwnd, msg, wparam, lparam)
 
@@ -704,9 +762,11 @@ class Game:
             post(hwnd, WM_CHAR, ord(ch), 1)
             time.sleep(0.03)
 
-    def click(self, fx: float, fy: float, button: str = "left", move_only: bool = False, mods=()) -> None:
+    def click(self, fx: float, fy: float, button: str = "left", move_only: bool = False, mods=(),
+              hold: float = 0.08) -> None:
         """Click at a fraction (0..1) of the client area. The game reads the position and buttons from the harness
-        block, so the real cursor never moves; window messages are posted as well."""
+        block, so the real cursor never moves; window messages are posted as well. hold: seconds the button stays
+        down (a long hold on the ground walks the character, also with shift)."""
         hwnd = self.need_window()
         hn = self.need_harness()
         hn.activate()  # only clicks take the virtual cursor; `release` gives it back
@@ -729,11 +789,19 @@ class Game:
         hn.set_mods(mods)  # shift-click equips an inventory item, ctrl-click drops it
         hn.buttons(bit)
         post(hwnd, down, bit, lp(x, y))
-        time.sleep(0.08)
+        time.sleep(hold)
         hn.buttons(0)
         hn.set_mods(())
         post(hwnd, up, 0, lp(x, y))
         time.sleep(0.4)
+
+    def copy_log(self, fx: float, fy: float, settle: float = 0.5) -> str:
+        """Click the Combat Log's "Copy to Clipboard" button at (fx, fy), return the text and restore the clipboard."""
+        with clipboard_restored():
+            clipboard_set(None)  # so an unchanged clipboard cannot pass for a fresh copy
+            self.click(fx, fy)
+            time.sleep(settle)
+            return clipboard_get() or ""
 
     # ------------------------------------------------------------ console
 
@@ -975,7 +1043,7 @@ def split_own_options(argv: list[str]) -> int | None:
         elif t in ("--slot", "--config", "--owner"):
             skip = True
         elif not t.startswith("-"):
-            return i if t in ("pair", "moved") else None
+            return i if t in ("pair", "moved", "hold", "copylog") else None
     return None
 
 
@@ -985,7 +1053,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--slot", type=int, help="slot number (or MODKIT_SLOT); slot 1 is refused")
     ap.add_argument("--owner", help="the lock owner this run acts as (default MODKIT_RUN)")
     ap.add_argument("cmd", nargs="?", choices=("status", "start", "stop", "shot", "key", "click", "console", "harness",
-                                                  "release", "pair", "moved", "cursor"))
+                                                  "release", "pair", "moved", "cursor", "hold", "copylog"))
     ap.add_argument("args", nargs="*")
     argv = sys.argv[1:] if argv is None else list(argv)
     own = split_own_options(argv)  # pair and moved parse their own options, in any position: hand them the rest raw
@@ -1055,6 +1123,20 @@ def _run(g: Game, a) -> int:
         rest = args[2:]
         g.click(float(args[0]), float(args[1]), "right" if "right" in rest else "left",
                 mods=[m for m in rest if m in MOD_BITS])
+    elif c in ("hold", "copylog"):
+        p = argparse.ArgumentParser(prog=f"game_ctl {c}")
+        p.add_argument("--x", type=float, required=True, help="fraction of the client width (0..1)")
+        p.add_argument("--y", type=float, required=True, help="fraction of the client height (0..1)")
+        if c == "hold":
+            p.add_argument("--button", choices=tuple(BUTTON_BITS), default="left")
+            p.add_argument("--ms", type=int, default=1500)
+            p.add_argument("--shift", action="store_true")
+        o = p.parse_args(args)
+        if c == "copylog":
+            print(g.copy_log(o.x, o.y))
+        else:
+            g.click(o.x, o.y, o.button, mods=["shift"] if o.shift else [], hold=o.ms / 1000)
+            print(f"held {o.button} {o.ms} ms at {o.x:g},{o.y:g}")
     elif c == "console":
         text = g.console_text(" ".join(args))
         print(text.rstrip() or "(no output captured)")
