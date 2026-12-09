@@ -26,6 +26,8 @@ class RefinePhase(unittest.TestCase):
         self.w = Path(self.t.name)
         (self.w / "concept").mkdir()
         (self.w / "concept" / "front.png").write_bytes(b"sheet")
+        for n in ("hold.png", "readability.png"):            # the approval covers hold and readability (#562)
+            (self.w / "concept" / n).write_bytes(n.encode())
         (self.w / "body.glb").write_bytes(b"glb")
         self.spec(2.0)
         run.approve(self.w)
