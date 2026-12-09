@@ -684,6 +684,22 @@ What went wrong in real test runs.
 - **`cheat item` and `cheat gold` do not work** as the item or gold source. Use `cheat spawn <code>,inv 0` and
   `cheat uniques <row>`, with codes and rows from the installed mod's built tables
   ([cheat-commands.md](../knowledge/cheat-commands.md)). Turn debug on with `debug_mode` first (`debug mode` toggles it, so it can turn it off); `goto` is typed without the `cheat` prefix.
+- **Spawn the one item a check needs** into the inventory with the console (`cheat spawn <code>,inv 0`, or
+  `cheat uniques <row>`); do not edit saves for a single item.
+- **Hit a moving monster:** `cheat monfreeze 1` freezes monsters so they can be targeted. Holding a button on a ground
+  spot walks the character, even with shift, so take a fresh screenshot and hold on the frozen monster's current screen
+  position: `game_ctl.py --slot N hold --button left --x FX --y FY --ms 1500 [--shift]` (FX, FY are fractions of the
+  client area, like `click`).
+- **`cheat monster !<row>`** takes a 0-based data-row index, not the Id; confirm the row by spawning a known monster first.
+- **Mephisto** spawns inside his council: clear it, or use another prime evil.
+- **The green aura** on a level 99 character is the level aura, not god mode.
+- **Monster health bars do not show in screenshots.** For exact life before and after a hit, open the debug Combat
+  Log (after `debug_mode`; it shows `dmg=` and `hp=`). Reading it through "Copy to Clipboard" overwrites the person's
+  clipboard, so use `game_ctl.py --slot N copylog --x FX --y FY` (FX, FY: the Copy button): it clears the clipboard,
+  clicks, prints the text and puts the previous text back (text only; an image or file list is lost). In Python use
+  `game_ctl.clipboard_restored()`.
+- **A plugin's own log counters** (for example "crushing blows" in a core-rules-style plugin) are useful proof that a
+  rule fired; read them with the log offset method above.
 - **Wait for conditions, not for time.** Prefer a log event or a screen change to a fixed sleep. Take the screenshot
   before the assertion.
 - **`--no-validate` is debt.** An install or build that skips the validator does not prove the validator is clean.
