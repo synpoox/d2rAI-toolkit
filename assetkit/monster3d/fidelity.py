@@ -435,9 +435,26 @@ def hops(x: str, y: str, parent: dict, limb_words=LIMB_WORDS) -> int:
     return 99 if com is None else cx.index(com) + cy.index(com)
 
 
+PATH_OPTS = ("--out", "--save", "--report", "--json")
+
+
+def abs_paths(extra: list) -> list:
+    """Path options made absolute: Blender does not run in the caller's folder, so a relative --out landed under C:\."""
+    out, it = [], iter(extra)
+    for x in it:
+        k, eq, v = x.partition("=")
+        if k in PATH_OPTS and eq:
+            out.append("%s=%s" % (k, Path(v).resolve()))
+        elif x in PATH_OPTS:
+            out += [x, str(Path(next(it)).resolve())]
+        else:
+            out.append(x)
+    return out
+
+
 def cmd_blender(a, sub, extra):
     from assetkit.monster3d.phases import _blender
-    r = _blender(a.blend, "fidelity_bl.py", sub, *extra, ok=(0, 1))
+    r = _blender(str(Path(a.blend).resolve()) if a.blend else None, "fidelity_bl.py", sub, *abs_paths(extra), ok=(0, 1))
     lines = [l for l in r.stdout.splitlines() if l.startswith("FID")]
     print("\n".join(lines) if lines else ((r.stderr or "") + r.stdout)[-1500:])
     return r.returncode
