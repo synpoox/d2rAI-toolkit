@@ -1,4 +1,4 @@
-"""TRELLIS.2 mesh adapter (shape only): runs `_trellis2_run.py` as a subprocess in TRELLIS.2's own venv.
+"""TRELLIS.2 mesh adapter: the shape as OUT.glb and the generator's PBR as OUT.tex.glb; runs `_trellis2_run.py` as a subprocess in TRELLIS.2's own venv.
 
 Settings in `[monster3d.gen]`: `trellis2_python` (the venv's python), `trellis2_repo` (a microsoft/TRELLIS.2 checkout),
 `trellis2_weights` (a local copy of microsoft/TRELLIS.2-4B), `trellis2_dino` (a local copy of the DINOv3 ViT-L/16 encoder
