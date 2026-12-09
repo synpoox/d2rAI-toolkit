@@ -211,6 +211,9 @@ def pick_actions(a):
 
 
 def use_action(rig, act):
+    for pb in rig.pose.bones:                           # a channel this action does not key keeps the last action's value
+        pb.location, pb.scale = (0, 0, 0), (1, 1, 1)
+        pb.rotation_quaternion, pb.rotation_euler = (1, 0, 0, 0), (0, 0, 0)
     rig.animation_data_create()
     rig.animation_data.action = act
     if hasattr(act, "slots") and act.slots:            # Blender 4.4+: an action animates nothing until its slot is set
@@ -228,11 +231,17 @@ def cmd_dump(a):
     sc = bpy.context.scene
     for act in pick_actions(a):
         use_action(rig, act)
-        f0, f1 = (int(math.floor(x)) for x in act.frame_range)
-        fr = list(range(f0, max(f0, int(math.ceil(act.frame_range[1]))) + 1))
+        f0, f1 = (float(x) for x in act.frame_range)
+        fr = [f0 + i for i in range(int(math.floor(f1 - f0 + 1e-6)) + 1)]   # whole frames from the range's start
+        if f1 - fr[-1] > 1e-6:
+            fr.append(f1)                                                   # and its end, when that is fractional
+        scaled = sorted({fc.data_path.split('"')[1] for fc in act.fcurves if fc.data_path.endswith(".scale")
+                         and any(abs(k.co[1] - 1.0) > 1e-4 for k in fc.keyframe_points)})
+        if scaled:
+            print("dump %s: bone scale is not carried over (%s)" % (act.name, ", ".join(scaled)), flush=True)
         W = []
         for f in fr:
-            sc.frame_set(f)
+            sc.frame_set(int(math.floor(f)), subframe=f - math.floor(f))
             W.append([np.array(CI @ rig.pose.bones[b.name].matrix @ o) for b, o in zip(bones, offs)])
         out[act.name] = (fr, W)
         print("dump", act.name, len(fr), "frames", flush=True)

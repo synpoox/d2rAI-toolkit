@@ -13,7 +13,8 @@ The re-apply keeps world-space motion, bone by bone with the same name: each bon
 source's (its rotation is the source's; the D2R bind frames are what the rig fit kept from the donor, so this is the
 rest-axis correction: a bone whose rest pose changed still points where the source pointed). Translations keep the
 target's own bone lengths: a bone's local offset is the target's bind offset plus the source's offset change from its
-bind, scaled by the two skeletons' size ratio. A clip re-applied onto the same bind comes back unchanged. Bones the
+bind, scaled by the two skeletons' size ratio (summed bone lengths). Bone scale is not carried (dump names a clip that
+animates it). A clip re-applied onto the same bind comes back unchanged. Bones the
 source lacks stay at the target's bind relative to their parent. The result is keyed on every integer frame, one
 quaternion hemisphere per bone; polish it by hand.
 """
@@ -31,10 +32,11 @@ def rigid(W):
     return W
 
 
-def size(bind):
-    """Mean distance of the bone heads from their centroid: the skeleton's size for the translation ratio."""
+def size(bind, parent):
+    """Sum of the bones' lengths (head to parent head): the skeleton's size for the translation ratio. It does not
+    change when only the rest pose changes."""
     P = np.asarray(bind)[:, :3, 3]
-    return float(np.linalg.norm(P - P.mean(0), axis=1).mean()) or 1.0
+    return float(sum(np.linalg.norm(P[i] - P[p]) for i, p in enumerate(parent) if p >= 0)) or 1.0
 
 
 def retarget(src_names, src_parent, src_bind, src_worlds, tgt_names, tgt_parent, tgt_bind):
@@ -42,7 +44,7 @@ def retarget(src_names, src_parent, src_bind, src_worlds, tgt_names, tgt_parent,
     src_bind = np.array([rigid(m) for m in src_bind])
     tgt_bind = np.array([rigid(m) for m in tgt_bind])
     si = {n: i for i, n in enumerate(src_names)}
-    k = size(tgt_bind) / size(src_bind)
+    k = size(tgt_bind, tgt_parent) / size(src_bind, src_parent)
 
     def local(W, parent, i):
         p = parent[i]
@@ -123,11 +125,19 @@ def donor_source(donor, out, wanted=None, fps=25.0):
                                                             ", ".join(sorted(clip_set))))
     clips = {}
     for c in pick:
-        n = max(1, int(round(clip_set[c].duration * fps)))
-        fr = np.arange(n + 1, dtype=float)
+        fr = sample_frames(clip_set[c].duration, fps)
         clips[c] = (fr, np.array([gr2.pose_at(sk, clip_set[c], float(f) / fps).worlds for f in fr]))
     save_source(out, names, [b["parent"] for b in bones], [b["world"] for b in bones], clips)
     print("source %s: %d bones, clips %s -> %s" % (donor, len(names), ", ".join(pick), out))
+
+
+def sample_frames(duration, fps):
+    """Frames 0, 1, ... at fps up to the clip's end, with the end itself as the last (fractional) frame."""
+    end = max(duration * fps, 1.0)
+    fr = list(np.arange(0.0, np.floor(end + 1e-6) + 1.0))
+    if end - fr[-1] > 1e-6:
+        fr.append(end)
+    return np.array(fr)
 
 
 def _skeleton_tree(path):

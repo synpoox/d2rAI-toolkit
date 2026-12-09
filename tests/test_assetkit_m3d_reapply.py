@@ -10,7 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError as _e:
+    raise unittest.SkipTest("assetkit.monster3d.reapply needs numpy: %s" % _e)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -64,7 +67,7 @@ class Retarget(unittest.TestCase):
         out = reapply.retarget(NAMES, PARENT, BIND_A, src, NAMES, PARENT, BIND_B)[0]
         for i in range(3):
             self.assertTrue(np.allclose(out[i][:3, :3], src[0][i][:3, :3], atol=1e-9))
-        k = reapply.size(np.array(BIND_B)) / reapply.size(np.array(BIND_A))
+        k = reapply.size(np.array(BIND_B), PARENT) / reapply.size(np.array(BIND_A), PARENT)
         # the forearm sits the target's upper-arm length from the elbow along the posed upper arm's own bind offset
         lb = (np.linalg.inv(BIND_B[1]) @ BIND_B[2])[:3, 3]
         self.assertTrue(np.allclose(out[2][:3, 3], out[1][:3, 3] + out[1][:3, :3] @ lb, atol=1e-9))
@@ -76,8 +79,21 @@ class Retarget(unittest.TestCase):
         src[0][:3, 3] += (0, -0.3, 0)        # the root dips
         src[1:] = [src[0] @ np.linalg.inv(BIND_A[0]) @ m for m in BIND_A[1:]]
         out = reapply.retarget(NAMES, PARENT, BIND_A, [src], NAMES, PARENT, BIND_B)[0]
-        k = reapply.size(np.array(BIND_B)) / reapply.size(np.array(BIND_A))
+        k = reapply.size(np.array(BIND_B), PARENT) / reapply.size(np.array(BIND_A), PARENT)
         self.assertTrue(np.allclose(out[0][:3, 3], np.array(BIND_B[0])[:3, 3] + k * np.array([0, -0.3, 0])))
+
+    def test_pose_only_rebind_keeps_root_travel(self):
+        # the chain folded at the elbow, both bones still 1 long: same size, so a 0.30 root dip stays 0.30
+        fold = [M(t=(0, 1, 0)), M(t=(0.2, 1, 0)), M(rot("z", 90), (1.2, 1, 0))]
+        self.assertAlmostEqual(reapply.size(np.array(fold), PARENT), reapply.size(np.array(BIND_A), PARENT))
+        src = pose(BIND_A, (0, 0, 0))
+        src[0][:3, 3] += (0, -0.3, 0)
+        out = reapply.retarget(NAMES, PARENT, BIND_A, [src], NAMES, PARENT, fold)[0]
+        self.assertAlmostEqual(out[0][1, 3], 1 - 0.3)
+
+    def test_donor_sampling_ends_on_the_clip_end(self):
+        self.assertEqual(list(reapply.sample_frames(0.97, 25)), [float(i) for i in range(25)] + [24.25])
+        self.assertEqual(list(reapply.sample_frames(0.96, 25)), [float(i) for i in range(25)])
 
     def test_missing_source_bone_stays_at_bind(self):
         src = np.array([pose(BIND_A, (0, 30, 0))[:2]])
@@ -111,6 +127,15 @@ for f in range(0, 9):
     for n, ax, k in (("upper", (0, 0, 1), 10), ("fore", (1, 0, 0), -15)):
         pb = rig.pose.bones[n]; pb.rotation_mode = "QUATERNION"
         pb.rotation_quaternion = Quaternion(ax, math.radians(k * f)); pb.keyframe_insert("rotation_quaternion", frame=f)
+half = act.copy(); half.name = "half"; half.use_fake_user = True
+half.use_frame_range = True; half.frame_range = (0.5, 8.5)           # a fractional range keeps its timing
+grow = bpy.data.actions.new("grow"); grow.use_fake_user = True; rig.animation_data.action = grow
+if grow.slots: rig.animation_data.action_slot = grow.slots[0]
+for f, v in ((0, 1.0), (4, 1.2)):
+    pb = rig.pose.bones["upper"]; pb.scale = (v, v, v); pb.keyframe_insert("scale", frame=f)
+pb.scale = (1, 1, 1)
+rig.animation_data.action = act
+if act.slots: rig.animation_data.action_slot = act.slots[0]
 bpy.ops.wm.save_mainfile()
 '''
 
@@ -158,7 +183,11 @@ class BlenderReapply(unittest.TestCase):
             a, b = self.master(d, "a", BIND_A), self.master(d, "b", BIND_B)
             (d / "anim.py").write_text(ANIMATE)
             self.bl(a, d / "anim.py")
-            self.bl(a, BL / "clips_bl.py", "dump", d / "src.npz")
+            r = self.bl(a, BL / "clips_bl.py", "dump", d / "src.npz")
+            self.assertIn("dump grow: bone scale is not carried over (upper)", r.stdout)
+            self.assertNotIn("dump swing: bone scale", r.stdout)
+            fr = reapply.load_source(d / "src.npz")[3]["half"][0]
+            self.assertEqual((fr[0], fr[-1], len(fr)), (0.5, 8.5, 9))
             src = self.worlds(d, a, "swing")
             # same rest pose: unchanged
             self.bl(a, BL / "clips_bl.py", "reapply", d / "src.npz", "--save", d / "a2.blend")
@@ -166,6 +195,8 @@ class BlenderReapply(unittest.TestCase):
             for f in src:
                 for n in NAMES:
                     self.assertTrue(np.allclose(same[f][n], src[f][n], atol=1e-4), (f, n))
+            (d / "rng.py").write_text("import bpy\nprint('RANGE', tuple(bpy.data.actions['half'].frame_range))\n")
+            self.assertIn("RANGE (0.5, 8.5)", self.bl(d / "a2.blend", d / "rng.py").stdout)
             # the other rest pose: every bone turned as the source's, the target's own lengths
             self.bl(b, BL / "clips_bl.py", "reapply", d / "src.npz", "--save", d / "b2.blend", "--actions", "swing")
             moved = self.worlds(d, d / "b2.blend", "swing")
