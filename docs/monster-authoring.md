@@ -347,7 +347,8 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   set from `refine/body_high.npz`, with `texture.json` `cage` and `ray`.
 - Roughness and metal are packed into each set's ORM from the set's images
   (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, bake its colour,
-  roughness and metal onto the game mesh's UVs with `fidelity pbrbake`, which writes those images.
+  roughness and metal onto the game mesh's UVs with `fidelity pbrbake` and apply them with `texture_bl.py apply` (not
+  the projection, which writes its own).
   Bake colour through `EMIT`, never `DIFFUSE`: a diffuse colour bake multiplies by (1 - metal).
 - Watch for near-black AO (a two-sided high-poly sheet: the ray leaving its back hits the body; lower `ray` or fix the
   sheet), inverted normals on two-sided sheets, and inside-out faces after the voxel skin. Look at every baked map and a

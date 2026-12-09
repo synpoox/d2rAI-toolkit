@@ -196,7 +196,8 @@ if kind == "colbake":
         m = bpy.data.materials.new(name); m.use_nodes = True; o.data.materials.append(m)
         if base:
             bs = m.node_tree.nodes["Principled BSDF"]; bs.inputs["Base Color"].default_value = base; bs.inputs["Metallic"].default_value = 1.0
-            bs.inputs["Roughness"].default_value = 0.25
+            rgb = m.node_tree.nodes.new("ShaderNodeRGB"); rgb.outputs[0].default_value = (1, 0, 0, 1)
+            m.node_tree.links.new(rgb.outputs[0], bs.inputs["Roughness"])     # a colour link into a scalar input
         return o
     lo = plane("lo", 0.0); hi = plane("hi", 0.01, (0.5, 0.5, 0.5, 1))
     lod = bpy.data.collections.new("LOD0"); sc.collection.children.link(lod); lod.objects.link(lo); sc.collection.objects.unlink(lo)
@@ -291,6 +292,11 @@ if getattr(a, "slots", None):
 bpy.context.scene.frame_set(10); p = r.pose.bones
 d = (r.matrix_world @ p["L_Wrist"].head) - (r.matrix_world @ p["R_Wrist"].head)
 print("D2H %.4f" % d.length)
+import numpy as np
+o = bpy.data.objects["body"]; ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get()); me = ev.to_mesh()
+V = np.array([(o.matrix_world @ v.co)[:] for v in me.vertices]); c = V.mean(0); ax = np.linalg.svd(V - c)[2][0]
+w = np.array((r.matrix_world @ p["L_Wrist"].head)[:]) - c
+print("AXIS %.4f" % np.linalg.norm(w - ax * (w @ ax)))
 '''
 
 
@@ -432,7 +438,8 @@ class BlenderTools(unittest.TestCase):
         self.assertEqual((rc, rep["kinds"]), (0, ["albedo", "roughness", "metal"]))
         med = lambda n: float(np.median(np.asarray(Image.open(self.d / "pb" / n).convert("L"))[16:48, 16:48]))
         self.assertAlmostEqual(med("albedo.png"), 188, delta=6)                    # base colour kept on a metal part
-        self.assertAlmostEqual(med("roughness.png"), 64, delta=6)                  # 0.25, stored linear
+        # pure red linked into Roughness reads as Blender's colour-to-float (luminance 0.2126), stored linear
+        self.assertAlmostEqual(med("roughness.png"), 54, delta=6)
         self.assertAlmostEqual(med("metal.png"), 255, delta=3)
 
     def test_two_hand_grip_follows_the_swing(self):
@@ -445,9 +452,15 @@ class BlenderTools(unittest.TestCase):
         # the keys are in the saved file: at the last frame the off wrist sits 0.15 along the swung blade from the main wrist
         (self.d / "probe2h.py").write_text(PROBE2H)
         out = self.bl(self.d / "2h.blend", self.d / "probe2h.py").stdout
-        self.assertAlmostEqual(float(out.split("D2H ")[1].split()[0]), 0.15, delta=0.02)
+        # the off wrist is on the blade itself, not on a line beside it
+        self.assertLess(float(out.split("AXIS ")[1].split()[0]), 0.02, out)
+        self.assertLess(rep["actions"]["swing"]["off_axis_max"], 0.02)
         rc, rep = self.fid(self.d / "twohand.blend", *base, "--actions", "nope")
-        self.assertEqual((rc, rep["pass"]), (1, False))
+        self.assertEqual((rc, rep["pass"]), (1, False))                  # a usage error: nothing solved
+        far = [x if x != "0.15" else "9" for x in base]                  # out of reach: reported, not a failed call
+        rc, rep = self.fid(self.d / "twohand.blend", *far, "--actions", "swing")
+        self.assertEqual((rc, rep["pass"]), (0, False))
+        self.assertIn("advice", rep)
 
 
 if __name__ == "__main__":

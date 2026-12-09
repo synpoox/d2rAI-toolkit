@@ -8,7 +8,8 @@ views and was fixed by hand. All of them are one command:
 python -m assetkit.monster3d fidelity <tool> ...
 ```
 
-`calib`, `lumcmp`, `lift` and `headcheck` run in Python; `islands`, `weights`, `grip`, `gripframes` and `colbake` run
+`calib`, `lumcmp`, `lift`, `headcheck` and `place` run in Python; `islands`, `weights`, `grip`, `gripframes`, `colbake`
+and `pbrbake` run
 `assetkit/monster3d/blender/fidelity_bl.py` in Blender (`ASSETKIT_M3D_BLENDER`, or `blender` on PATH) and print one
 `FID <tool> {json}` line. Native references are read from the game through the configured CASC cache (`[game] dir` in
 `assetkit.toml`). None of the tools runs on its own inside `author run`: the agent runs them, reads the numbers, and
@@ -18,9 +19,12 @@ decides.
 |------|------|----------------|
 | After assembly, before rigging the final mesh | `islands` | only with `--save` |
 | When the mesh is skinned, or re-skinned from a posed copy | `weights` | writes `--save` |
+| When a separately generated part is seated on the body | `place` | writes `--out` (a transform) |
 | After `weights`, for a monster holding a rigid weapon | `grip` | only with `--seat --save` (exit 1 on fail) |
+| After the main hand is seated, for a two-handed weapon | `grip --two-hand` | only with `--save` (never fails on a miss) |
 | After the clips are keyed, for a held weapon | `gripframes` | no (exit 1 on fail) |
 | When a colour map is baked from a PBR high-poly | `colbake` | writes `--out` |
+| When the generator's colour, roughness and metal are kept | `pbrbake` | writes `--out` |
 | After the texture phase (PNG maps) and after `author hd` (.texture) | `calib` | only with `--recal` |
 | After `author hd`, on the stage | `lumcmp`, `headcheck` | no |
 | Only when the owner approves a brighter albedo | `lift` | yes, keeps a base copy |
@@ -112,13 +116,19 @@ value) is wired into emission for the bake. `--cage` and `--ray` as in the textu
 
 `colbake` plus roughness and metal: bakes the high-poly's Base Color, Roughness and Metallic inputs (linked images or
 values) onto LOD0's UVs through EMIT, one image per kind and texture set, written as `albedo.png`, `roughness.png`,
-`metal.png` (`set<i>_<kind>.png` for material i > 0): the files the texture phase reads into each set's ORM. Roughness
-and metal are stored linear (Non-Color).
+`metal.png` (`set<i>_<kind>.png` for material i > 0): the files `texture_bl.py apply` reads into each set's ORM.
+Roughness and metal are stored linear (Non-Color); a colour linked into those inputs is converted as the Principled
+input converts it (luminance).
 
 ```
-fidelity pbrbake master.blend --out texture/ [--kinds albedo,roughness,metal] [--high NAME] [--object NAME] [--size 2048]
+fidelity pbrbake master.blend --out pbr/ [--kinds albedo,roughness,metal] [--high NAME] [--object NAME] [--size 2048]
                  [--cage 0.06] [--ray 0.12]
+blender -b master.blend -noaudio --python assetkit/monster3d/blender/texture_bl.py -- apply pbr/ [--high NAME]
 ```
+
+Apply the baked maps with `texture_bl.py apply` (it bakes the normal map and AO and packs the ORM); do not run the
+concept projection (the runner's texture phase) over them: it writes its own `albedo.png`, `roughness.png` and
+`metal.png`.
 
 Look at every map before the texture phase uses it, then calibrate against the native monster (`calib --recal`): a
 generator's metal mask is often noisy on cloth and bone.
@@ -239,11 +249,14 @@ fidelity grip master.blend --two-hand --hand R_Wrist --off-hand L_Wrist --weapon
 ```
 
 The weapon axis comes from the weapon's vertices at bind pose, oriented toward `--toward` (a bind-pose point: the
-pommel when the off hand goes below the main hand, the tip when above). In each frame the off wrist's head goes on the
-line through the main wrist's head parallel to the posed weapon axis, `--spacing` along it, solved by a 2-bone IK on the
+pommel when the off hand goes below the main hand, the tip when above). In each frame (every integer frame and every
+frame the clip has a key on) the off wrist's head goes on the posed weapon axis, `--spacing` along it from the main
+grip point (the main wrist's head projected onto the axis), solved by a 2-bone IK on the
 off hand's forearm and upper arm with a pole at the off shoulder plus `--pole` (world units; default `0,1,0`, behind).
 The upper arm and forearm rotations are keyed (one quaternion hemisphere); the off wrist keeps its clip rotation. The
-report gives each clip's worst miss; exit 1 when one passes `--tol` (out of reach or a bad pole). The artist sets the
+report gives each clip's worst miss and the off wrist's worst distance from the axis, with an `advice` line when a
+miss passes `--tol` (out of reach or a bad pole); the call still succeeds. The rest pose is not changed: the bind is
+the mesh's, so a two-handed rest is modelled into the mesh. The artist sets the
 spacing, the pole and the clips; check the result with `gripframes --off-hand` and the frame grids. On Leoric the off
 wrist's roll about the forearm still had to move into the forearm's roll (see the animation section of
 monster-authoring.md).
