@@ -34,6 +34,22 @@ class Doctor(unittest.TestCase):
         rows = doctor.check("codex", "image", {}, which=lambda _x: "C:/bin/codex.exe")
         self.assertEqual(rows, [("codex", "C:/bin/codex.exe", "")])
 
+    def test_configured_codex_name_and_unset_files_dir(self):
+        rows = doctor.check("codex", "image", {"codex": "codex"}, which=lambda x: "C:/bin/codex.exe" if x == "codex" else None)
+        self.assertEqual(rows, [("codex", "C:/bin/codex.exe", "")])         # a name on PATH, not a path on disk
+        self.assertEqual(doctor.check("files", "image", {}), [("files_dir", None, "")])   # optional: direct paths work
+
+    def test_cli_prints_the_report(self):
+        import contextlib
+        import io
+        from unittest import mock
+        from assetkit.monster3d.gen import cli
+        out = io.StringIO()
+        with mock.patch.object(gen, "settings", return_value={}), contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["doctor"]), 0)
+        self.assertRegex(out.getvalue(), r"(?m)^mesh  triposg +NOT usable")
+        self.assertRegex(out.getvalue(), r"(?m)^image files +usable")
+
     def test_every_local_adapter_names_its_settings(self):
         for kind, table in (("mesh", gen.MESH), ("image", gen.IMAGE)):
             for name in table:

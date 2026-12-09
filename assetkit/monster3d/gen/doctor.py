@@ -2,7 +2,7 @@
 
 For each adapter in gen.MESH and gen.IMAGE it checks what the adapter needs, from `[monster3d.gen]`: the local
 models' interpreter, repository and weights paths (each set and present), `codex` on PATH or configured for the codex
-adapter, `files_dir` for the files adapter. It runs nothing and loads no model. The adapter `[monster3d.gen]` picks
+adapter, `files_dir` for the files adapter (optional: it also takes a direct image path). It runs nothing and loads no model. The adapter `[monster3d.gen]` picks
 (mesh / image, else the first) is marked. Nothing fails: it reports, the agent chooses.
 """
 from __future__ import annotations
@@ -28,9 +28,11 @@ def check(name: str, kind: str, cfg: dict, which=shutil.which) -> list:
     rows = []
     for k in needs(name, kind):
         v = cfg.get(k)
-        if k == "codex":
-            exe = v or which("codex")
-            rows.append((k, exe, "" if exe and (v is None or Path(exe).exists()) else "not on PATH and not configured"))
+        if k == "codex":                         # a configured name or path, resolved like the adapter runs it
+            exe = which(str(v or "codex")) or (str(v) if v and Path(v).exists() else None)
+            rows.append((k, exe or v, "" if exe else "not on PATH and not configured"))
+        elif not v and k == "files_dir":
+            rows.append((k, None, ""))           # optional: gen image --files takes a direct path too
         elif not v:
             rows.append((k, None, "not set"))
         else:
