@@ -78,7 +78,8 @@ class Clipboard(unittest.TestCase):
         u.OpenClipboard.return_value = 1
         u.SetClipboardData.return_value = 0
         k.GlobalAlloc.return_value = 0x1000
-        k.GlobalLock.return_value = ctypes.addressof(ctypes.create_string_buffer(64))
+        buf = ctypes.create_string_buffer(64)  # kept alive: memmove writes into it
+        k.GlobalLock.return_value = ctypes.addressof(buf)
         with mock.patch.object(game_ctl, "need_windows", lambda what: None),                 mock.patch.object(ctypes, "windll", mock.Mock(user32=u, kernel32=k), create=True):
             with self.assertRaises(game_ctl.GameCtlError):
                 game_ctl.clipboard_set("x")
