@@ -1,4 +1,6 @@
-"""The game check of an authored monster: a crop of every mode, in HD and in Legacy, that a reviewer reads without the game.
+"""Optional helper for the game check of an authored monster (docs/testing.md, Check a monster's modes): a crop of every
+mode, in HD and in Legacy, that a reviewer reads without the game. The agent drives the check and reads every crop;
+this only catches each mode's first frame and writes the files.
 
     python testing/monster_check.py --slot N --monster <monster.json> --work <run folder> [--modes NU,WL,A1,A2,GH,DT,DD]
         [--seconds 45] [--spawn "cheat monster <name> @ {x},{y}"] [--offset 6,-6] [--goto 3,4] [--alt] [--box 640x600] [--no-legacy]
@@ -19,7 +21,7 @@ the slot's blz-log.txt that name the unit's folder (a missing file shows there).
 
 The check advises: missing modes are listed, nothing fails the call but a refused slot or no spawned unit. Hazards
 (docs/testing.md, Practical hazards): `cheat mongod 1` kills spawned monsters on 95032; an empty skill slot in the
-unit's AI makes it spawn dying (mode 0); summons pile up, so kill between passes; daylight in town reads best.
+unit's AI makes it spawn dying (mode 0); summons pile up, so kill between passes; open ground in daylight reads best (in town a monster idles).
 """
 from __future__ import annotations
 

@@ -456,6 +456,34 @@ One shot should answer the question. Before each shot:
 - **Before and after pairs** for a visual change: the same spot and settings, old build and new, or HD and legacy.
 - A picture that is not blank is not proof of the effect: say what you expected, then what you saw.
 
+### Check a monster's modes
+
+The agent drives this check step by step and judges every shot; the harness gives it the hands
+([Controlling the game](#controlling-the-game), [Reading units](#reading-units-unit_probe)). The goal: a crop of every
+mode `monster.json` lists, in HD and in Legacy, that a reviewer reads without the game.
+
+1. Lock the slot, start the game, enter with the test character. `debug_mode`, then `god 1` (bare on loader 1.4.0).
+   Never `cheat mongod 1`: on build 95032 spawned monsters died with it.
+2. Leave town (bare `goto <level>`, where the project allows it): in town a spawned monster stands idle. Prefer open
+   ground in daylight; a dark model disappears at night and among dense props.
+3. If ground item labels are on (a loot filter can keep them on), press left Alt once (`game_ctl.py key alt`): it
+   toggles them and the state persists. Check a shot.
+4. Spawn the unit beside the player, not on it: `cheat monster <MonStats id> @ <x>,<y>` with the player's subtile plus
+   about (6, -6) (`probe.modes(PLAYER)` gives it); spawned without a point it stands on the player, hidden. A unit
+   that spawns dying (mode DT at once) has an AI skill slot with no skill: fix the skill columns first.
+5. Watch the modes (`unit_probe.py --seconds 40 --radius 10`, with `--hit` for GH) and take a `game_ctl.py shot` in
+   each mode; crop around the unit (`unit_probe.aim` gives its window point, roughly: the camera moves it by tens of
+   pixels). Look at each crop: the unit must be whole and readable.
+6. DT and DD: `cheat killmonster` kills *a* nearby monster, not necessarily yours; repeat it until yours is in DT,
+   then shoot DT and DD. Kill summons and minions before the next spawn.
+7. Press `g` (Legacy), go to fresh ground, repeat 4 to 6; press `g` again at the end. Stop the game and unlock.
+8. Put the crops in `<work>/game/<hd|legacy>/<MODE>.png` with a `check.json` (captured and missing modes, each crop's
+   sha256, the `blz-log.txt` lines that name the unit) so `author manifest` lists them. A mode the AI never chose is
+   listed as missing with the reason.
+
+[`testing/monster_check.py`](../testing/monster_check.py) is an optional helper for steps 4 to 8 (it catches each
+mode's first frame and writes the crops and `check.json`); the agent still does 1 to 3, reads every crop and decides.
+
 ### Slot commands for a lane
 
 The [testing skill](../.claude/skills/d2r-in-game-testing/SKILL.md) sets the sequence and safety rules.
@@ -655,16 +683,8 @@ What went wrong in real test runs.
   before the assertion.
 - **`--no-validate` is debt.** An install or build that skips the validator does not prove the validator is clean.
   Record the bypass and the errors it hides in the report as a limitation; do not inherit it silently.
-- **A monster check needs a level, not town.** A monster spawned in town stands idle (no walk, no attack): go to a
-  level first (bare `goto <level>`, where the project allows it). Spawn it a few subtiles away (`cheat monster <id> @
-  <x>,<y>`); spawned without a point it stands on the player and is hidden. `cheat killmonster` kills *a* nearby
-  monster, not the one you spawned: repeat it until yours dies. A loot filter can keep every drop's label on screen: left Alt
-  toggles the ground item labels (the state persists), and fresh ground per pass helps. Keep the player alive (`god 1`, bare on loader 1.4.0) and do not set `cheat mongod 1`:
-  on build 95032 spawned monsters died with it. A monster whose AI names a skill slot it has no skill for spawns in
-  the death mode (mode 0): check the skill columns first. Summons and minions pile up between spawns; kill them before
-  the next pass. Read crops in daylight on open ground: night levels and dense props hide a dark model.
-  [`testing/monster_check.py`](../testing/monster_check.py) does the spawning, watching, killing and crops
-  ([monster authoring](monster-authoring.md), the game check).
+- **A monster check** has its own hazards (town idling, the spawn point, `killmonster`'s target, loot labels,
+  `mongod`, empty skill slots): [Check a monster's modes](#check-a-monsters-modes).
 - **Do not kill other people's games.** Clean up only the game you started; the check runner stops games it started and
   leaves games and manual locks it did not.
 
