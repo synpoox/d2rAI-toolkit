@@ -17,8 +17,11 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
-MESH = {"triposg": "mesh_triposg", "trellis2": "mesh_trellis2", "hunyuan3d": "mesh_hunyuan3d"}
+MESH = {"triposg": "mesh_triposg", "trellis2": "mesh_trellis2", "hunyuan3d": "mesh_hunyuan3d", "hunyuan21": "mesh_hunyuan21"}
 IMAGE = {"codex": "image_codex", "files": "image_files", "diffusers": "image_diffusers"}
+LICENCE = {"triposg": "MIT", "trellis2": "MIT code and weights; DINOv3 encoder (Meta DINOv3 licence); nvdiffrast non-commercial",
+           "hunyuan3d": "Tencent Hunyuan Community License (not valid in the EU, UK or South Korea)",
+           "hunyuan21": "Tencent Hunyuan Community License (not valid in the EU, UK or South Korea)"}
 QUALITY = {"low": 7, "medium": 8, "high": 9}     # octree depth; 9 is what the pilot used
 
 
@@ -28,7 +31,8 @@ def settings() -> dict:
     from assetkit import site
     cfg = dict(common._site_cfg().get("gen", {}) or {})
     for k in ("triposg_python", "triposg_repo", "triposg_weights", "trellis2_python", "trellis2_repo", "trellis2_weights",
-              "trellis2_dino", "hunyuan3d_python", "hunyuan3d_repo", "hunyuan3d_weights", "flux2_python", "flux2_weights",
+              "trellis2_dino", "hunyuan3d_python", "hunyuan3d_repo", "hunyuan3d_weights", "hunyuan21_python", "hunyuan21_repo",
+              "hunyuan21_weights", "flux2_python", "flux2_weights",
               "files_dir", "codex"):
         if cfg.get(k) and (k != "codex" or "/" in cfg[k] or "\\" in cfg[k]):
             cfg[k] = site._path(cfg[k])
@@ -52,6 +56,13 @@ def octree_depth(quality) -> int:
     if not 6 <= d <= 10:
         raise ValueError("quality must be one of %s or an octree depth 6..10, got %r" % (", ".join(QUALITY), quality))
     return d
+
+
+def mesh_provenance(adapter=None, cfg=None) -> dict:
+    """The adapter that generate_mesh uses and its licence, for the monster's provenance."""
+    cfg = settings() if cfg is None else cfg
+    name = adapter or cfg.get("mesh") or next(iter(MESH))
+    return {"adapter": name, "licence": LICENCE.get(name, "unknown")}
 
 
 def generate_mesh(image_rgba_path, seed=42, quality="high", out_glb="mesh.glb", adapter=None, cfg=None) -> Path:

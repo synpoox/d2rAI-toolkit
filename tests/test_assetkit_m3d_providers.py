@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from assetkit.monster3d import gen  # noqa: E402
-from assetkit.monster3d.gen import _subproc, image_diffusers, mesh_hunyuan3d, mesh_trellis2  # noqa: E402
+from assetkit.monster3d.gen import _subproc, image_diffusers, mesh_hunyuan21, mesh_hunyuan3d, mesh_trellis2  # noqa: E402
 
 
 class ProviderTests(unittest.TestCase):
@@ -33,7 +33,7 @@ class ProviderTests(unittest.TestCase):
         cfg = {k: str(self.d) for k in mesh_trellis2._KEYS}
         cmd = mesh_trellis2.command("i.png", 7, 9, "o.glb", cfg)
         self.assertEqual(cmd[-3:], ["o.glb", "7", "1024_cascade"])
-        self.assertEqual([mesh_trellis2.pipeline_type(d) for d in (6, 7, 8, 9, 10)], ["512", "512", "1024", "1024_cascade", "1024_cascade"])
+        self.assertEqual([mesh_trellis2.pipeline_type(d) for d in (6, 7, 8, 9, 10)], ["512", "512", "1024", "1024_cascade", "1536_cascade"])
         with self.assertRaises(ValueError):
             mesh_trellis2.command("i.png", 7, 9, "o.glb", {})
         with self.assertRaises(FileNotFoundError):
@@ -45,6 +45,14 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual([mesh_hunyuan3d.resolution(d) for d in (7, 8, 9)], [256, 320, 384])
         with self.assertRaises(ValueError):
             mesh_hunyuan3d.command("i.png", 3, 8, "o.glb", {})
+
+    def test_hunyuan21_command(self):
+        self.assertIn("hunyuan21", gen.MESH)
+        cfg = {k: str(self.d) for k in mesh_hunyuan21._KEYS}
+        self.assertEqual(mesh_hunyuan21.command("i.png", 3, 10, "o.glb", cfg)[-2:], ["3", "512"])
+        self.assertEqual([mesh_hunyuan21.resolution(d) for d in (7, 8, 9, 10)], [256, 320, 384, 512])
+        with self.assertRaises(ValueError):
+            mesh_hunyuan21.command("i.png", 3, 8, "o.glb", {})
 
     def test_diffusers_command_refs_in_order(self):
         cfg = {k: str(self.d) for k in image_diffusers._KEYS}

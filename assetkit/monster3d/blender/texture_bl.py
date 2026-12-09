@@ -15,7 +15,8 @@ prep   writes pos, nrm, cov (the rest-pose surface position and normal of every 
        travels before it leaves the body (capped at a tenth of the body's height), so thin parts (claws, spikes, horns) can be
        told from the bulk.
 apply  bakes the tangent normal map and ambient occlusion from the HIGH mesh (AO from LOD0 itself when there is none), packs orm.png
-       (R occlusion, G roughness, B metal), and points the master's Base Color / Normal / Roughness / Metallic images at the
+       (R occlusion, G roughness, B metal), per texture set (LOD0 material i; set i>0 reads and writes set<i>_<kind>.png,
+       its roughness and metal falling back to the images its material has), and points the master's Base Color / Normal / Roughness / Metallic images at the
        new files; orm.png also sits in the material on an unlinked image node named "orm", which author_bl.py export finds.
        The images are found by following the material's links, so a re-bake that made `.001` copies still lands on the right node.
 look   renders the master (EEVEE, flat light) for the colour match against the concept sheets: the front view to <look.png>,
@@ -167,7 +168,8 @@ def bake_target(mat, name, noncolor):
 def cmd_apply(d):
     d = Path(d)
     rest_pose()
-    mat = lo.data.materials[0]
+    mats = [m for m in lo.data.materials if m]      # one texture set per material; set i>0's files are named set<i>_<kind>.png
+    pre = lambda i: "set%d_" % i if i else ""
     hi = mesh_of(opt("--high"), "HIGH")
     if opt("--high-npz"):
         z = np.load(opt("--high-npz"))
@@ -177,54 +179,80 @@ def cmd_apply(d):
             p.use_smooth = True
     gpu(); sc.cycles.samples = 16
     bpy.ops.object.select_all(action="DESELECT")
-    out = {}
+    s2a = dict(use_selected_to_active=True, cage_extrusion=float(opt("--cage", 0.06)), max_ray_distance=float(opt("--ray", 0.12)))
+
+    def bake(kind, **kw):
+        """One bake into a fresh image per material (Cycles writes each material's faces to its active image node);
+        returns each set's pixels (SIZE*SIZE, 4) and removes the nodes."""
+        nodes = [bake_target(m, "%s_bake_%d" % (kind.lower(), i), True) for i, m in enumerate(mats)]
+        bpy.ops.object.bake(type=kind, margin=8, **kw)
+        px = []
+        for m, n in zip(mats, nodes):
+            a = np.empty(SIZE * SIZE * 4, np.float32); n.image.pixels.foreach_get(a); px.append(a.reshape(-1, 4))
+            m.node_tree.nodes.remove(n)
+        return px
+
+    normal = []
     if hi is not None:
         hi.hide_set(False); hi.hide_render = False
         hi.select_set(True); lo.select_set(True); bpy.context.view_layer.objects.active = lo
-        n = bake_target(mat, "normal_bake", True)
-        bpy.ops.object.bake(type="NORMAL", use_selected_to_active=True, cage_extrusion=float(opt("--cage", 0.06)),
-                            max_ray_distance=float(opt("--ray", 0.12)), margin=8, normal_space="TANGENT")
-        # generated surfaces are two-sided sheets with mixed winding: a ray that hits a sheet's back bakes the normal
-        # inverted (pointing into the surface, z < 0); a tangent normal never faces inward, so those texels are negated
-        px = np.empty(SIZE * SIZE * 4, np.float32); n.image.pixels.foreach_get(px); px = px.reshape(-1, 4)
-        nv = px[:, :3] * 2 - 1; inv = nv[:, 2] < 0
-        px[inv, :3] = (1 - nv[inv]) / 2; n.image.pixels.foreach_set(px.ravel())
-        print("BAKE normal: %.1f%% texels faced inward, negated" % (100 * inv.mean()))
-        n.image.filepath_raw = str(d / "normal.png"); n.image.file_format = "PNG"; n.image.save()
-        mat.node_tree.nodes.remove(n)
-        out["normal"] = d / "normal.png"
-    n = bake_target(mat, "ao_bake", True)
-    if hi is not None:                               # AO of the high-poly's surface, same cage and ray as the normal map
-        bpy.ops.object.bake(type="AO", use_selected_to_active=True, cage_extrusion=float(opt("--cage", 0.06)),
-                            max_ray_distance=float(opt("--ray", 0.12)), margin=8)
+        for i, px in enumerate(bake("NORMAL", normal_space="TANGENT", **s2a)):
+            # generated surfaces are two-sided sheets with mixed winding: a ray that hits a sheet's back bakes the normal
+            # inverted (pointing into the surface, z < 0); a tangent normal never faces inward, so those texels are negated
+            nv = px[:, :3] * 2 - 1; inv = nv[:, 2] < 0
+            px[inv, :3] = (1 - nv[inv]) / 2
+            print("BAKE normal set %d: %.1f%% texels faced inward, negated" % (i, 100 * inv.mean()))
+            normal.append(save_png(px, d / (pre(i) + "normal.png")))
+        aos = bake("AO", **s2a)                       # AO of the high-poly's surface, same cage and ray as the normal map
         hi.select_set(False); hi.hide_render = True; hi.hide_set(True)
+        if opt("--high-npz"):                         # not kept in the master every later step loads
+            bpy.data.objects.remove(hi); bpy.data.meshes.remove(me)
     else:
         bpy.ops.object.select_all(action="DESELECT"); lo.select_set(True); bpy.context.view_layer.objects.active = lo
-        bpy.ops.object.bake(type="AO", margin=8)
-    px = np.empty(SIZE * SIZE * 4, np.float32); n.image.pixels.foreach_get(px)
-    ao = px.reshape(SIZE, SIZE, 4)[..., 0]
-    # the bake leaves texels outside every chart black; mips blend them into chart edges and darken the whole model in game
-    # shortcut: a fully occluded texel (exactly 0) also turns white, rare with 16 samples; use a chart mask if it shows
-    ao = np.where(ao <= 0.0, 1.0, ao)
-    mat.node_tree.nodes.remove(n)
-    def chan(f):                                     # Blender's own image reader (this Python has no Pillow)
-        im = bpy.data.images.load(str(d / f)); im.colorspace_settings.name = "Non-Color"
+        aos = bake("AO")
+
+    def chan(i, kind, socket, flat):
+        """Set i's roughness or metal: its own file in d, else the image its material already has, else flat."""
+        f = d / (pre(i) + kind + ".png")
+        n = image_node(mats[i], socket)
+        if f.is_file():
+            im = bpy.data.images.load(str(f))
+        elif n is not None and n.image is not None:
+            im = n.image.copy()
+        else:
+            return np.full((SIZE, SIZE), flat, np.float32)
+        im.colorspace_settings.name = "Non-Color"
+        if tuple(im.size) != (SIZE, SIZE):
+            im.scale(SIZE, SIZE)
         a = np.empty(SIZE * SIZE * 4, np.float32); im.pixels.foreach_get(a)
         return a.reshape(SIZE, SIZE, 4)[..., 0]
-    orm = bpy.data.images.new("orm", SIZE, SIZE, alpha=False); orm.colorspace_settings.name = "Non-Color"
-    px = np.ones((SIZE, SIZE, 4), np.float32); px[..., 0], px[..., 1], px[..., 2] = ao, chan("roughness.png"), chan("metal.png")
-    orm.pixels.foreach_set(px.ravel()); orm.filepath_raw = str(d / "orm.png"); orm.file_format = "PNG"; orm.save()
-    set_image(mat, "Base Color", d / "albedo.png", False)
-    set_image(mat, "Roughness", d / "roughness.png", True)
-    set_image(mat, "Metallic", d / "metal.png", True)
-    on = next((x for x in mat.node_tree.nodes if x.name == "orm"), None) or mat.node_tree.nodes.new("ShaderNodeTexImage")
-    on.name = on.label = "orm"
-    on.image = bpy.data.images.load(str(d / "orm.png"), check_existing=True)
-    on.image.reload(); on.image.colorspace_settings.name = "Non-Color"
-    if "normal" in out:
-        set_image(mat, "Normal", out["normal"], True)
+
+    for i, mat in enumerate(mats):
+        ao = aos[i].reshape(SIZE, SIZE, 4)[..., 0]
+        # the bake leaves texels outside every chart black; mips blend them into chart edges and darken the whole model in game
+        # shortcut: a fully occluded texel (exactly 0) also turns white, rare with 16 samples; use a chart mask if it shows
+        ao = np.where(ao <= 0.0, 1.0, ao)
+        px = np.ones((SIZE, SIZE, 4), np.float32)
+        px[..., 0], px[..., 1], px[..., 2] = ao, chan(i, "roughness", "Roughness", 209 / 255), chan(i, "metal", "Metallic", 0.0)
+        orm = save_png(px, d / (pre(i) + "orm.png"))
+        for socket, kind in (("Base Color", "albedo"), ("Roughness", "roughness"), ("Metallic", "metal")):
+            if (d / (pre(i) + kind + ".png")).is_file():
+                set_image(mat, socket, d / (pre(i) + kind + ".png"), socket != "Base Color")
+        on = next((x for x in mat.node_tree.nodes if x.name == "orm"), None) or mat.node_tree.nodes.new("ShaderNodeTexImage")
+        on.name = on.label = "orm"
+        on.image = bpy.data.images.load(str(orm), check_existing=True)
+        on.image.reload(); on.image.colorspace_settings.name = "Non-Color"
+        if normal:
+            set_image(mat, "Normal", normal[i], True)
     bpy.ops.wm.save_mainfile()
-    print("APPLY", d)
+    print("APPLY", d, len(mats), "texture set(s)")
+
+
+def save_png(px, path):
+    im = bpy.data.images.new(path.stem, SIZE, SIZE, alpha=False); im.colorspace_settings.name = "Non-Color"
+    im.pixels.foreach_set(np.asarray(px, np.float32).ravel())
+    im.filepath_raw = str(path); im.file_format = "PNG"; im.save()
+    return path
 
 
 def cmd_look(out):

@@ -26,7 +26,9 @@ The monster config adds to MONSTER_DEFAULTS:
 rig     dumps the donor skeleton (names, parents, bind world matrices) for author_bl.py rig.
 hd      runs s0_base for the donor, then puts the master's export in: every LOD's mesh and weights, the maps (BC3
         albedo, DXT5nm normal, ORM), every clip slot (lengths from "modes"), the state machine's bindings, the unit
-        scale. Writes <stage>/overlay like the other stage scripts.
+        scale. Writes <stage>/overlay like the other stage scripts. A master with several materials (export.json "sets")
+        gets one texture set per material: one triangle group each, the first named like the donor's maps
+        (<name>_alb.texture), set i > 0 as <name>_s<i>_alb.texture, each bound to a copy of the donor's material.
 index   adds the unit's torso.model to a model_lod_desc.bin with its own records (a new path that is not there loads and is
         never drawn).
 legacy  turns author_bl.py render's frames into <data>/global/monsters/<token>/<comp>/<token><comp><style><mode><wclass>.dcc,
@@ -169,14 +171,83 @@ def body_mesh(tree, material=None) -> str:
     return max(meshes, key=lambda me: len(me["PrimaryVertexData"]["Vertices"].obj or []))["Name"]
 
 
-def cmd_hd(a):
-    from assetkit.formats import d2r_mesh, d2r_model as dm, d2r_texture
-    from assetkit.monster3d import s0_base
+def set_stem(name: str, i: int) -> str:
+    """Texture file stem of texture set i: the donor-named one for set 0."""
+    return name if i == 0 else "%s_s%d" % (name, i)
+
+
+def _clone(x):
+    from assetkit.formats import d2r_model as dm
+    if isinstance(x, dm.Obj):
+        return dm.Obj(x.td, {k: _clone(v) for k, v in x.f.items()})
+    return [_clone(v) for v in x] if isinstance(x, list) else x
+
+
+def split_sets(me, mat, n, folder, name):
+    """Mesh `me` (its triangles sorted by texture set, `mat` each triangle's set) -> one topology group and one material
+    binding per set; binding i is a copy of the donor's material with its maps on set i's textures (as vanilla scarab1's
+    body and gore groups)."""
+    topo = me["PrimaryTopology"]
+    g0, b0 = topo["Groups"][0], me["MaterialBindings"][0]
+    groups, binds, first = [], [], 0
+    for i in range(n):
+        cnt = int((mat == i).sum())
+        g = _clone(g0)
+        g["MaterialIndex"], g["TriFirst"], g["TriCount"] = i, first, cnt
+        first += cnt
+        if cnt:     # a LOD without triangles of set i gets no zero-triangle group (its binding stays: indices are stable)
+            groups.append(g)
+        b = _clone(b0)
+        b["Material"]["Name"] = "%s_set%d" % (b0["Material"]["Name"], i)
+        for mp in b["Material"]["Maps"]:
+            if mp["Usage"] in KINDS and mp["Map"].get("Texture"):
+                mp["Map"]["Texture"]["FromFileName"] = "data/%s/%s_%s.texture" % (folder, set_stem(name, i), KINDS[mp["Usage"]])
+        binds.append(b)
+    if first != len(mat) or np.any(np.diff(mat) < 0):
+        raise SystemExit("hd: the triangles are not sorted by texture set")
+    topo["Groups"], me["MaterialBindings"] = groups, binds
+
+
+def write_set(folder_dir, stem, exp, maps, size, specular, usages, report):
+    """One texture set's BC3 files (<stem>_alb|nrm|orm|sss|msk.texture, the usages the donor's material has) from the
+    export's images in `maps` (kind -> file), flat where it has none."""
+    from assetkit.formats import d2r_texture
     from assetkit.monster3d.s5_build import dxt5nm
     from PIL import Image
+
+    def img(kind, mode="RGB"):
+        return np.asarray(Image.open(exp / maps[kind]).convert(mode).resize((size, size), Image.LANCZOS)) if kind in maps else None
+
+    alb = img("albedo")
+    nrm = img("normal")
+    rough = img("roughness", "L")
+    orm = img("orm")                                                # R occlusion, G roughness, B metal (texproj apply)
+    spec = int(round(255 * specular))
+    px = {"alb": np.dstack([alb if alb is not None else np.full((size, size, 3), 128, np.uint8),
+                            np.full((size, size), 255, np.uint8)]),
+          "nrm": dxt5nm(nrm) if nrm is not None else np.tile(np.array([255, 128, 0, 128], np.uint8), (size, size, 1)),
+          "orm": np.dstack([orm if orm is not None else np.dstack([
+                                np.full((size, size), 255, np.uint8),
+                                rough if rough is not None else np.full((size, size), 209, np.uint8),
+                                np.zeros((size, size), np.uint8)]),
+                            np.full((size, size), spec, np.uint8)]),
+          "sss": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1)),
+          "msk": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1))}
+    got = {}
+    for usage in usages:
+        kind = KINDS[usage]
+        d2r_texture.write_bc3(folder_dir / ("%s_%s.texture" % (stem, kind)), px[kind], int(np.log2(size)) + 1, linear=kind != "alb")
+        got[kind] = maps.get({"alb": "albedo", "nrm": "normal", "orm": "orm" if "orm" in maps else "roughness"}.get(kind, ""), "flat")
+    report.append({"stem": stem, "maps": got})
+
+
+def cmd_hd(a):
+    from assetkit.formats import d2r_mesh, d2r_model as dm
+    from assetkit.monster3d import s0_base
     m = common.need_monster()
     exp, stage = Path(a[0]), Path(a[1])
     info = json.loads((exp / "export.json").read_text())
+    sets = info.get("sets") or [{"material": "", "maps": info.get("maps", {})}]
     if stage.exists():
         shutil.rmtree(stage)
     prefetch(m["donor"])
@@ -228,40 +299,27 @@ def cmd_hd(a):
         body = body_mesh(tree, m.get("body_material"))
         d2r_mesh.replace_with_mesh(tree, body, lod["pos"], lod["nrm"], lod["uv"], lod["tris"], bone_idx=I2, weights=Wt,
                                    bones=[names[b] for b in binding])
+        if len(sets) > 1:
+            split_sets(next(me for me in tree["Meshes"] if me["Name"] == body), lod["mat"], len(sets), folder, name)
         size = d2r_mesh.write_model(g, tree, path)
         report["lods"].append({"lod": k, "vertices": len(lod["pos"]), "triangles": len(lod["tris"]),
                                "bindings": len(binding), "bytes": size})
         print("lod %d: %d vertices, %d triangles, %d bones" % (k, len(lod["pos"]), len(lod["tris"]), len(binding)))
 
-    # maps: what the donor's material uses, from the master's images (flat where the master has none)
-    maps = info.get("maps", {})
+    # maps: what the donor's material uses, from the master's images (flat where the master has none), per texture set
     size = int(m.get("atlas", 2048))
-
-    def img(kind, mode="RGB"):
-        return np.asarray(Image.open(exp / maps[kind]).convert(mode).resize((size, size), Image.LANCZOS)) if kind in maps else None
-
-    alb = img("albedo")
-    nrm = img("normal")
-    rough = img("roughness", "L")
-    orm = img("orm")                                                # R occlusion, G roughness, B metal (texproj apply)
-    # ORM alpha (specular level): every native monster ORM (character/enemy, build 93847) has 255; "specular" 0 for matte
-    spec = int(round(255 * float(m.get("specular", 1.0))))
-    px = {"alb": np.dstack([alb if alb is not None else np.full((size, size, 3), 128, np.uint8),
-                            np.full((size, size), 255, np.uint8)]),
-          "nrm": dxt5nm(nrm) if nrm is not None else np.tile(np.array([255, 128, 0, 128], np.uint8), (size, size, 1)),
-          "orm": np.dstack([orm if orm is not None else np.dstack([
-                                np.full((size, size), 255, np.uint8),
-                                rough if rough is not None else np.full((size, size), 209, np.uint8),
-                                np.zeros((size, size), np.uint8)]),
-                            np.full((size, size), spec, np.uint8)]),
-          "sss": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1)),
-          "msk": np.tile(np.array([0, 0, 0, 255], np.uint8), (size, size, 1))}
-    for usage in base.get("maps", []):
-        kind = KINDS[usage]
-        dest = out / folder / ("%s_%s.texture" % (name, kind))
-        d2r_texture.write_bc3(dest, px[kind], int(np.log2(size)) + 1, linear=kind != "alb")
-        report.setdefault("maps", {})[kind] = maps.get({"alb": "albedo", "nrm": "normal", "orm": "orm" if "orm" in maps else "roughness"}.get(kind, ""), "flat")
-
+    for i, st in enumerate(sets):
+        write_set(out / folder, set_stem(name, i), exp, st["maps"], size, float(m.get("specular", 1.0)), base.get("maps", []),
+                  report.setdefault("sets", []))
+    if len(sets) > 1:       # the unit loads every set's textures
+        unit_path = out / common.UNIT_JSON
+        unit = json.loads(unit_path.read_text(encoding="utf-8"))
+        have = {t["path"] for t in unit["dependencies"]["textures"]}
+        unit["dependencies"]["textures"] += [{"path": "data/%s/%s_%s.texture" % (folder, set_stem(name, i), KINDS[u])}
+                                             for i in range(1, len(sets)) for u in base.get("maps", [])
+                                             if "data/%s/%s_%s.texture" % (folder, set_stem(name, i), KINDS[u]) not in have]
+        unit_path.write_text(json.dumps(unit, separators=(",", ":")), encoding="utf-8")
+    report["maps"] = report["sets"][0]["maps"]
     # clips: every slot of the donor's file
     from assetkit.monster3d.s5_death import ClipWriter
     anim = out / folder / "animation" / "combined.animations"
@@ -561,6 +619,9 @@ def cmd_manifest(a):
            "inputs": {"monster.json": _sha(monster) if monster else None, "master.blend": _sha(master),
                       "export.json": _sha(exp / "export.json")},
            "outputs": files}
+    prov = master.parent / "image3d" / "provenance.json"     # written by the image3d phase: mesh adapter and licence
+    if prov.is_file():
+        man["mesh_generation"] = json.loads(prov.read_text(encoding="utf-8"))
     out.write_text(json.dumps(man, indent=1), encoding="utf-8")
     print("manifest: %d files, toolkit %s%s" % (len(files), (man["toolkit"]["commit"] or "?")[:10],
                                                   " (dirty)" if man["toolkit"]["dirty"] else ""))

@@ -132,7 +132,7 @@ class Runs(unittest.TestCase):
             run.run(self.w)
         self.assertEqual(len(self.calls), 2)
         st = json.loads((self.w / "state.json").read_text())
-        self.assertEqual(list(st["image3d"]["outputs"]), ["image3d/body.glb", "image3d/seeds.json"])
+        self.assertEqual(list(st["image3d"]["outputs"]), ["image3d/body.glb", "image3d/seeds.json", "image3d/provenance.json"])
 
     def test_tool_failure_stops_naming_the_phase(self):
         def boom(*a):

@@ -87,7 +87,8 @@ def image3d_run(w) -> list:
         seeds[m["out"]] = seed
     (w.dir / "image3d").mkdir(exist_ok=True)
     (w.dir / "image3d" / "seeds.json").write_text(json.dumps(seeds, indent=1), encoding="utf-8")    # provenance
-    return [*outs, "image3d/seeds.json"]
+    (w.dir / "image3d" / "provenance.json").write_text(json.dumps(gen.mesh_provenance(), indent=1), encoding="utf-8")
+    return [*outs, "image3d/seeds.json", "image3d/provenance.json"]
 
 
 # ---- rig ----------------------------------------------------------------------------------------------------------

@@ -207,7 +207,9 @@ The game mesh is a remeshed, decimated copy of the generated surface, so the det
 back as maps. The refine phase keeps the generated surface at full resolution as `refine/body_high.npz`: same frame, with the same
 body cuts and the same placed, morphed parts as the game mesh (only the voxel fuse, seam smoothing and decimation are left
 out), so old and new heads or hands never overlap in it. The texture phase bakes the tangent-space normal map and AO from it onto the game mesh's UVs at the export size
-(`texture_bl.py apply --high-npz`), and `author_bl.py export` carries that normal map into the HD `_nrm`. Your part:
+(`texture_bl.py apply --high-npz`), and `author_bl.py export` carries that normal map into the HD `_nrm`. With
+several texture sets (one per LOD0 material) every set gets its own normal and AO bake from the high-poly and its own ORM;
+set i > 0 reads `set<i>_roughness.png` / `set<i>_metal.png` when present, else the images its material already has. Your part:
 
 - Set `cage` and `ray` in `texture.json` (Blender units, defaults 0.06 and 0.12). Raise them where the bake has holes or
   flat patches; lower them where one part picks up another's surface (a hand baking the thigh behind it).
