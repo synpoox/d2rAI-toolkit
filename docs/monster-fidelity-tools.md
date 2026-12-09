@@ -38,7 +38,8 @@ fidelity calib --ref skeleton1,mummy1 --albedo final/body_albedo.png --orm final
   Pick monsters whose materials resemble yours (bone, cloth, armour).
 - `--albedo`, `--orm`, `--normal`: PNGs (the texture phase's maps) or `.texture` files (the stage after `author hd`).
   With `.texture` inputs the packing is checked against the reference: format, DXT5nm normal (R 255, G y, B 0, A x),
-  ORM alpha. A PNG ORM has no alpha: the export writes monster.json `"specular"` there.
+  ORM alpha. Maps of different sizes (a 512 ORM beside a 1024 albedo, as some native sets have) are resampled to the
+  albedo's size where they are compared texel by texel. A PNG ORM has no alpha: the export writes monster.json `"specular"` there.
 
 **Recalibration** (`--recal`) writes a new ORM from the generator's own baked AO, roughness and metal:
 
@@ -86,8 +87,10 @@ owner has approved a brighter look.
 fidelity lift final/body_albedo.png final/head_albedo.png --factor 1.25 [--knee 0.85]
 ```
 
-The first run copies each file to `<stem>.base.png`; every run lifts from that base, so running it twice does not
-compound. To undo, copy the base back.
+Each run lifts from `<stem>.base.png` and records the lifted file's sha256 in `<stem>.lift.json`. When the file is
+still that last output, the run lifts again from the base, so running it twice does not compound. When the file is
+anything else (the first run, or a rebake since the last lift), it becomes the new base first. To undo, copy the base
+back.
 
 ## colbake: colour bake through emission
 
@@ -148,6 +151,8 @@ fidelity weights master.blend --save out.blend [--object NAME] [--report weights
    to a limb it only touched. Only limb bones count (names containing a `--limb-words` word, default arm, hand, wrist,
    thigh, calf, leg, foot, knee, elbow, shin, toe, finger); spine, neck and head bones move together in the clips and are
    never cut apart.
+
+Last, always: every vertex keeps its top 4 influences, normalised (what the export ships).
 
 Radii are in Blender units of your master: measure them on the mesh (a hand's size, an arm's reach). The report gives
 each guard's count; a large bridge count means the cut runs through a real part, so check the faces before you keep it.

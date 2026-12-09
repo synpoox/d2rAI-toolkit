@@ -205,6 +205,17 @@ def cmd_weights():
                 cut.append(f); pairs[",".join(ns)] = pairs.get(",".join(ns), 0) + 1
         bmesh.ops.delete(bm, geom=cut, context="FACES"); bm.to_mesh(o.data); bm.free(); o.data.update()
         rep["bridges_cut"] = len(cut); rep["bridge_pairs"] = dict(sorted(pairs.items(), key=lambda x: -x[1])[:8])
+    # 6. what the export keeps, always: the top 4 influences per vertex, normalised
+    limited = 0
+    for v in o.data.vertices:
+        gs = sorted(((g.weight, g.group) for g in v.groups), reverse=True)
+        for _, gi in gs[4:]:
+            o.vertex_groups[gi].remove([v.index])
+        limited += len(gs) > 4
+        tot = sum(g.weight for g in v.groups)
+        for g in v.groups:
+            g.weight /= max(tot, 1e-9)
+    rep["limited_to_4"] = limited
     bpy.ops.wm.save_as_mainfile(filepath=need("--save"))
     rep["saved"] = need("--save")
     report(rep)

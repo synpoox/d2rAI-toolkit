@@ -54,6 +54,17 @@ class Calibration(unittest.TestCase):
         self.assertAlmostEqual(used["specular"], 1.0, 2)
         self.assertAlmostEqual(orm[0, 0, 1], 0.40, 3)   # metal at metal_rough
 
+    def test_maps_of_different_sizes(self):
+        # native sets can pair a 1024 albedo with a 512 ORM: measured texel by texel after resampling, not refused
+        alb = np.full((8, 8, 3), 0.5, np.float32)
+        orm = np.dstack([np.full((4, 4), 0.8), np.full((4, 4), 0.7), np.zeros((4, 4))]).astype(np.float32)
+        m = F.measure(alb, orm)
+        self.assertEqual(m["texels"], 64)
+        self.assertAlmostEqual(m["roughness"]["p50"], 0.7, 2)
+        out, _ = F.recalibrate(alb, np.full((4, 4), 0.5, np.float32), np.full((2, 2), 0.7, np.float32), np.zeros((16, 16), np.float32),
+                               ref_of(alb, orm), occ_floor=0.5)
+        self.assertEqual(out.shape, (8, 8, 3))
+
     def test_unbaked_ao_is_open(self):
         ref = ref_of(np.full((2, 2, 3), 0.3, np.float32), np.dstack([np.full((2, 2), 0.8)] * 2 + [np.zeros((2, 2))] * 2).astype(np.float32))
         orm, _ = F.recalibrate(np.full((2, 2, 3), 0.3, np.float32), np.zeros((2, 2), np.float32), np.full((2, 2), 0.7, np.float32),
@@ -85,6 +96,10 @@ class Lift(unittest.TestCase):
                 F.main(["lift", str(p), "--factor", "1.25"])
             self.assertEqual(np.asarray(Image.open(p.with_name("body_albedo.base.png")))[0, 0, 0], 100)
             self.assertEqual(np.asarray(Image.open(p))[0, 0, 0], 125)                # once, from the base
+            Image.fromarray(np.full((4, 4, 3), 80, np.uint8)).save(p)               # a rebake replaces the albedo
+            F.main(["lift", str(p), "--factor", "1.25"])
+            self.assertEqual(np.asarray(Image.open(p.with_name("body_albedo.base.png")))[0, 0, 0], 80)   # the new base
+            self.assertEqual(np.asarray(Image.open(p))[0, 0, 0], 100)
 
 
 class RenderMaths(unittest.TestCase):
@@ -170,6 +185,8 @@ quad([(-0.2, 0.3, 1.5), (0.2, 0.3, 1.5), (0.2, 0.3, 0.5), (-0.2, 0.3, 0.5)], [{"
 quad([(-1.3, 0.3, 1.8), (-1.2, 0.3, 1.8), (0.25, 0.3, 0.6), (0.15, 0.3, 0.6)], [{"R_ForeArm": 1}] * 2 + [{"L_Thigh": 1}] * 2)  # bridge
 quad([(-0.6, 0.9, 1.0), (-0.5, 0.9, 1.0), (-0.5, 0.9, 0.9), (-0.6, 0.9, 0.9)], [{"R_UpperArm": 1}] * 4)   # cloth far from the arm
 quad([(-1.0, 0.05, 1.8), (-0.9, 0.05, 1.8), (-0.9, 0.05, 1.7), (-1.0, 0.05, 1.7)], [{"R_ForeArm": 0.7, "L_Thigh": 0.3}] * 4)  # sliver
+quad([(-0.1, 0.4, 1.3), (0.1, 0.4, 1.3), (0.1, 0.4, 1.1), (-0.1, 0.4, 1.1)],
+     [{"chest": 0.3, "root": 0.25, "R_UpperArm": 0.2, "R_ForeArm": 0.15, "L_Thigh": 0.1}] * 4)   # five influences
 dz = 1.0 if kind == "posed" else 0.0
 me = bpy.data.meshes.new("body"); me.from_pydata([(x, y, z + dz) for x, y, z in V], [], Fc); me.update()
 o = bpy.data.objects.new("body", me)
@@ -227,7 +244,7 @@ class BlenderTools(unittest.TestCase):
 
     def test_islands(self):
         rc, rep = self.fid(self.d / "rest.blend", "islands", "--min-faces", "5", "--keep", "2", "--save", self.d / "isl.blend")
-        self.assertEqual((rc, rep["islands"], len(rep["removed"]), rep["left_islands"]), (0, 6, 4, 2))
+        self.assertEqual((rc, rep["islands"], len(rep["removed"]), rep["left_islands"]), (0, 7, 5, 2))
         self.assertEqual(self.dump(self.d / "isl.blend")["faces"], 28)              # sword 12 + fist 16
 
     def test_weights_and_grip(self):
@@ -241,7 +258,11 @@ class BlenderTools(unittest.TestCase):
         self.assertEqual(wrep["trimmed_vertices"], 4)
         self.assertEqual(wrep["bridges_cut"], 1)
         w = self.dump(self.d / "w.blend")
-        self.assertEqual(w["faces"], 12 + 16 + 4 - 1)
+        self.assertEqual(w["faces"], 12 + 16 + 5 - 1)
+        self.assertEqual(wrep["limited_to_4"], 4)
+        self.assertTrue(all(len(g) <= 4 and abs(sum(g.values()) - 1) < 1e-4 for g in w["groups"] if g))
+        five = [g for g in w["groups"] if "root" in g and "chest" in g]
+        self.assertTrue(five and all("L_Thigh" not in g for g in five))            # the weakest influence went
         self.assertTrue(all("L_Thigh" not in g for g in w["groups"] if "R_ForeArm" in g))
         rc, rep = self.fid(self.d / "w.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")
         self.assertEqual((rc, rep["pass"], rep["sectors_45deg"]), (0, True, 8))

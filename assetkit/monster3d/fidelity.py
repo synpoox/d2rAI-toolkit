@@ -51,11 +51,21 @@ def pct(x) -> dict:
 
 
 # ---------------------------------------------------------------- material calibration
+def fit(x, hw):
+    """x resampled (nearest texel) to hw = (h, w): native maps of one set can differ in size (a 512 ORM beside a 1024
+    albedo), and the measurements compare them texel by texel."""
+    x = np.asarray(x)
+    if x.shape[:2] == tuple(hw):
+        return x
+    return x[np.arange(hw[0]) * x.shape[0] // hw[0]][:, np.arange(hw[1]) * x.shape[1] // hw[1]]
+
+
 def measure(alb, orm) -> dict:
     """Albedo luminance and ORM channel ranges over the covered texels (albedo not black). alb (h, w, 3+) and orm (h, w, 3|4)
     in 0..1, same size. ORM: R occlusion, G roughness, B metal, A specular level (absent = not measured)."""
     cov = np.asarray(alb)[..., :3].max(-1) > 0.004
     L = luma(alb)
+    orm = None if orm is None else fit(orm, cov.shape)
     out = {"texels": int(cov.sum()), "albedo_L": pct(L[cov])}
     if orm is not None:
         orm = np.asarray(orm, np.float32)
@@ -132,9 +142,7 @@ def ref_measure(names, root=None) -> dict:
                 continue
             fa, a = read_tex(k["alb"])
             fo, o = read_tex(k["orm"])
-            if a.shape != o.shape:
-                from PIL import Image
-                o = np.asarray(Image.fromarray(o).resize(a.shape[1::-1]))
+            o = fit(o, a.shape[:2])
             sets["%s/%s" % (name, stem)] = measure(a / 255.0, o / 255.0)
             pool_a.append((a / 255.0).reshape(-1, 4)); pool_o.append((o / 255.0).reshape(-1, 4))
             pack.setdefault("alb", packing("alb", fa, a)); pack.setdefault("orm", packing("orm", fo, o))
@@ -158,6 +166,7 @@ def recalibrate(alb, ao, rough, metal, ref: dict, rough_floor=None, metal_rough=
       reference's. Returns (orm, settings used)."""
     lum = luma(alb)
     cov = np.asarray(alb)[..., :3].max(-1) > 0.004
+    ao, rough, metal = (fit(x, cov.shape) for x in (ao, rough, metal))
     ao = np.where(ao <= 0, 1.0, ao)                      # unbaked texels (outside every chart) are open, not black
     pooled = ref["pooled"]
     if rough_floor is None:
@@ -195,8 +204,6 @@ def cmd_calib(a):
         alb = _img(a.albedo)
         # a PNG ORM has no specular level (monster.json "specular" sets it at export); a .texture's alpha is measured
         orm = _img(a.orm, "RGBA" if Path(a.orm).suffix.lower() == ".texture" else "RGB") if a.orm else None
-        if orm is not None and orm.shape[:2] != alb.shape[:2]:
-            raise SystemExit("--albedo and --orm differ in size")
         cand["measure"] = measure(alb, orm)
         tex = [(k, p) for k, p in (("alb", a.albedo), ("orm", a.orm), ("nrm", a.normal)) if p and Path(p).suffix.lower() == ".texture"]
         bad = [x for k, p in tex if k in ref["packing"] for x in packing_diff(packing(k, *read_tex(p)), ref["packing"][k])]
@@ -354,7 +361,11 @@ def cmd_lift(a):
     from PIL import Image
     for p in map(Path, a.images):
         base = p.with_name(p.stem + ".base" + p.suffix)
-        if not base.is_file():                            # the first lift keeps the original; a rerun lifts from it, never compounds
+        mark = p.with_name(p.stem + ".lift.json")         # the sha256 of the last lifted output
+        last = json.loads(mark.read_text(encoding="utf-8")).get("out_sha256") if mark.is_file() else None
+        # the file is this tool's own last output: lift again from the base (never compounds); anything else (the first
+        # run, a rebake since) is a new original and becomes the base
+        if not base.is_file() or _sha(p) != last:
             shutil.copy2(p, base)
         im = Image.open(base)
         alpha = im.getchannel("A") if "A" in im.getbands() else None
@@ -364,9 +375,15 @@ def cmd_lift(a):
         if alpha is not None:
             o.putalpha(alpha)
         o.save(p)
+        mark.write_text(json.dumps({"out_sha256": _sha(p), "factor": a.factor, "knee": a.knee}), encoding="utf-8")
         cov = c.max(-1) > 0.01
         print("%s: L median %.3f -> %.3f, clipped texels %d (base %s)" % (p.name, np.median(luma(c)[cov]), np.median(luma(out)[cov]),
                                                                           int((out >= 0.999).any(-1).sum()), base.name))
+
+
+def _sha(p) -> str:
+    import hashlib
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
 # ---------------------------------------------------------------- Blender tools
