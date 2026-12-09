@@ -373,7 +373,7 @@ def cmd_twohand():
     ik.pole_angle = np.radians(float(opt("--pole-angle", 0)))
     ad = rig.animation_data or rig.animation_data_create()
     was = {"action": ad.action, "slot": getattr(ad, "action_slot", None), "nla": ad.use_nla, "frame": sc.frame_current,
-           "pose": pose0}                      # the file's own state, put back before --save
+           "sub": sc.frame_subframe, "pose": pose0}                      # the file's own state, put back before --save
     ad.use_nla = False
     rig.data.pose_position = "POSE"
     def axis_now():
@@ -438,10 +438,10 @@ def cmd_twohand():
     if not rep["pass"]:
         rep["advice"] = "the off wrist misses its grip point by %.3f at %s (out of reach, or a bad pole)" % worst
     ad.action = was["action"]
-    if was["slot"] is not None:
+    if hasattr(ad, "action_slot"):            # assigning an action may pick a slot: put back the file's, unset included
         ad.action_slot = was["slot"]
     ad.use_nla, rig.data.pose_position = was["nla"], was["pose"]
-    sc.frame_set(was["frame"])
+    sc.frame_set(was["frame"], subframe=was["sub"])
     for name in acts:                         # a solved clip that is no longer assigned would not be saved
         act = bpy.data.actions[name]
         if act.users == 0:

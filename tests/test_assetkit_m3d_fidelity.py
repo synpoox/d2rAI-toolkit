@@ -230,6 +230,9 @@ if kind == "twohand":   # both arms, a sword rigid on R_Wrist along +y; the righ
     if getattr(idle, "slots", None) is not None and not idle.slots:
         pb.keyframe_insert("rotation_euler", frame=0)
     rig.animation_data.use_nla = True
+    if getattr(rig.animation_data, "action_slot", None) is not None:
+        rig.animation_data.action_slot = None                              # an active clip with no slot
+    sc.frame_set(7, subframe=0.25)
     bpy.ops.wm.save_as_mainfile(filepath=out); raise SystemExit(0)
 for n, h, t, p in (("root", (0, 0, 0), (0, 0, 1), None), ("chest", (0, 0, 1), (0, 0, 2), "root"),
                    ("R_UpperArm", (-0.3, 0, 1.8), (-0.8, 0, 1.8), "chest"), ("R_ForeArm", (-0.8, 0, 1.8), (-1.3, 0, 1.8), "R_UpperArm"),
@@ -289,7 +292,10 @@ json.dump({"verts": [list(v.co) for v in o.data.vertices], "faces": len(o.data.p
 
 PROBE2H = r'''
 import bpy
-r = bpy.data.objects["rig"]; a = bpy.data.actions["swing"]; r.animation_data.action = a
+r = bpy.data.objects["rig"]; a = bpy.data.actions["swing"]; ad = r.animation_data; sc = bpy.context.scene
+print("SAVED", ad.action.name, getattr(ad, "action_slot", None) is None, sc.frame_current, round(sc.frame_subframe, 3),
+      r.data.pose_position, ad.use_nla)
+r.animation_data.action = a
 if getattr(a, "slots", None):
     r.animation_data.action_slot = a.slots[0]
 bpy.context.scene.frame_set(10); p = r.pose.bones
@@ -460,6 +466,7 @@ class BlenderTools(unittest.TestCase):
         self.assertLess(float(out.split("AXIS ")[1].split()[0]), 0.02, out)
         self.assertLess(rep["actions"]["swing"]["off_axis_max"], 0.02)
         self.assertIn("STATE True True", out)                             # the file's other clip and NLA setting kept
+        self.assertIn("SAVED idle True 7 0.25 POSE True", out)           # its clip, unset slot, frame and pose, as before
         rc, rep = self.fid(self.d / "twohand.blend", *base, "--actions", "nope")
         self.assertEqual((rc, rep["pass"]), (1, False))                  # a usage error: nothing solved
         far = [x if x != "0.15" else "9" for x in base]                  # out of reach: reported, not a failed call
