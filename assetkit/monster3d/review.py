@@ -1,7 +1,7 @@
 """Review renders: see the model and every clip the way the game shows them, before any game run.
 
   python -m assetkit.monster3d review look    --work W --unit <asset json> --native <asset json> --root R [--root ...]
-        [--facings 0,16,40] [--clip neutral] [--time 0] [--round N]
+        [--facings 0,16,40] [--clip neutral] [--time 0] [--size 160] [--round N]
   python -m assetkit.monster3d review clips   --work W --unit <asset json> --monster <monster.json> --root R [--root ...]
         [--clips walk,A1,...] [--facings 0,16,40] [--scale 2] [--size 320] [--round N]
   python -m assetkit.monster3d review stages  --work W <stage dir> [<stage dir> ...] [--round N]
@@ -120,7 +120,8 @@ def look(a, render=run_all):
     tmp = out / "look_renders"
     dirs = [int(x) for x in a.facings.split(",")]
     units = [("unit", a.unit), ("native", a.native)]
-    scales = [(1, "160x160"), (4, "640x640")]
+    n = int(getattr(a, "size", None) or 160)   # a boss (diablo stands 258 px at x1) needs a bigger canvas
+    scales = [(1, "%dx%d" % (n, n)), (4, "%dx%d" % (4 * n, 4 * n))]
     render([render_cmd(asset, a.root, tmp, "%s_x%d" % (tag, s), dirs, a.clip, a.time, s, size)
             for tag, asset in units for s, size in scales])
     rows, labels = [], []
@@ -377,6 +378,7 @@ def build_parser():
     lk.add_argument("--unit", required=True)
     lk.add_argument("--native", required=True)
     lk.add_argument("--root", action="append", default=[])
+    lk.add_argument("--size", type=int, help="canvas side at x1, px (default 160; x4 is four times it)")
     lk.add_argument("--clip", default="neutral")
     lk.add_argument("--time", type=float, default=0.0)
     cl = sub.add_parser("clips", help="a frame grid and a GIF per clip")
