@@ -2,6 +2,8 @@
 
   blender -b master.blend -noaudio --python clips_bl.py -- clips <monster.json> <classification.json> [--report r.json] [--landmarks landmarks.json]
   blender -b master.blend -noaudio --python clips_bl.py -- sheet <monster.json> <out dir> [view yaw degrees]
+  blender -b old.blend -noaudio --python clips_bl.py -- dump <src.npz> [--actions a,b]
+  blender -b new.blend -noaudio --python clips_bl.py -- reapply <src.npz> --save <out.blend> [--actions a,b]
 
 clips   makes (and saves into the master) an action per clip name in "modes" (and "aliases" values), from
         blender/clip_templates.json on the skeleton the rig fit classified (rigfit.py classification.json, schema 1).
@@ -10,6 +12,8 @@ clips   makes (and saves into the master) an action per clip name in "modes" (an
         likewise (a key moved into the 0.2..0.9 window is printed and in --report "moved_events"). An optional "style": {"weight", "speed", "aggression"} (default 1) in the monster config scales
         the clips; there is no per-monster code. The death fall is grounded: the root is lowered until the posed mesh
         touches z = 0 (the master's LOD0 meshes).
+dump    writes the master's actions as a reapply source; reapply keys them onto this master's own bind
+        (assetkit/monster3d/reapply.py: world-space motion per bone, the target's bone lengths, every integer frame).
 sheet   renders every mode's frames (3/4 view, frame i at i / frames of the action like the classic render) into
         <out>/<MODE>_<i>.png; `python -m assetkit.monster3d clipsheet` joins them with the event frames boxed.
 """
@@ -19,11 +23,14 @@ import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Quaternion, Vector
+import numpy as np
+from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from assetkit.monster3d import clips  # noqa: E402
+from assetkit.monster3d import clips, reapply  # noqa: E402
 
+C = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))   # D2R -> Blender, as author_bl.py
+CI = C.inverted()
 AX = {"x": Vector((1, 0, 0)), "y": Vector((0, 1, 0)), "z": Vector((0, 0, 1))}
 
 
@@ -189,6 +196,101 @@ def cmd_sheet(a):
     print("SHEET done")
 
 
+def d2r_bones(rig):
+    """Bones in d2r_index order with their bind offsets (author_bl.py `rig`)."""
+    bones = sorted(rig.data.bones, key=lambda b: b["d2r_index"])
+    return bones, [Matrix([list(r) for r in np.array(b["d2r_offset"]).reshape(4, 4)]) for b in bones]
+
+
+def pick_actions(a):
+    want = a[a.index("--actions") + 1].split(",") if "--actions" in a else None
+    acts = [x for x in bpy.data.actions if want is None or x.name in want]
+    if want and set(want) - {x.name for x in acts}:
+        raise SystemExit("no action %s" % ",".join(sorted(set(want) - {x.name for x in acts})))
+    return acts
+
+
+def use_action(rig, act):
+    rig.animation_data_create()
+    rig.animation_data.action = act
+    if hasattr(act, "slots") and act.slots:            # Blender 4.4+: an action animates nothing until its slot is set
+        rig.animation_data.action_slot = act.slots[0]
+
+
+def cmd_dump(a):
+    rig = rig_object()
+    rig.data.pose_position = "POSE"
+    bones, offs = d2r_bones(rig)
+    names = [b.name for b in bones]
+    parent = [names.index(b.parent.name) if b.parent else -1 for b in bones]
+    bind = [np.array(CI @ b.matrix_local @ o) for b, o in zip(bones, offs)]
+    out = {}
+    sc = bpy.context.scene
+    for act in pick_actions(a):
+        use_action(rig, act)
+        f0, f1 = (int(math.floor(x)) for x in act.frame_range)
+        fr = list(range(f0, max(f0, int(math.ceil(act.frame_range[1]))) + 1))
+        W = []
+        for f in fr:
+            sc.frame_set(f)
+            W.append([np.array(CI @ rig.pose.bones[b.name].matrix @ o) for b, o in zip(bones, offs)])
+        out[act.name] = (fr, W)
+        print("dump", act.name, len(fr), "frames", flush=True)
+    reapply.save_source(a[0], names, parent, bind, out)
+
+
+def cmd_reapply(a):
+    rig = rig_object()
+    rig.data.pose_position = "POSE"
+    bones, offs = d2r_bones(rig)
+    names = [b.name for b in bones]
+    parent = [names.index(b.parent.name) if b.parent else -1 for b in bones]
+    bind = [np.array(CI @ b.matrix_local @ o) for b, o in zip(bones, offs)]
+    s_names, s_parent, s_bind, s_clips = reapply.load_source(a[0])
+    want = a[a.index("--actions") + 1].split(",") if "--actions" in a else sorted(s_clips)
+    missing = [n for n in names if n not in s_names]
+    if missing:
+        print("bones the source lacks (kept at bind):", ", ".join(missing))
+    order = reapply.topo(parent)
+    for name in want:
+        if name not in s_clips:
+            raise SystemExit("the source has no clip %s" % name)
+        fr, SW = s_clips[name]
+        TW = reapply.retarget(s_names, s_parent, s_bind, SW, names, parent, bind)
+        old = bpy.data.actions.get(name)
+        if old is not None:
+            bpy.data.actions.remove(old)
+        act = bpy.data.actions.new(name)
+        act.use_fake_user = True
+        use_action(rig, act)
+        Q = {b.name: [] for b in bones}
+        L = {b.name: [] for b in bones}
+        for f in range(len(fr)):
+            P = {}                      # armature-space pose matrices, parents first
+            for i in order:
+                b = bones[i]
+                P[i] = C @ Matrix(TW[f][i].tolist()) @ offs[i].inverted()
+                base = b.matrix_local if parent[i] < 0 else (
+                    P[parent[i]] @ bones[parent[i]].matrix_local.inverted() @ b.matrix_local)
+                basis = base.inverted() @ P[i]
+                Q[b.name].append(list(basis.to_quaternion()))
+                L[b.name].append(list(basis.to_translation()))
+        for b in bones:
+            pb = rig.pose.bones[b.name]
+            pb.rotation_mode = "QUATERNION"
+            qs = reapply.hemisphere(Q[b.name])
+            for f, q, l in zip(fr, qs, L[b.name]):
+                pb.rotation_quaternion = Quaternion(q)
+                pb.location = Vector(l)
+                pb.keyframe_insert("rotation_quaternion", frame=float(f))
+                pb.keyframe_insert("location", frame=float(f))
+        act.frame_range = (float(fr[0]), float(fr[-1]))
+        act.use_frame_range = True
+        print("REAPPLY", name, len(fr), "frames", flush=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(Path(a[a.index("--save") + 1]).resolve()))
+    print("REAPPLY done")
+
+
 if __name__ == "__main__":
     a = args()
-    {"clips": cmd_clips, "sheet": cmd_sheet}[a[0]](a[1:])
+    {"clips": cmd_clips, "sheet": cmd_sheet, "dump": cmd_dump, "reapply": cmd_reapply}[a[0]](a[1:])
