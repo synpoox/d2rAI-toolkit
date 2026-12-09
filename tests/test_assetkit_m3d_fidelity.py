@@ -135,6 +135,42 @@ class Hops(unittest.TestCase):
         self.assertEqual(F.hops("root", "head", self.P), 0)               # spine to head: never cut, never trimmed
 
 
+class Place(unittest.TestCase):
+    """#563: ICP seats a separately generated part on the body's region and reports the residual."""
+    def scene(self):
+        rng = np.random.default_rng(1)
+        u = rng.normal(size=(6000, 3)); u /= np.linalg.norm(u, axis=1)[:, None]
+        head = np.vstack([u * [0.3, 0.2, 0.35] + [0.1, 0.0, 7.0],              # an egg on top of a column,
+                          u[:1500] * 0.08 + [0.38, -0.05, 7.1], u[:1500] * [0.05, 0.05, 0.15] + [0.1, 0.2, 7.3]])  # a nose, a horn
+        trunk = np.c_[rng.uniform(-0.6, 0.6, 8000), rng.uniform(-0.3, 0.3, 8000), rng.uniform(0, 6.4, 8000)]
+        a = np.radians(12); R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        s, t = 1.6, np.array([0.4, -0.2, 1.0])
+        part = ((head - t) @ R) / s                                         # the part in its own frame: body = s R part + t
+        return part, np.vstack([head, trunk]), (s, R, t)
+
+    def test_icp_recovers_the_transform(self):
+        from assetkit.monster3d import place
+        part, body, (s0, R0, t0) = self.scene()
+        region = body[body[:, 2] > 6.5]
+        s, R, t, rep = place.icp(part, region)
+        self.assertAlmostEqual(s, s0, delta=0.02)
+        self.assertTrue(np.allclose(R, R0, atol=0.02), R)
+        self.assertLess(rep["median"], 0.01)
+
+    def test_cli_writes_the_transform_file(self):
+        part, body, (s0, _, _) = self.scene()
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t); np.savez(t / "part.npz", v=part); np.savez(t / "body.npz", verts=body)
+            F.main(["place", "--part", str(t / "part.npz"), "--body", str(t / "body.npz"), "--box=-1,-1,6.5,1,1,8",
+                           "--out", str(t / "xf.npz"), "--json", str(t / "r.json")])
+            with np.load(t / "xf.npz") as z:
+                self.assertAlmostEqual(float(z["s"]), s0, delta=0.02)
+            self.assertLess(json.loads((t / "r.json").read_text())["median"], 0.01)
+            with self.assertRaises(SystemExit):
+                F.main(["place", "--part", str(t / "part.npz"), "--body", str(t / "body.npz"), "--box=5,5,5,6,6,6",
+                               "--out", str(t / "x2.npz")])
+
+
 class ColourBakeGuard(unittest.TestCase):
     def test_no_diffuse_colour_bake(self):
         # Cycles' DIFFUSE colour pass is base colour x (1 - metallic): metal parts bake dark. Colour bakes go through EMIT.
@@ -160,12 +196,37 @@ if kind == "colbake":
         m = bpy.data.materials.new(name); m.use_nodes = True; o.data.materials.append(m)
         if base:
             bs = m.node_tree.nodes["Principled BSDF"]; bs.inputs["Base Color"].default_value = base; bs.inputs["Metallic"].default_value = 1.0
+            bs.inputs["Roughness"].default_value = 0.25
         return o
     lo = plane("lo", 0.0); hi = plane("hi", 0.01, (0.5, 0.5, 0.5, 1))
     lod = bpy.data.collections.new("LOD0"); sc.collection.children.link(lod); lod.objects.link(lo); sc.collection.objects.unlink(lo)
     bpy.ops.wm.save_as_mainfile(filepath=out); raise SystemExit(0)
 arm = bpy.data.armatures.new("rig"); rig = bpy.data.objects.new("rig", arm); sc.collection.objects.link(rig)
 bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
+if kind == "twohand":   # both arms, a sword rigid on R_Wrist along +y; the right arm swings, the left hand is free
+    for n, h, t, p in (("root", (0, 0, 0), (0, 0, 1), None), ("chest", (0, 0, 1), (0, 0, 2), "root"),
+                       ("R_UpperArm", (-0.3, 0, 1.8), (-0.8, 0, 1.8), "chest"), ("R_ForeArm", (-0.8, 0, 1.8), (-1.3, 0, 1.8), "R_UpperArm"),
+                       ("R_Wrist", (-1.3, 0, 1.8), (-1.45, 0, 1.8), "R_ForeArm"),
+                       ("L_UpperArm", (0.3, 0, 1.8), (0.3, -0.3, 0.95), "chest"), ("L_ForeArm", (0.3, -0.3, 0.95), (0.3, 0.0, 0.1), "L_UpperArm"),
+                       ("L_Wrist", (0.3, 0.0, 0.1), (0.3, 0.0, 0.0), "L_ForeArm")):
+        b = arm.edit_bones.new(n); b.head, b.tail = h, t
+        if p: b.parent = arm.edit_bones[p]; b.use_connect = n != "R_UpperArm" and n != "L_UpperArm"
+    bpy.ops.object.mode_set(mode="OBJECT")
+    V, Fc = [], []
+    for y in (-0.5, 0.5):
+        for k in range(8):
+            t = 2 * math.pi * k / 8; V.append((-1.5 + 0.03 * math.cos(t), y, 1.8 + 0.03 * math.sin(t)))
+    Fc = [(k, (k + 1) % 8, 8 + (k + 1) % 8, 8 + k) for k in range(8)]
+    me = bpy.data.meshes.new("body"); me.from_pydata(V, [], Fc); me.update(); me.materials.append(bpy.data.materials.new("sword_mat"))
+    o = bpy.data.objects.new("body", me); sc.collection.objects.link(o)
+    o.vertex_groups.new(name="R_Wrist").add(list(range(len(V))), 1.0, "REPLACE")
+    o.parent = rig; o.modifiers.new("Armature", "ARMATURE").object = rig
+    pb = rig.pose.bones["R_UpperArm"]; pb.rotation_mode = "XYZ"
+    act = bpy.data.actions.new("swing"); act.use_fake_user = True; rig.animation_data_create(); rig.animation_data.action = act
+    for f, a in ((0, 0.0), (10, 0.4)):
+        pb.rotation_euler = (0, 0, a); pb.keyframe_insert("rotation_euler", frame=f)
+    rig.animation_data.action = None
+    bpy.ops.wm.save_as_mainfile(filepath=out); raise SystemExit(0)
 for n, h, t, p in (("root", (0, 0, 0), (0, 0, 1), None), ("chest", (0, 0, 1), (0, 0, 2), "root"),
                    ("R_UpperArm", (-0.3, 0, 1.8), (-0.8, 0, 1.8), "chest"), ("R_ForeArm", (-0.8, 0, 1.8), (-1.3, 0, 1.8), "R_UpperArm"),
                    ("R_Wrist", (-1.3, 0, 1.8), (-1.45, 0, 1.8), "R_ForeArm"), ("L_Thigh", (0.2, 0, 1), (0.2, 0, 0.5), "root")):
@@ -222,13 +283,24 @@ json.dump({"verts": [list(v.co) for v in o.data.vertices], "faces": len(o.data.p
 '''
 
 
+PROBE2H = r'''
+import bpy
+r = bpy.data.objects["rig"]; a = bpy.data.actions["swing"]; r.animation_data.action = a
+if getattr(a, "slots", None):
+    r.animation_data.action_slot = a.slots[0]
+bpy.context.scene.frame_set(10); p = r.pose.bones
+d = (r.matrix_world @ p["L_Wrist"].head) - (r.matrix_world @ p["R_Wrist"].head)
+print("D2H %.4f" % d.length)
+'''
+
+
 @unittest.skipUnless(blender_exe(), "no Blender (set ASSETKIT_M3D_BLENDER or put blender on PATH)")
 class BlenderTools(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(); cls.d = Path(cls.tmp.name)
         (cls.d / "setup.py").write_text(SETUP); (cls.d / "dump.py").write_text(DUMP)
-        for k in ("rest", "posed", "colbake", "beside"):
+        for k in ("rest", "posed", "colbake", "beside", "twohand"):
             cls.bl(None, cls.d / "setup.py", str(cls.d / (k + ".blend")), k)
 
     @classmethod
@@ -353,6 +425,29 @@ class BlenderTools(unittest.TestCase):
         rc, rep = self.fid(self.d / "colbake.blend", "colbake", "--high", "hi", "--out", self.d / "cb", "--size", "64")
         px = np.asarray(Image.open(self.d / "cb" / "albedo.png").convert("RGB"))[16:48, 16:48]
         self.assertAlmostEqual(float(np.median(px)), 188, delta=6)                  # base 0.5 linear = sRGB 188, metal 1.0
+
+
+    def test_pbrbake_writes_the_texture_phase_inputs(self):
+        rc, rep = self.fid(self.d / "colbake.blend", "pbrbake", "--high", "hi", "--out", self.d / "pb", "--size", "64")
+        self.assertEqual((rc, rep["kinds"]), (0, ["albedo", "roughness", "metal"]))
+        med = lambda n: float(np.median(np.asarray(Image.open(self.d / "pb" / n).convert("L"))[16:48, 16:48]))
+        self.assertAlmostEqual(med("albedo.png"), 188, delta=6)                    # base colour kept on a metal part
+        self.assertAlmostEqual(med("roughness.png"), 64, delta=6)                  # 0.25, stored linear
+        self.assertAlmostEqual(med("metal.png"), 255, delta=3)
+
+    def test_two_hand_grip_follows_the_swing(self):
+        base = ["grip", "--two-hand", "--hand", "R_Wrist", "--off-hand", "L_Wrist", "--weapon-material", "sword",
+                "--spacing", "0.15", "--toward", "-1.5,0.5,1.8", "--pole", "0,-1,0"]
+        rc, rep = self.fid(self.d / "twohand.blend", *base, "--actions", "swing", "--save", self.d / "2h.blend")
+        self.assertEqual((rc, rep["pass"], rep["chain"]), (0, True, ["L_UpperArm", "L_ForeArm"]), rep)
+        self.assertEqual(rep["actions"]["swing"]["frames"], 11)
+        self.assertLess(rep["worst"], 0.02)
+        # the keys are in the saved file: at the last frame the off wrist sits 0.15 along the swung blade from the main wrist
+        (self.d / "probe2h.py").write_text(PROBE2H)
+        out = self.bl(self.d / "2h.blend", self.d / "probe2h.py").stdout
+        self.assertAlmostEqual(float(out.split("D2H ")[1].split()[0]), 0.15, delta=0.02)
+        rc, rep = self.fid(self.d / "twohand.blend", *base, "--actions", "nope")
+        self.assertEqual((rc, rep["pass"]), (1, False))
 
 
 if __name__ == "__main__":

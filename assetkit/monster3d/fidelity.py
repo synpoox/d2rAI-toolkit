@@ -16,8 +16,14 @@ monsters after assembly. docs/monster-fidelity-tools.md is the guide (what each 
                                                 [--actions a,b] [--step 1] [--report r.json]
   python -m assetkit.monster3d fidelity headcheck --root <stage>/overlay [--asset A] [--dir64 0,16,32,48] [--top 0.18 | --box x0,y0,x1,y1]
   python -m assetkit.monster3d fidelity colbake <master.blend> --high NAME --out dir [--size 2048] [--cage 0.06] [--ray 0.12]
+  python -m assetkit.monster3d fidelity pbrbake <master.blend> --high NAME --out dir [--kinds albedo,roughness,metal] [--size 2048]
+  python -m assetkit.monster3d fidelity grip    <master.blend> --two-hand --hand R_Wrist --off-hand L_Wrist --weapon-material sword
+                                                --spacing D --toward x,y,z --actions a,b [--pole dx,dy,dz] [--tol 0.02] [--save out.blend]
+  python -m assetkit.monster3d fidelity place   --part part.npz|.glb --body body.npz|.glb --out xf.npz [--box x0,y0,z0,x1,y1,z1]
+                                                [--no-scale] [--iters 60] [--init xf.npz] [--json r.json]
 
-calib, lumcmp, lift and headcheck run here (numpy); islands, weights, grip, gripframes and colbake run blender/fidelity_bl.py.
+calib, lumcmp, lift, headcheck and place run here (numpy); islands, weights, grip, gripframes, colbake and pbrbake run
+blender/fidelity_bl.py.
 """
 from __future__ import annotations
 
@@ -361,6 +367,28 @@ def lift(rgb, factor, k=0.85):
     return rgb * (knee(m * factor, k) / np.maximum(m, 1e-6))
 
 
+def cmd_place(a):
+    """Rigid ICP of a separately generated part onto the matching region of the body: a transform file (s, R, t with
+    body = s R part + t) the artist adjusts by hand. It prints the residual; it decides nothing."""
+    from assetkit.monster3d import place
+    part, body = place.load_vertices(a.part), place.load_vertices(a.body)
+    if a.box:
+        b = np.array([float(x) for x in a.box.split(",")]).reshape(2, 3)
+        body = body[np.all((body >= b.min(0)) & (body <= b.max(0)), axis=1)]
+        if len(body) < 10:
+            raise SystemExit("place: fewer than 10 body vertices inside --box")
+    init = None
+    if a.init:
+        with np.load(a.init) as z:
+            init = (float(z["s"]), z["R"], z["t"])
+    s, R, t, rep = place.icp(part, body, a.iters, not a.no_scale, init)
+    np.savez(a.out, s=s, R=R, t=t)
+    rep.update(out=a.out, R=np.round(R, 5).tolist(), t=np.round(t, 5).tolist())
+    if a.json:
+        Path(a.json).write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    print("place: scale %.4f, residual median %.4f p90 %.4f -> %s" % (s, rep["median"], rep["p90"], a.out))
+
+
 def cmd_lift(a):
     from PIL import Image
     for p in map(Path, a.images):
@@ -440,15 +468,19 @@ def main(argv=None):
     li = s.add_parser("lift", help="opt-in uniform albedo lift with a soft highlight cap")
     li.add_argument("images", nargs="+"); li.add_argument("--factor", type=float, required=True)
     li.add_argument("--knee", type=float, default=0.85)
-    for n in ("islands", "weights", "grip", "gripframes", "colbake"):
+    pl = s.add_parser("place", help="rigid ICP of a part onto the body region: a transform file")
+    pl.add_argument("--part", required=True); pl.add_argument("--body", required=True); pl.add_argument("--out", required=True)
+    pl.add_argument("--box", help="body region x0,y0,z0,x1,y1,z1"); pl.add_argument("--no-scale", action="store_true")
+    pl.add_argument("--iters", type=int, default=60); pl.add_argument("--init"); pl.add_argument("--json")
+    for n in ("islands", "weights", "grip", "gripframes", "colbake", "pbrbake"):
         b = s.add_parser(n, help="Blender: see docs/monster-fidelity-tools.md")
         b.add_argument("blend")
     a, extra = p.parse_known_args(argv)
-    if a.cmd in ("islands", "weights", "grip", "gripframes", "colbake"):
+    if a.cmd in ("islands", "weights", "grip", "gripframes", "colbake", "pbrbake"):
         return cmd_blender(a, a.cmd, extra)
     if extra:
         p.error("unknown arguments: %s" % " ".join(extra))
-    {"calib": cmd_calib, "lumcmp": cmd_lumcmp, "headcheck": cmd_headcheck, "lift": cmd_lift}[a.cmd](a)
+    {"calib": cmd_calib, "lumcmp": cmd_lumcmp, "headcheck": cmd_headcheck, "lift": cmd_lift, "place": cmd_place}[a.cmd](a)
     return 0
 
 

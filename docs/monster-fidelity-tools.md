@@ -108,6 +108,38 @@ fidelity colbake master.blend --out final/ [--high NAME] [--object NAME] [--size
 `--high` is the high-poly object (default the mesh in collection HIGH); its materials' Base Color (linked image or
 value) is wired into emission for the bake. `--cage` and `--ray` as in the texture phase's normal bake.
 
+## pbrbake: the generator's PBR onto the game mesh
+
+`colbake` plus roughness and metal: bakes the high-poly's Base Color, Roughness and Metallic inputs (linked images or
+values) onto LOD0's UVs through EMIT, one image per kind and texture set, written as `albedo.png`, `roughness.png`,
+`metal.png` (`set<i>_<kind>.png` for material i > 0): the files the texture phase reads into each set's ORM. Roughness
+and metal are stored linear (Non-Color).
+
+```
+fidelity pbrbake master.blend --out texture/ [--kinds albedo,roughness,metal] [--high NAME] [--object NAME] [--size 2048]
+                 [--cage 0.06] [--ray 0.12]
+```
+
+Look at every map before the texture phase uses it, then calibrate against the native monster (`calib --recal`): a
+generator's metal mask is often noisy on cloth and bone.
+
+## place: seating a separately generated part
+
+A part generated from its own close-up (a head with its crown, a weapon) lands in its own frame. `place` fits it to the
+body's version of that part by rigid ICP with a uniform scale, matching both ways and dropping the worst 10% of pairs
+each round, and writes the transform (`body = s R part + t`) to an npz with `s`, `R`, `t`.
+
+```
+fidelity place --part head.npz --body body.npz --out head_xf.npz [--box=x0,y0,z0,x1,y1,z1] [--no-scale] [--iters 60]
+               [--init xf.npz] [--json r.json]
+```
+
+Meshes are an npz with `v` (or `verts`, `vertices`, `co`), or any file trimesh reads (glb, obj). `--box` keeps only the
+body's vertices in that region (the body's own head, say); write it with `=` when it starts with a minus sign.
+`--init` starts from an earlier transform. It prints the scale and the median and 90th-percentile residuals and decides
+nothing: look at the seat from 4 views and adjust by hand (on Leoric the head sat 0.25 lower than ICP put it, so its
+collar rested on the robe).
+
 ## islands: loose-island cleanup
 
 After assembly (parts grafted, remeshed, decimated), small loose islands are flecks of cloth or armour that float in
@@ -196,6 +228,25 @@ radius, never cutting into the fingers by more than a quarter of the grip radius
 axis (not along it) onto that line, reports `seat_offset` and measures again; `--save` writes the result only when that check passes, with the rig's
 pose setting left as it was (`--save` needs `--seat`). Check the
 seat with close-ups from the game facings: the line is the finger curl, not always where you would put the hand.
+
+### grip --two-hand: the off hand on the grip
+
+After the main hand is seated, puts the off hand on the grip in every integer frame of the chosen clips and keys it.
+
+```
+fidelity grip master.blend --two-hand --hand R_Wrist --off-hand L_Wrist --weapon-material sword --spacing 0.34
+              --toward x,y,z --actions walk,attack1 [--pole dx,dy,dz] [--pole-angle 0] [--tol 0.02] [--save out.blend]
+```
+
+The weapon axis comes from the weapon's vertices at bind pose, oriented toward `--toward` (a bind-pose point: the
+pommel when the off hand goes below the main hand, the tip when above). In each frame the off wrist's head goes on the
+line through the main wrist's head parallel to the posed weapon axis, `--spacing` along it, solved by a 2-bone IK on the
+off hand's forearm and upper arm with a pole at the off shoulder plus `--pole` (world units; default `0,1,0`, behind).
+The upper arm and forearm rotations are keyed (one quaternion hemisphere); the off wrist keeps its clip rotation. The
+report gives each clip's worst miss; exit 1 when one passes `--tol` (out of reach or a bad pole). The artist sets the
+spacing, the pole and the clips; check the result with `gripframes --off-hand` and the frame grids. On Leoric the off
+wrist's roll about the forearm still had to move into the forearm's roll (see the animation section of
+monster-authoring.md).
 
 ## gripframes: thumb and off hand in every frame
 
