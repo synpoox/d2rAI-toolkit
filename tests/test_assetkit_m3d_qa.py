@@ -66,6 +66,29 @@ class Measures(unittest.TestCase):
         self.assertTrue(all(x > 0.99 for x in qa.sheet_match(Image.fromarray(s))))
 
 
+class OverlapIsAdvice(unittest.TestCase):
+    def test_low_overlap_is_advice_not_a_failure(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            w = run.Work(Path(t)); r = Path(t) / "qa" / "1"; (r / "views").mkdir(parents=True)
+            fig = np.zeros((64, 64, 4), np.uint8); fig[10:50, 20:40] = 255
+            Image.fromarray(fig).save(r / "views" / "f_k0.png")
+            Image.fromarray(fig).save(r / "hdleg.png")
+            opened = []
+            real_open = qa.Image.open
+            def track(*a, **k):                                     # close every image measure opens (Windows locks)
+                im = real_open(*a, **k); opened.append(im); return im
+            other = box(0, 0, 64, 20)                               # a concept far from the render
+            with mock.patch.object(qa, "concept_masks", return_value={"front": (None, other, None)}),                     mock.patch.object(qa, "colour_delta", return_value=1.0),                     mock.patch.object(qa, "sheet_match", return_value=[1.0]),                     mock.patch.object(qa, "sheets"), mock.patch.object(qa.Image, "open", track):
+                res = qa.measure(w, r, {})
+            for im in opened:
+                im.close()
+        self.assertLess(res["numbers"]["overlap_front"], 0.85)
+        self.assertEqual(res["failures"], [])
+        self.assertEqual(len(res["advice"]), 1)
+        self.assertIn("silhouette overlap front", res["advice"][0])
+
+
 class RetiredKey(unittest.TestCase):
     def test_iou_min_warns_and_names_overlap_min(self):
         import contextlib, io
@@ -193,6 +216,7 @@ class Retry(unittest.TestCase):
         def gate(w):                       # fails twice, then passes: needs the upstream change to be seen
             n.append(1)
             return "bad" if len(n) < 3 else None
+        (self.w / "author.json").write_text('{"max_rounds": 3}')   # rerolls only when the artist asks
         run.PHASES[:] = [self.ph("a"), self.ph("texture"), self.ph("rig"), self.ph("export"), self.ph("qa", gate=gate, owner=lambda w: "texture")]
         self.assertEqual(run.run(self.w), 0)
         self.assertEqual(self.calls, ["a", "texture", "rig", "export", "qa"] + ["texture", "rig", "export", "qa"] * 2)
@@ -200,7 +224,12 @@ class Retry(unittest.TestCase):
     def test_retry_is_capped_and_waiting_does_not_retry(self):
         run.PHASES[:] = [self.ph("texture"), self.ph("qa", gate=lambda w: "bad", owner=lambda w: "texture")]
         self.assertEqual(run.run(self.w), 1)
+        self.assertEqual(self.calls.count("texture"), 1)      # default: no reroll
+        self.calls.clear(); (self.w / "state.json").unlink()
+        (self.w / "author.json").write_text('{"max_rounds": 3}')
+        self.assertEqual(run.run(self.w), 1)
         self.assertEqual(self.calls.count("texture"), 4)      # first run + 3 rounds
+        (self.w / "author.json").unlink()
         self.calls.clear()
         run.PHASES[:] = [self.ph("texture"), self.ph("qa", gate=lambda w: "wait", owner=lambda w: None)]
         (self.w / "state.json").unlink()

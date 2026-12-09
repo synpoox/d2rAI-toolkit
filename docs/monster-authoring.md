@@ -103,7 +103,7 @@ conveyor belt: where it halts, the agent looks, fixes by hand and runs it again.
 `python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]` runs the phases in order (`spec`,
 `concept`, `image3d`, `refine`, `rig`, `texture`, `clips`, `export`, `qa`, `integrate`) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
 result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate halts the run with
-one report line, and a gate that names an owning phase re-runs it first (at most `max_rounds` times, default 3, set in
+one report line, and a gate that names an owning phase re-runs it first (at most `max_rounds` times, default 0: a reroll is the artist's call, set in
 `<work dir>/author.json`). A tool that fails inside a phase halts with `STOP <phase>: ...`. The report names the phase
 and file to open; fix the cause and run again (or `--from <phase>`). The table under "The steps" is what the phases
 run, kept for doing one step alone.
@@ -155,7 +155,7 @@ run, kept for doing one step alone.
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it; each phase writes its
   own files (a later phase copies a .blend before changing it), so an unchanged phase stays skipped.
 - `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
-  pre-check (silhouette overlap per concept view, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
+  pre-check (silhouette overlap per concept view, reported as advice in `result.json` and never a failure, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
   against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
   checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
   and the rubric with `score: null`. The running agent fills each score 1 to 5, then runs again. The rubric items and

@@ -2,7 +2,7 @@
 
 run(w) renders, into <work>/qa/<round>/:  look.png (concept | render per view), anim.png (each mode over its clip),
 hdleg.png (`author sheet`), result.json (numbers + failures) and, when the numeric pre-check passed, judge.json.
-Numeric pre-check (no model): silhouette overlap (texproj.overlap, strict IoU reported too) per concept view, speckle and island counts, colour difference (texproj.colour_match)
+Numeric pre-check (no model): silhouette overlap per concept view (texproj.overlap, strict IoU too; advice, never a failure), speckle and island counts, colour difference (texproj.colour_match)
 to the concept, HD vs Legacy silhouette match. A failure there never reaches the judge; it names the phase that owns it.
 
 Vision judge = a contract: judge.json holds the sheet paths and a fixed rubric with `score` null. The running agent
@@ -194,7 +194,7 @@ def sheets(r: Path, spec: dict, concept: dict, picked: dict) -> None:
 
 def measure(w, r: Path, spec: dict) -> dict:
     """The numeric pre-check. Failures are {owner, msg}."""
-    c, concept, bad, num, picked = cfg(w), concept_masks(w), [], {}, {}
+    c, concept, bad, num, picked, advice = cfg(w), concept_masks(w), [], {}, {}, []
     for v, keys in c["views"].items():
         if v not in concept:
             continue
@@ -213,8 +213,9 @@ def measure(w, r: Path, spec: dict) -> dict:
         num["overlap_" + v], num["iou_" + v] = round(best, 3), round(strict, 3)
         num["colour_" + v] = round(colour_delta(Image.open(picked[v]), m, *concept[v]), 3)
         num["speckles_" + v], num["islands_" + v] = speckle_islands(m, c["speckle_frac"])
+        if best < c["overlap_min"]:     # advice only: a weapon or loose cloth lowers it on a good model; the artist judges
+            advice.append("silhouette overlap %s %.2f < %.2f (IoU %.2f)" % (v, best, c["overlap_min"], strict))
         for ok, owner, msg in (
-                (best >= c["overlap_min"], "image3d", "silhouette overlap %s %.2f < %.2f (IoU %.2f)" % (v, best, c["overlap_min"], strict)),
                 (not num["colour_" + v] > c["colour_max"], "texture", "colour difference %s %.1f > %.1f" % (v, num["colour_" + v], c["colour_max"])),
                 (num["speckles_" + v] <= c["speckle_max"], "texture", "%d speckles, %s view" % (num["speckles_" + v], v)),
                 (num["islands_" + v] <= c["islands_max"], "refine", "%d floating islands, %s view" % (num["islands_" + v], v))):
@@ -225,7 +226,9 @@ def measure(w, r: Path, spec: dict) -> dict:
     if num["hdleg_mean"] < c["hdleg_min"]:
         bad.append({"owner": "export", "msg": "HD vs Legacy silhouette match %.2f < %.2f" % (num["hdleg_mean"], c["hdleg_min"])})
     sheets(r, spec, concept, picked)
-    return {"numbers": num, "failures": bad}
+    for m in advice:
+        print("qa advice: " + m)
+    return {"numbers": num, "failures": bad, "advice": advice}
 
 
 SHEETS = ("look", "anim", "hdleg")

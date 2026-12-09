@@ -20,6 +20,8 @@ jobs:
         run: |
           sudo apt-get install -y -qq 7zip
           python -c "import sys; sys.path.insert(0, 'release'); import package_release as p; print('7-Zip for the real-7z tests:', p.find_7z())"
+      - name: Monster test dependencies (without them every numpy, scipy and image test skips)
+        run: python -m pip install -q numpy scipy pillow scikit-image
       - name: Unit tests
         run: python -m unittest discover tests
       - name: Context budgets and paired static benchmark
