@@ -49,6 +49,16 @@ def donor_file(logical: str) -> Path:
     raise FileNotFoundError("%s is not in %s" % (logical, common.D2R))
 
 
+def lod_template(donor_dir: Path, stem: str, k: int) -> Path:
+    """The donor model LOD k is built from: its own, or when the donor ships fewer than five (diablo has lod0-3) its last one;
+    the unit still gets all five, since the export writes five meshes."""
+    for j in range(k, -1, -1):
+        p = donor_dir / ("%s_lod%d.model" % (stem, j))
+        if p.is_file():
+            return p
+    raise FileNotFoundError("%s has no %s_lod0.model" % (donor_dir, stem))
+
+
 def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     if not a:
@@ -68,7 +78,7 @@ def main(argv=None) -> int:
     # a composite donor (skeleton1: a part per slot, lit/med/hvy) has no torso: its always-shown base body is the template
     stem = "torso" if (common.D2R / donor_dir / "torso_lod0.model").is_file() else "base_body"
     for k in range(5):
-        src = common.D2R / donor_dir / ("%s_lod%d.model" % (stem, k))
+        src = lod_template(common.D2R / donor_dir, stem, k)
         g, tree = d2r_mesh.load_model(src)
         if stem != "torso":     # its model skeleton is the base body's few bones: the unit's full skeleton instead
             tree["Skeletons"][0]["Bones"] = d2r_mesh.load_model(

@@ -250,3 +250,16 @@ class AuthorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DonorLods(unittest.TestCase):
+    def test_missing_lods_use_the_last_one(self):
+        from assetkit.monster3d import s0_base
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            for k in range(4):   # diablo: lod0-3
+                (d / ("torso_lod%d.model" % k)).write_bytes(b"x")
+            self.assertEqual(s0_base.lod_template(d, "torso", 2).name, "torso_lod2.model")
+            self.assertEqual(s0_base.lod_template(d, "torso", 4).name, "torso_lod3.model")
+            with self.assertRaises(FileNotFoundError):
+                s0_base.lod_template(d, "base_body", 0)
