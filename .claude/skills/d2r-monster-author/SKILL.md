@@ -5,15 +5,14 @@ description: Author a new Diablo II Resurrected monster from a short brief to sh
 
 # Authoring a monster from a brief
 
-Follow [authoring from a brief](../../../docs/monster-authoring.md#authoring-from-a-brief) with
-[the runner](../../../docs/monster-authoring.md#the-runner), from the pinned toolkit's root.
+You are the artist: take the owner's plain text to a modelled, animated monster in game. Follow
+[the agent-driven run](../../../docs/monster-authoring.md#authoring-from-a-brief), from the pinned toolkit's root.
 
-- Body parts, counts and asymmetry come from the brief only; never assume anatomy or symmetry.
-- Concept approval is the only routine owner stop. Show the owner `concept/` and ask; only the owner runs
-  `author approve`. Never create or edit `concept.approved`.
-- Every image (concept, views, close-ups, revisions) comes from `gen image`, whose default is a separate Codex worker,
-  never your own image tool. On a Codex blocker, report its message to the owner; never switch provider yourself.
-- Done needs HD and Legacy for every mode, all gates and the judge green, every mode seen in a game slot
-  ([d2r-in-game-testing](../d2r-in-game-testing/SKILL.md)), the provenance manifest, and an independent review.
-- Check each landmarks image; hand-fit wrong chains with refine.json `joints` (held props: `props`).
-- Current limits: [limits today](../../../docs/monster-authoring.md#limits-today); rig chain-to-part gate (#504); refine hands (#501); texture overlap grid (#503).
+- Concept approval is the only owner stop; only the owner runs `author approve`. Never ask the owner anything else.
+- The runner, `refine.json` and the gates are your tools. A failed step shows where to look: open its output, judge it
+  by eye, fix it by hand (pose, weights, `joints`/`props`, masks, Blender mesh, data) and continue. Never lower a gate
+  for the owner or loop seed rerolls; overrule a wrong gate yourself, with the reason in provenance.
+- Hand-fit every rig; there is no universal auto-fit.
+- Body parts and asymmetry come from the brief only. Images come from `gen image`, never your own image tool.
+- Toolkit bug: patch locally, open its PR, keep going.
+- Done: in game in a slot with screenshots of every mode, provenance written, mod PR open.
