@@ -239,10 +239,12 @@ artist and takes the owner's plain text to a fully modelled, animated monster in
 approve the concept. Every other step, including the hand fixes, is the agent's.
 
 1. **Brief.** The agent turns the owner's text into `<work>/brief.md`: `key: value` lines (`name`, `donor`, `size`,
-   `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`) and the description, saved as
-   UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which side
-   carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each
-   image prompt and the part list of `refine.json`.
+   `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`, `holds`) and the description,
+   saved as UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which
+   side carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into
+   each image prompt and the part list of `refine.json`. The brief also has a **hold and motion** part
+   ([the concept set](#the-concept-set)): `holds:` (the weapon and the hand or hands on it, or `nothing`), the rest
+   hold, one line per mode on how it moves, and the donor clips to start from.
 2. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
    `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
@@ -252,11 +254,14 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
    and records the switch in the image's provenance.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner
-   stop ([owner stop](#owner-stop)).
+   stop ([owner stop](#owner-stop)), so the set covers everything the owner will judge later: the design, the hold,
+   the motion and how it reads at game size ([the concept set](#the-concept-set)). `author approve` hashes every file
+   in `concept/` and refuses a folder without a `hold*` sheet (unless the brief says `holds: nothing`) or a
+   `readability*` sheet.
 4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
    phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
-   tools. It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
+   tools. A complete run to copy from, every script in order: [the King Leoric reference run](../examples/monster_author/leoric/README.md). It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
    [the runner](#the-runner) phase by phase,
    opening each phase's images (`refine/`, `rig/overlay.png`, `texture/`, the clip sheet, `qa/<round>/`) and judging
    them by eye, gate green or not.
@@ -284,6 +289,43 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
    generated images and meshes stay out of Git.
+
+### The concept set
+
+On the King Leoric run the owner approved four turnaround views in 20 minutes, then sent about 20 corrections over the
+next 8 hours. None were about the design: they were about how the sword is held, how the attacks and the walk move, and
+how the model reads at game size. The concept set settles those before approval.
+
+| Sheet in `concept/` | What it shows |
+|---|---|
+| `front`, `side`, `back`, `threequarter` | the turnaround (front first; the others pass it as `--ref`) |
+| `hold.png` | the rest pose with the weapon held exactly as in game: which hand or hands, where the thumb points, the blade raised, hanging or dragged. Not needed when the brief says `holds: nothing` |
+| `pose_<mode>.png` | one key pose per attack (`pose_a1.png`, `pose_a2.png`, `pose_s1.png` ...): the strike at its hit frame, the whole body's part in it |
+| `readability.png` | the front view reduced to game height on a dark ground, next to a native monster of the same family at the same height |
+
+The brief's hold and motion part, for example:
+
+```
+holds: greatsword, both hands on the grip, right hand above, thumbs toward the tip
+rest: blade hanging down and back, tip near the ground
+WL: slow heel-to-toe, the blade swaying with the hips
+A1: windup over the right shoulder, whole-body overhead chop landing on the hit frame, follow-through
+A2: diagonal cleave from the left shoulder down to the right
+donor clips: skeleton1 (1hs)
+```
+
+Prompt patterns, modelled on the close-up prompts that worked on Leoric (`gen image` with the approved front view as
+`--ref`):
+
+- hold: "The same character from the reference image in its rest pose, holding the <weapon> exactly as in the game:
+  <hands, grip, thumb, blade direction from the brief>. Strict front orthographic view, whole figure in frame, same
+  design and colours as the reference, flat plain light grey background, no text."
+- key pose: "The same character from the reference image at the moment of impact of its <mode> attack: <the line from
+  the brief>. Three-quarter view from slightly above, whole figure in frame, same design and colours, flat plain light
+  grey background, no text."
+- readability: no prompt. Render a native monster of the same family with `assetkit.view render` at 1x, scale the
+  concept front to the same height in pixels (the native's height times the brief's `size`), and put both side by side
+  on the game's dark ground colour (for example `#1b1b1e`), at 1x and at 3x nearest-neighbour.
 
 ## Fidelity: from the concept to the game look
 
@@ -329,7 +371,8 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   head.
 - Trim the close-up too: remove what the body already has (pauldron bits, a second collar).
 - Seat the part on its own collar (the concept's collar, neck cloth, medallions) so it rests on the body with no gap.
-  Place it by ICP against the body's version first, then adjust by hand (a head often sits lower than ICP puts it).
+  Place it by ICP against the body's version first, then adjust by hand (a head often sits lower than ICP puts it)
+  (Leoric: [`icp_head.py`](../examples/monster_author/leoric/remake/icp_head.py)).
 - Check the join from 4 angles (front, side, three-quarter, back), raw and textured.
 - Weapons are rigid on the wrist bone (one weight, no blending). A generated hand that grips the weapon is rigid on the
   wrist as well.
@@ -346,7 +389,8 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   set from `refine/body_high.npz`, with `texture.json` `cage` and `ray`.
 - Roughness and metal are not baked by the toolkit: they are packed into each set's ORM from the set's images
   (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, transfer its colour,
-  roughness and metal onto the game mesh's UVs by hand in Blender (selected-to-active) and save them as those images.
+  roughness and metal onto the game mesh's UVs by hand in Blender (selected-to-active) and save them as those images
+  (Leoric: [`colbake_bl.py`](../examples/monster_author/leoric/remake/colbake_bl.py), [`rmbake_bl.py`](../examples/monster_author/leoric/remake/rmbake_bl.py)).
   Bake colour through `EMIT`, never `DIFFUSE`: a diffuse colour bake multiplies by (1 - metal).
 - Watch for near-black AO (a two-sided high-poly sheet: the ray leaving its back hits the body; lower `ray` or fix the
   sheet), inverted normals on two-sided sheets, and inside-out faces after the voxel skin. Look at every baked map and a
@@ -407,8 +451,8 @@ Render every step where quality can degrade, identically, and write what each on
   Leoric, 30 passes took the walk's worst stretch from 82x to 11x.
 - Armour and bare bone on a limb move rigidly with it (`fidelity weights --envelope`). It picks vertices by distance
   only: choose an `--envelope-radius` small enough to miss the robe beside the limb, and check the report's envelope
-  count. An envelope that reaches the robe drags the robe with the arm. On Leoric a rigid upper arm (a script in the run
-  folder) tore the shoulder, so leave the shoulder to the smoothing.
+  count. An envelope that reaches the robe drags the robe with the arm. On Leoric a rigid upper arm ([`fix_bl.py`](../examples/monster_author/leoric/rig2/fix_bl.py),
+  `LEO_LUA_R`) tore the shoulder, so leave the shoulder to the smoothing.
 - Long cloth panels (a tabard, a front flap) go on the rig's cloth chain, if it has one. Near the legs, blend each
   vertex from the thigh and calf weights to the chain by its distance from the leg bones, so the panel's back stays
   on the legs. Hang
@@ -467,7 +511,8 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
 - A bulky armoured elbow pointed at the camera reads as a cannon in the front facing. Tuck the arm's IK pole down.
 - Review every gameplay frame of every facing at full size, in one grid per clip and facing (frames in a row). Check
   for two hands on the grip, missing limbs, floating pieces, stretch and the loop seam (the last frame against the
-  first). Keep the grids in the run folder as provenance.
+  first). Keep the grids in the run folder as provenance (Leoric: grids by [`review.py`](../examples/monster_author/leoric/review/review.py), GIFs by
+  [`frames.py`](../examples/monster_author/leoric/review/frames.py)).
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
   speed). Judge them yourself before the final export and record them in the provenance.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,

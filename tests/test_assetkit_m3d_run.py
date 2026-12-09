@@ -30,6 +30,8 @@ class Runner(unittest.TestCase):
         self.w = Path(self.t.name)
         (self.w / "concept").mkdir()
         (self.w / "concept" / "front.png").write_bytes(b"sheet1")
+        for n in ("hold.png", "readability.png"):            # the approval covers hold and readability (#562)
+            (self.w / "concept" / n).write_bytes(n.encode())
         (self.w / "in.txt").write_text("a")
         self.saved = run.PHASES[:]
         run.PHASES[:] = [run.Phase("concept", lambda w: w.sheets(), lambda w: [], lambda w: w.approval(), None, False),
@@ -185,6 +187,61 @@ class Spec(unittest.TestCase):
                     run.check_phases()
             finally:
                 run.PHASES[:] = saved
+
+
+
+
+class ApproveSheets(unittest.TestCase):
+    """#562: the approval covers the hold pose and the readability sheet."""
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.w = Path(self.t.name)
+        (self.w / "concept").mkdir()
+        (self.w / "concept" / "front.png").write_bytes(b"f")
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def test_refuses_without_hold_and_readability(self):
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("hold or readability", str(e.exception))
+        self.assertFalse((self.w / run.MARKER).exists())
+        (self.w / "concept" / "hold.png").write_bytes(b"h")
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("readability", str(e.exception))
+        (self.w / "concept" / "readability.png").write_bytes(b"r")
+        run.approve(self.w)
+        self.assertIsNone(run.Work(self.w).approval())
+
+    def test_holds_nothing_needs_only_readability(self):
+        (self.w / "brief.md").write_text("name: x\nholds: nothing\n")
+        (self.w / "concept" / "readability.png").write_bytes(b"r")
+        run.approve(self.w)
+        self.assertIsNone(run.Work(self.w).approval())
+
+    def test_provenance_sidecars_are_not_the_images(self):
+        (self.w / "concept" / "hold.png.json").write_text("{}")
+        (self.w / "concept" / "readability.png.json").write_text("{}")
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("hold or readability", str(e.exception))
+        self.assertFalse((self.w / run.MARKER).exists())
+
+    def test_holds_nothing_still_needs_readability(self):
+        (self.w / "brief.md").write_text("name: x\nholds: nothing\n")
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("readability", str(e.exception))
+        self.assertNotIn("hold or", str(e.exception))
+
+    def test_new_sheets_are_in_the_hash(self):
+        for n in ("hold.png", "readability.png", "pose_a1.png"):
+            (self.w / "concept" / n).write_bytes(n.encode())
+        run.approve(self.w)
+        (self.w / "concept" / "pose_a1.png").write_bytes(b"changed")
+        self.assertIsNotNone(run.Work(self.w).approval())
 
 
 if __name__ == "__main__":

@@ -80,6 +80,8 @@ class Runs(unittest.TestCase):
         self.w = Path(self.t.name)
         (self.w / "concept").mkdir()
         (self.w / "concept" / "front.png").write_bytes(b"sheet")
+        for n in ("hold.png", "readability.png"):            # the approval covers hold and readability (#562)
+            (self.w / "concept" / n).write_bytes(n.encode())
         run.approve(self.w)
         self.saved = run.PHASES[:]
         by = {p.name: p for p in run.PHASES}
