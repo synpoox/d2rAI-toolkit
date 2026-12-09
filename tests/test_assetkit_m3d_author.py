@@ -193,6 +193,10 @@ class AuthorTest(unittest.TestCase):
                 (t / rel).write_bytes(body)
             (t / "image3d").mkdir()
             (t / "image3d" / "provenance.json").write_text('{"adapter": "hunyuan21", "licence": "Tencent"}')
+            for rel in ("game/hd/NU.png", "game/hd/NU_full.png", "game/legacy/NU.png"):
+                (t / rel).parent.mkdir(parents=True, exist_ok=True)
+                (t / rel).write_bytes(rel.encode())
+            (t / "game" / "check.json").write_text('{"hd": {"missing": ["A2"]}, "legacy": {"missing": []}}')
             out = t / "data" / "manifest.json"
             cfg = dict(common.MONSTER, name="t", donor="megademon1")
             with mock.patch.object(common, "MONSTER_FILE", str(t / "m.json")), mock.patch.object(common, "MONSTER", cfg):
@@ -206,6 +210,9 @@ class AuthorTest(unittest.TestCase):
                          [("overlay", "hd/a.model", sha(b"model")), ("data", "global/x.dcc", sha(b"dcc"))])
         self.assertIn("commit", man["toolkit"])
         self.assertEqual(man["mesh_generation"], {"adapter": "hunyuan21", "licence": "Tencent"})
+        self.assertEqual(man["game_check"]["missing"], {"hd": ["A2"], "legacy": []})
+        self.assertEqual([(c["path"], c["sha256"]) for c in man["game_check"]["crops"]],
+                         [("hd/NU.png", sha(b"game/hd/NU.png")), ("legacy/NU.png", sha(b"game/legacy/NU.png"))])
 
     def test_legacy_writes_cof_and_dcc_that_check_out(self):
         modes = {"NU": {"clip": "neutral", "frames": 3, "speed": 128},

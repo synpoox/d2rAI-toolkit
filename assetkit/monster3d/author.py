@@ -632,6 +632,13 @@ def cmd_manifest(a):
     prov = master.parent / "image3d" / "provenance.json"     # written by the image3d phase: mesh adapter and licence
     if prov.is_file():
         man["mesh_generation"] = json.loads(prov.read_text(encoding="utf-8"))
+    game = master.parent / "game"                           # testing/monster_check.py: a crop per mode, HD and Legacy
+    if (game / "check.json").is_file():
+        check = json.loads((game / "check.json").read_text(encoding="utf-8"))
+        man["game_check"] = {"check.json": _sha(game / "check.json"), "missing": {k: check[k]["missing"] for k in
+                             ("hd", "legacy") if k in check},
+                             "crops": [{"path": f.relative_to(game).as_posix(), "sha256": _sha(f)}
+                                       for f in sorted(game.rglob("*.png")) if not f.stem.endswith("_full")]}
     out.write_text(json.dumps(man, indent=1), encoding="utf-8")
     print("manifest: %d files, toolkit %s%s" % (len(files), (man["toolkit"]["commit"] or "?")[:10],
                                                   " (dirty)" if man["toolkit"]["dirty"] else ""))

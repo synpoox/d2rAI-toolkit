@@ -284,8 +284,11 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
 9. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
    (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the `integrate` phase). The agent
    checks every mode in game in HD and Legacy in a game slot ([testing](testing.md#who-runs-the-check), the
-   [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill), takes a screenshot of each and scans
-   `blz-log.txt` for missing files.
+   [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill) with
+   [`testing/monster_check.py`](../testing/monster_check.py): it spawns the unit on a level, watches its mode, saves a
+   crop and the whole window of every mode in HD and again in Legacy to `<work>/game/`, and lists the `blz-log.txt`
+   lines that name the unit in `game/check.json`. Missing modes are listed, not failed. `author manifest` lists the
+   crops by hash. A reviewer reads the crops without the game.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
    generated images and meshes stay out of Git.
