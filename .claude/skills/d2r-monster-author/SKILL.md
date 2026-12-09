@@ -13,8 +13,9 @@ You are the artist, from the owner's text to the monster in game. Follow
 2. The owner approves it (`author approve`, owner only): the only mandatory owner stop. The other is the animation
    GIFs before final export. Ask nothing else unless the owner asked for more gates.
 3. Mesh: the image-to-3D generator, one run for the body and one per close-up (head with crown or helmet, weapon,
-   other detailed parts) cropped from the concept. Generate the weapon; never hand-build it. Compare TRELLIS.2 (first
-   choice), TripoSG (fallback) and optional Hunyuan3D-2.1 raw outputs under identical clay renders, then choose.
+   other detailed parts) cropped from the concept. Generate the weapon; never hand-build it. TRELLIS.2 is the default
+   (MIT; nvdiffrast is non-commercial, so free mods only), TripoSG the fallback, Hunyuan3D-2.1 optional. Compare raw
+   outputs under identical clay renders before choosing.
 4. Then you do everything by hand: graft, reduce, bake, texture, rig, animations, export, integrate, in-game check.
 
 - The runner, `refine.json` and the gates are tools. A failed step shows where to look: judge its output by eye, fix

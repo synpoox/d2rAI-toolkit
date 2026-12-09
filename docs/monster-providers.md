@@ -12,7 +12,7 @@ from `meshmath.gate` on the raw mesh, silhouette overlap from `qa.iou` against t
 
 | Step | Default | Alternatives |
 |---|---|---|
-| image-to-3D (`mesh`) | `triposg` | `trellis2` (sharper, slower, heavier), `hunyuan3d` and `hunyuan21` (optional; Tencent Hunyuan Community License, not valid in the EU, UK or South Korea; Hunyuan3D-2.1 is under the same licence as 2mv) |
+| image-to-3D (`mesh`) | `trellis2` (sharpest; MIT, but nvdiffrast is non-commercial, see below) | `triposg` (fallback: softer, faster, lighter, MIT), `hunyuan3d` and `hunyuan21` (optional; Tencent Hunyuan Community License, not valid in the EU, UK or South Korea; Hunyuan3D-2.1 is under the same licence as 2mv) |
 | concept images (`image`) | `codex` (a separate Codex worker, ChatGPT login) | `diffusers` (local FLUX.2 klein 4B), `files` (images you supply) |
 
 ## Image-to-3D
@@ -35,8 +35,8 @@ overlap is a rough number, good for ranking only. Gate columns are the raw gener
 | Head close-up (looked at, front render of the raw mesh) | sharp horns and fangs, good | sharpest: nostrils, teeth, scale plates | soft, fangs blurry |
 | Licence | MIT | MIT code and weights; DINOv3 encoder (Meta DINOv3 licence, gated); **nvdiffrast is non-commercial (research or evaluation only)** | Tencent Community: excludes EU, UK, South Korea (Hunyuan3D-2.1: the same Tencent Hunyuan Community License, same exclusions) |
 
-Reading: TripoSG is the default because it is closed enough to refine, fast, light, MIT, and its overlap is the best on
-the body. TRELLIS.2 gives the most detailed head and surface but its mesh is not watertight, comes out at 4 to 13 million
+Reading (benchmark only; the default is now TRELLIS.2, see the real run below): TripoSG is closed enough to refine,
+fast, light, MIT, and its overlap is the best on the body. TRELLIS.2 gives the most detailed head and surface but its mesh is not watertight, comes out at 4 to 13 million
 triangles (decimate before the mesh gate), takes three to four times as long, and the head run came near the 16 GB limit
 when the GPU was shared: use it when a close-up needs the detail and nothing else is on the GPU. Hunyuan3D is softer and
 single-view here (the other views of 2mv were not given), and its licence rules out some users, so it stays an optional
@@ -45,17 +45,18 @@ adapter. Nothing was tuned per model; a different seed or crop changes every num
 **In a real run (the King Leoric remake, 2026-12).** The benchmark ranks by gate numbers; an authored monster is judged by
 how much of the concept survives to the game. There, TRELLIS.2 at depth 10 (`1536_cascade`) gave by far the sharpest
 shapes (crown filigree, ribs, skull relief, sword ornament) and a PBR texture good enough to be the final look once baked
-onto the game mesh, on the same 16 GB card with nothing else on the GPU. Hunyuan3D-2.1 (`hunyuan21`, shape and paint) was
+onto the game mesh, on the same 16 GB card with nothing else on the GPU. Hunyuan3D-2.1 (`hunyuan21`, shape only) was
 softer and stays optional for its licence; TripoSG is the fallback when TRELLIS.2 cannot run. The refine and bake steps
 absorb TRELLIS.2's open, multi-million-triangle mesh ([fidelity](monster-authoring.md#reduction-and-bake)). For each
 monster, run the same crops through the candidates and compare the raw outputs under identical clay renders before
-choosing ([generator choice](monster-authoring.md#generator-choice)). The config default stays `triposg` until a
-default is decided; set `mesh = "trellis2"` in `[monster3d.gen]` for a run.
+choosing ([generator choice](monster-authoring.md#generator-choice)). TRELLIS.2 is the default (`mesh = "trellis2"`,
+the first adapter in `gen.MESH`); TripoSG is the fallback and Hunyuan3D-2.1 optional.
 
 **Licence limits of the `trellis2` route.** It needs nvdiffrast, whose NVIDIA Source Code License (1-Way Commercial,
 section 3.3) allows research or evaluation use only, not commercial use: the route inherits that limit, so use it only
 where that is acceptable. The DINOv3 licence has no region exclusion but requires a copy of the licence with any
-redistribution, credit in published research that uses it, and bars ITAR and trade-controlled uses (per upstream's GitHub LICENSE.md (2025-08-19)). Nothing non-commercial is a default.
+redistribution, credit in published research that uses it, and bars ITAR and trade-controlled uses (per upstream's GitHub LICENSE.md (2025-08-19)). TRELLIS.2 itself is MIT; because of nvdiffrast the default route fits free, non-commercial mods. A mod sold
+or otherwise used commercially sets `mesh = "triposg"` (MIT).
 
 ## Concept images
 

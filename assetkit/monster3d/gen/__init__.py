@@ -17,7 +17,8 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
-MESH = {"triposg": "mesh_triposg", "trellis2": "mesh_trellis2", "hunyuan3d": "mesh_hunyuan3d", "hunyuan21": "mesh_hunyuan21"}
+MESH = {"trellis2": "mesh_trellis2", "triposg": "mesh_triposg",   # the first is the default
+        "hunyuan3d": "mesh_hunyuan3d", "hunyuan21": "mesh_hunyuan21"}
 IMAGE = {"codex": "image_codex", "files": "image_files", "diffusers": "image_diffusers"}
 LICENCE = {"triposg": "MIT", "trellis2": "MIT code and weights; DINOv3 encoder (Meta DINOv3 licence); nvdiffrast non-commercial",
            "hunyuan3d": "Tencent Hunyuan Community License (not valid in the EU, UK or South Korea)",

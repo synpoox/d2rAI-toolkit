@@ -56,7 +56,8 @@ def _files(w, *dirs) -> list:
 
 # ---- image3d ------------------------------------------------------------------------------------------------------
 
-GEN_KEYS = ("mesh", "triposg_python", "triposg_repo", "triposg_weights")     # the settings that pick and run the mesh provider
+GEN_KEYS = ("mesh", "trellis2_python", "trellis2_repo", "trellis2_weights", "trellis2_dino",
+            "triposg_python", "triposg_repo", "triposg_weights")     # the settings that pick and run the mesh provider
 
 
 def image3d_inputs(w) -> list:

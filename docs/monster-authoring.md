@@ -138,7 +138,7 @@ run, kept for doing one step alone.
   report, so a failed run leaves nothing stale for the gates.
   A mesh glb from a provider must be plain (float positions, no Draco or quantization): `read_glb` raises otherwise.
 - `image3d` reads `<work dir>/image3d.json` (format in `phases.py`): per mesh an image (or a sheet and a crop box, cut by
-  `gen crop`), seed, quality and the glb to write, made by the `[monster3d.gen]` mesh provider (TripoSG). refine.json
+  `gen crop`), seed, quality and the glb to write, made by the `[monster3d.gen]` mesh provider (default TRELLIS.2). refine.json
   names these glbs.
 - `rig` runs `author rig`, `author_bl.py rig` and `rig_bl.py` on `mesh.npz` (with `monster.json`'s `absent`, when set, as `--absent`) into `rig/` (`rig.json`, `fit.blend`,
   `classification.json`, `landmarks.json`, `gate.json`, `overlay.png`); its gate is rig_bl's weight gate. It runs before
@@ -282,8 +282,9 @@ King Leoric remake (skeleton king, crown, sword) and holds for any monster.
 
 ### Generator choice
 
-- **TRELLIS.2-4B** (MIT) is the first choice for detail: by far the sharpest shapes and a usable PBR texture, on an RTX
-  5070 Ti 16 GB at depth 10 (`1536_cascade`). Mind its nvdiffrast licence limit ([providers](monster-providers.md)).
+- **TRELLIS.2-4B** (MIT) is the default: by far the sharpest shapes and a usable PBR texture, on an RTX
+  5070 Ti 16 GB at depth 10 (`1536_cascade`). Its nvdiffrast dependency is under NVIDIA's
+  non-commercial licence, so the route fits free, non-commercial mods; a commercial mod uses TripoSG ([providers](monster-providers.md)).
 - **TripoSG** (MIT) is the fallback: closed, fast and light, but softer.
 - **Hunyuan3D-2.1** (`hunyuan21`) is optional only: the Tencent licence excludes the EU, the UK and South Korea. Flag it
   in provenance when used; ship nothing from it where that licence does not fit.
@@ -315,7 +316,7 @@ King Leoric remake (skeleton king, crown, sword) and holds for any monster.
   removed, the triangle budget met, and under 65,535 vertices per mesh. For the Leoric remake: 40,000 triangles (body
   28,000, head 10,500, sword 1,500).
 - Reduction alone only loses detail (filigree, rib gaps, teeth, hair strands). Always bake the raw high-poly onto the
-  game mesh: normal, AO, colour, roughness and metal ([the high-to-low bake](#the-high-to-low-bake-a-standard-step)).
+  game mesh: normal, AO, colour, roughness and metal (the high-to-low bake, in [the master in Blender](#the-master-in-blender)).
 - Bake AO on the closed game mesh with a short ray distance, not from the high-poly: generated high-polys are two-sided
   sheets, and an AO ray leaving a sheet's back hits the body and bakes near black.
 - Watch for inverted normals on two-sided sheets, near-black AO, and inside-out faces after the voxel skin. Look at every
@@ -390,6 +391,7 @@ model (the `legacy` phase), and nothing from another mod ships.
 
 ## Limits today
 
-- One mesh material. No effect authoring: whatever effects the donor's unit files reference are not changed.
+- One texture set per Blender material (several sets on one HD mesh are supported).
+- No effect authoring: whatever effects the donor's unit files reference are not changed.
 - Donor clip slots only: a mode needs a clip slot the donor's state machine already has.
 - A generated DCC can trip the public-content scan with byte runs that look like addresses; allow-list its path.
