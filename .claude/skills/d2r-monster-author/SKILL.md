@@ -34,6 +34,8 @@ You are the artist, from the owner's text to the monster in game. Follow
 - Animation: native donor clips of the same family, retargeted; weapon class matches the donor's HD binding; clear
   donor curves before re-keying; weapons rigid on the wrist; owner approves AssetKit GIFs at game speed.
 - Hand-fit every rig; there is no universal auto-fit.
+- Bake normals and AO from the full-resolution high-poly (cut and grafted like the game mesh) onto the game mesh (standard step, `texture.json` `cage`/`ray`): set the
+  cage and ray, inspect the baked maps and a render, fix artefacts by hand.
 - Body parts and asymmetry come from the brief only.
 - Never ship another mod's files: Legacy sprites are rendered new from the HD model.
 - Toolkit bug: patch locally, open its PR, keep going.

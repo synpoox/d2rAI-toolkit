@@ -2,7 +2,8 @@
 
   image3d    gen.generate_mesh (after gen.crop.crop_rgba when a box is given) per entry of <work>/image3d.json
   rig        `author rig` (donor rig.json), author_bl.py rig, rig_bl.py on refine's mesh.npz (with monster.json `absent` as --absent) -> rig/fit.blend
-  texture    rig/fit.blend + refine's UVs (texture_bl.py uv) -> texproj texture with <work>/texture.json -> texture/master.blend
+  texture    rig/fit.blend + refine's UVs (texture_bl.py uv) -> texproj texture with <work>/texture.json -> texture/master.blend;
+             the tangent normal map and AO are baked from refine/body_high.npz (the generated surface cut and grafted like the game mesh, full resolution) onto the game mesh
   clips      texture/master.blend -> clips_bl.py clips -> <work>/master.blend (the master every later step reads)
   export     author_bl.py export and render, `author hd` and `author legacy` -> export/, stage/overlay, render/, data/
   integrate  stage/overlay and data/ copied into the project's data folder, the unit in its hd/character/monsters.json,
@@ -131,7 +132,8 @@ def rig_gate(w):
 
 def texture_inputs(w) -> list:
     views = [w.dir / v["file"] for v in _json(w.dir / "texture.json")["views"]]
-    return [w.dir / "texture.json", *views, w.dir / "rig" / "fit.blend", w.dir / "refine" / "body.npz"]
+    high = w.dir / "refine" / "body_high.npz"
+    return [w.dir / "texture.json", *views, w.dir / "rig" / "fit.blend", w.dir / "refine" / "body.npz", *([high] if high.is_file() else [])]
 
 
 def texture_run(w) -> list:
@@ -142,7 +144,13 @@ def texture_run(w) -> list:
     shutil.copyfile(w.dir / "rig" / "fit.blend", master)
     _blender(master, "texture_bl.py", "uv", w.dir / "refine" / "body.npz")
     try:
-        texproj.main(["texture", str(master), str(w.dir / "texture.json"), str(d)])
+        spec_path = w.dir / "texture.json"
+        spec = _json(spec_path)
+        if "high" not in spec and "high_npz" not in spec and (w.dir / "refine" / "body_high.npz").is_file():
+            spec = {**spec, "high_npz": str(w.dir / "refine" / "body_high.npz")}   # the standard bake: refine's raw high-poly
+            spec_path = d / "texture.spec.json"
+            spec_path.write_text(json.dumps(spec, indent=1), encoding="utf-8")
+        texproj.main(["texture", str(master), str(spec_path), str(d)])
     except subprocess.CalledProcessError as e:
         raise RuntimeError("texproj: Blender failed (exit %d)" % e.returncode) from e
     return ["texture/master.blend", "texture/albedo.png", "texture/texture.json"]

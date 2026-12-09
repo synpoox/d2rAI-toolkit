@@ -190,5 +190,79 @@ class TexProj(unittest.TestCase):
         self.assertAlmostEqual(float(rough[0, 0]), 0.3, places=5)
 
 
+
+class BakeArgs(unittest.TestCase):
+    def test_high_npz_cage_and_ray_reach_the_blender_bake(self):
+        import tempfile
+        from assetkit.monster3d import texproj
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "refine").mkdir()
+            (Path(d) / "refine" / "body_high.npz").write_bytes(b"x")
+            a = texproj.bake_args({"high_npz": "refine/body_high.npz", "cage": 0.04, "ray": 0.1}, d)
+            self.assertEqual(a, ["--high-npz", str(Path(d) / "refine" / "body_high.npz"), "--cage", "0.04", "--ray", "0.1"])
+            self.assertEqual(texproj.bake_args({"high": "HI", "high_npz": "x.npz"}, d), ["--high", "HI"])
+            self.assertEqual(texproj.bake_args({}, d), [])
+            with self.assertRaises(FileNotFoundError):
+                texproj.bake_args({"high_npz": "missing.npz"}, d)
+
+
+MASTER = r"""
+import bpy, sys, numpy as np
+d = sys.argv[sys.argv.index("--") + 1]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1)
+lo = bpy.context.object
+c = bpy.data.collections.new("LOD0"); bpy.context.scene.collection.children.link(c)
+bpy.context.scene.collection.objects.unlink(lo); c.objects.link(lo)
+bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.uv.smart_project()
+bpy.ops.object.mode_set(mode="OBJECT")
+for i in range(2):
+    m = bpy.data.materials.new("set%d" % i); m.use_nodes = True; lo.data.materials.append(m)
+for p in lo.data.polygons:
+    p.material_index = int(p.center.z > 0); p.use_smooth = True
+im = bpy.data.images.new("r1", 16, 16); im.colorspace_settings.name = "Non-Color"; im.pixels.foreach_set([0.3] * 1024); im.pack()
+m1 = lo.data.materials[1]; n = m1.node_tree.nodes.new("ShaderNodeTexImage"); n.image = im
+m1.node_tree.links.new(n.outputs["Color"], m1.node_tree.nodes["Principled BSDF"].inputs["Roughness"])
+bpy.ops.mesh.primitive_uv_sphere_add(segments=96, ring_count=48, radius=1.01)
+hi = bpy.context.object; hi.data.calc_loop_triangles()
+v = np.array([x.co[:] for x in hi.data.vertices]); f = np.array([t.vertices[:] for t in hi.data.loop_triangles])
+np.savez(d + "/high.npz", verts=v, faces=f)
+bpy.data.objects.remove(hi)
+bpy.ops.wm.save_as_mainfile(filepath=d + "/master.blend")
+"""
+
+
+def blender_exe():
+    import os
+    import shutil
+    b = os.environ.get("ASSETKIT_M3D_BLENDER") or shutil.which("blender")
+    return b if b and Path(b).is_file() else None
+
+
+@unittest.skipUnless(blender_exe(), "no Blender (set ASSETKIT_M3D_BLENDER or put blender on PATH)")
+class BakePerSet(unittest.TestCase):
+    def test_each_texture_set_gets_its_own_high_poly_bake(self):
+        import subprocess
+        import tempfile
+        script = Path(__file__).resolve().parents[1] / "assetkit" / "monster3d" / "blender" / "texture_bl.py"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "mk.py").write_text(MASTER)
+            for name, v in (("albedo", 128), ("roughness", 204), ("metal", 0)):     # set 0's maps, as texproj writes them
+                Image.fromarray(np.full((64, 64), v, np.uint8)).save(Path(d) / (name + ".png"))
+            run = lambda *a: subprocess.run([blender_exe(), "-b", *a], capture_output=True, text=True, timeout=600)
+            r = run("--factory-startup", "-noaudio", "--python", str(Path(d) / "mk.py"), "--", d)
+            self.assertTrue((Path(d) / "master.blend").is_file(), r.stdout[-2000:] + r.stderr[-2000:])
+            r = run(str(Path(d) / "master.blend"), "-noaudio", "--python", str(script), "--", "apply", d, "--size", "128",
+                    "--high-npz", str(Path(d) / "high.npz"))
+            self.assertIn("APPLY", r.stdout, r.stdout[-2000:] + r.stderr[-2000:])
+            px = {f: np.asarray(Image.open(Path(d) / f).convert("RGB"), float) / 255
+                  for f in ("normal.png", "set1_normal.png", "orm.png", "set1_orm.png")}
+        for f in ("normal.png", "set1_normal.png"):            # a baked tangent normal map: mostly straight out (blue)
+            self.assertGreater(np.median(px[f][..., 2]), 0.9, f)
+        for f, rough in (("orm.png", 0.8), ("set1_orm.png", 0.3)):  # set 0 from roughness.png, set 1 from its material
+            self.assertGreater(px[f][..., 0].mean(), 0.5, f)    # AO from the high-poly: not near-black
+            self.assertAlmostEqual(float(np.median(px[f][..., 1])), rough, delta=0.02, msg=f)
+
+
 if __name__ == "__main__":
     unittest.main()

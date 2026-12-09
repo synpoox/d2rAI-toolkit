@@ -17,7 +17,8 @@ spec.json (paths absolute):
               a part's region.origin gives it outright
   min_floor   lowest allowed z (default 0)
 
-Writes out.npz (verts, faces, uv per face corner (n, 3, 2)) and prints `GATE {json}`; exit code 1 when the gate fails.
+Writes out.npz (verts, faces, uv per face corner (n, 3, 2)), out_high.npz (verts, faces: the bake source, the generated surface
+with the same cuts and placed, morphed parts as the game mesh but at full resolution: no voxel fuse, seam smooth or decimate) and prints `GATE {json}`; exit code 1 when the gate fails.
 Functions take and return (verts, faces) arrays, so the runner can call them in sequence.
 """
 import importlib.util
@@ -119,10 +120,11 @@ def smart_uv(v, f, angle=1.15, margin=0.003):
     return out
 
 
-def graft_part(bv, bf, pv, pf, region, voxel):
+def graft_part(bv, bf, pv, pf, region, voxel, high=None):
     """Graft a re-generated part (head, hand, ...), already placed in body space, onto the body at `region`
     (meshmath.default_region): the part is morphed onto the body's outline around the region's axis (bilinear, smoothed ratio
-    grid), both are cut flat and capped, joined and voxel-fused, and the seam band is Laplacian-smoothed. Returns (verts, faces)."""
+    grid), both are cut flat and capped, joined and voxel-fused, and the seam band is Laplacian-smoothed. Returns (verts, faces, high): `high` (a full-resolution (verts, faces) of the same body) gets the same
+body cut and the same morphed, cut part, joined unfused, so the bake source matches the game mesh but for density."""
     o, R = np.asarray(region["origin"], float), mm.frame(region["origin"], region["axis"])
     loc = lambda x: (x - o) @ R.T
     h0, dz, na = region["h_start"], region["dz"], region["na"]
@@ -135,6 +137,8 @@ def graft_part(bv, bf, pv, pf, region, voxel):
     n = R[2]                                                   # the axis in world space
     bv, bf = capped_bisect(bv, bf, o + n * region["body_cut"], n, False, region["reach_body"])
     pv, pf = capped_bisect(pv, pf, o + n * region["part_cut"], n, True)
+    if high is not None:
+        high = mm.join(capped_bisect(*high, o + n * region["body_cut"], n, False, region["reach_body"]), (pv, pf))
     v, f = voxel_remesh(*mm.join((bv, bf), (pv, pf)), voxel)
     ob = _obj(v, f)
     h = loc(v)[:, 2]; r = np.hypot(*loc(v)[:, :2].T)
@@ -146,7 +150,7 @@ def graft_part(bv, bf, pv, pf, region, voxel):
     m = ob.modifiers.new("seam", "LAPLACIANSMOOTH")
     m.vertex_group = "seam"; m.iterations = 25; m.lambda_factor = 0.8; m.use_volume_preserve = True
     bpy.ops.object.modifier_apply(modifier="seam")
-    return _arrays(ob)
+    return (*_arrays(ob), high)
 
 
 def refine(spec):
@@ -163,11 +167,13 @@ def refine(spec):
     budget = spec["tris"]
     budget = len(np.load(budget)["tris"]) if isinstance(budget, str) else int(budget)
     nk = spec.get("neck", {})
+    global HIGH
+    HIGH = (v.copy(), f.copy())     # the bake source: the generated surface, cut and grafted like the game mesh below
     if spec.get("parts"):
         for p in spec["parts"]:
             reg = mm.default_region(v, p.get("region"), **{k: nk[k] for k in ("lo", "hi") if k in nk})
             z = np.load(p["file"])
-            v, f = graft_part(v, f, z["verts"].astype(np.float64), z["faces"], reg, voxel)
+            v, f, HIGH = graft_part(v, f, z["verts"].astype(np.float64), z["faces"], reg, voxel, HIGH)
     else:
         v, f = voxel_remesh(v, f, voxel)
     v, f = mm.drop_islands(v, f)
@@ -185,5 +191,6 @@ if __name__ == "__main__":
     bpy.ops.wm.read_factory_settings(use_empty=True)
     v, f, uv, g = refine(json.load(open(a[1])))
     np.savez(a[2], verts=v.astype(np.float32), faces=f, uv=uv)
+    np.savez(a[2][:-4] + "_high.npz", verts=HIGH[0].astype(np.float32), faces=HIGH[1])
     print("GATE", json.dumps(g))
     sys.exit(0 if g["ok"] else 1)
