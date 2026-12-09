@@ -439,7 +439,7 @@ PATH_OPTS = ("--out", "--save", "--report", "--json")
 
 
 def abs_paths(extra: list) -> list:
-    """Path options made absolute: Blender does not run in the caller's folder, so a relative --out landed under C:\."""
+    """Path options made absolute: Blender does not run in the caller's folder, so a relative --out landed in the drive root."""
     out, it = [], iter(extra)
     for x in it:
         k, eq, v = x.partition("=")
