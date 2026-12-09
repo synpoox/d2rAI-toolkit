@@ -158,6 +158,23 @@ death, corpse, click-targeting):
 - Click-targeting uses the current mode's COF box.
 - A new HD unit path needs its own `model_lod_desc.bin` records or it loads and is never drawn (see hd-graphics.md).
 
+Look facts from the King Leoric remake (2026-12), measured with AssetKit's game rig against D2R's own textures on build
+95032 (skeleton1, mummy1, vampire1, megademon1):
+
+- D2R's monster ORM ranges: roughness medians 0.6 to 0.8; occlusion medians 0.6 to 0.97; metal near 0 on cloth, bone and
+  leather, with only clearly metallic parts metallic. Metal parts have an albedo luminance near 0.45 (skeleton1's heavy
+  armour median 119/255). ORM packing is in [hd-graphics.md](hd-graphics.md) (E5).
+- A generated PBR texture baked straight in renders much darker than a native monster in the game rig: generated metal
+  maps are too metallic (a metal shows its albedo only as a reflection of the dim environment), roughness too low and
+  baked AO too dark. Pull them into the native ranges and compare mean luminance with the native monster.
+- One-sided sheets (cloth, hair, crown points) render black from their back face. Close them (the refine voxel skin) and check every facing.
+- The game camera looks down from above, so the top of the head shows: a pale cranium through a crown reads as a bright
+  spot at game size. Check it at 4x and at 1x.
+- At real game size a large boss is about 105 px tall: silhouette, big colour areas and the weapon read; faces and small
+  gold trim do not.
+- An HD state's clips are bound per weapon class (`animationBindings`). If the monster's weapon class is not the one the
+  donor's state binds, no clip plays and the model stands in its A-pose.
+
 ## See also
 
 [hd-viewer.md](hd-viewer.md) (render and check a model offline first), [hd-graphics.md](hd-graphics.md) (monster files,

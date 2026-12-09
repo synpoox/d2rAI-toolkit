@@ -232,9 +232,11 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `gen/__init__.py`, not built yet. The agent handles a Codex blocker (no `codex`, no ChatGPT login,
    `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
    and records the switch in the image's provenance.
-3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner stop.
-4. **Mesh.** The approved concept goes through the `[monster3d.gen]` mesh generator (default TripoSG; the `image3d`
-   phase, `image3d.json`).
+3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only mandatory
+   owner stop. The second one is the animation GIFs before final export ([animation](#animation)); add more only when
+   the owner asks for them.
+4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
+   phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
    tools. It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
    [the runner](#the-runner) phase by phase,
@@ -264,6 +266,127 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
    generated images and meshes stay out of Git.
+
+## Fidelity: from the concept to the game look
+
+The steps above say what runs; this section says how to keep the concept's quality through them. It was worked out on a
+King Leoric remake (skeleton king, crown, sword) and holds for any monster.
+
+### Roles
+
+- **Concept art** comes from the image provider (default: OpenAI image generation through Codex). The owner approves it.
+- **The mesh** comes from the image-to-3D generator, one run per part.
+- **Everything else is the agent's, by hand:** graft, reduction, bake, texture, calibration, rig, animation, export.
+  Scripts and gates are tools, not a conveyor belt: run a step, look at its output, fix what is wrong, continue. The
+  agent fixes blockers itself and never asks the owner to lower a gate.
+
+### Generator choice
+
+- **TRELLIS.2-4B** (MIT) is the first choice for detail: by far the sharpest shapes and a usable PBR texture, on an RTX
+  5070 Ti 16 GB at depth 10 (`1536_cascade`). Mind its nvdiffrast licence limit ([providers](monster-providers.md)).
+- **TripoSG** (MIT) is the fallback: closed, fast and light, but softer.
+- **Hunyuan3D-2.1** (`hunyuan21`) is optional only: the Tencent licence excludes the EU, the UK and South Korea. Flag it
+  in provenance when used; ship nothing from it where that licence does not fit.
+- Choose by eye, not by name: run the same crops through each candidate and compare the raw outputs side by side under
+  identical clay renders (same camera, light and background). Keep that sheet (`raw_generators.png`) in the work folder.
+
+### Parts
+
+- Generate separate close-ups of the head (with its crown or helmet), the weapon and any other detailed part, each from a
+  crop of the approved concept (`gen image` with the crop as `--ref`), then run each through the generator.
+- Generate the weapon too. Do not hand-build it: a hand-built prop loses the concept's ornament and style.
+- Mask the weapon out of the body's input image so the body run does not fuse it into the hand.
+
+### Graft
+
+- When a part replaces the body's version, remove all of the body's own geometry under it: for a head that is the skull,
+  jaw, top of the neck and any hair curtain, together with the generator's colours on them. There is never a doubled
+  head.
+- Trim the close-up too: remove what the body already has (pauldron bits, a second collar).
+- Seat the part on its own collar (the concept's collar, neck cloth, medallions) so it rests on the body with no gap.
+  Place it by ICP against the body's version first, then adjust by hand (a head often sits lower than ICP puts it).
+- Check the join from 4 angles (front, side, three-quarter, back), raw and textured.
+- Weapons are rigid on the wrist bone (one weight, no blending). A generated hand that grips the weapon is rigid on the
+  wrist as well.
+
+### Reduction and bake
+
+- Refine makes the mesh game-ready: game scale, one closed mesh per texture set for weighting (voxel skin), stray pieces
+  removed, the triangle budget met, and under 65,535 vertices per mesh. For the Leoric remake: 40,000 triangles (body
+  28,000, head 10,500, sword 1,500).
+- Reduction alone only loses detail (filigree, rib gaps, teeth, hair strands). Always bake the raw high-poly onto the
+  game mesh: normal, AO, colour, roughness and metal ([the high-to-low bake](#the-high-to-low-bake-a-standard-step)).
+- Bake AO on the closed game mesh with a short ray distance, not from the high-poly: generated high-polys are two-sided
+  sheets, and an AO ray leaving a sheet's back hits the body and bakes near black.
+- Watch for inverted normals on two-sided sheets, near-black AO, and inside-out faces after the voxel skin. Look at every
+  baked map and a lit render before moving on.
+- Store the baked colour as baked: a Cycles colour bake from an sRGB texture into an sRGB image needs no gamma change
+  (test it once on a flat-colour plane if in doubt).
+- Rebuild LOD1 to LOD4 from the new LOD0 (`author_bl.py export` decimates them when the master's LOD collections are
+  empty). Never keep LODs of an older mesh.
+
+### Texture
+
+- The default final look is the generator's own PBR texture, baked onto the game mesh.
+- Recolouring is optional, used only when the owner asks. When used, shift hue and value per masked zone and keep all of
+  the shading; never paint a zone flat.
+- Small targeted shifts are fine without asking when the generator missed the concept's colour, for example a sword's
+  guard and pommel moved to the concept's gold: mask the zone by position, shift hue by the median difference to the
+  concept crop, map saturation and value rank for rank onto the crop's pixels, and leave the rest untouched.
+- Several materials (body, head, weapon) can each keep their own texture set on one HD mesh: one topology group and
+  material binding per Blender material.
+
+### The stage gate
+
+Render every step where quality can degrade, identically, and write what each one lost:
+
+| Stage | What is rendered |
+|---|---|
+| 1 raw | each generator output placed, uncut |
+| 2 assembled | cuts done, parts seated |
+| 3 game mesh | reduced, clay |
+| 4 baked | baked normal and AO, clay |
+| 5 textured | the final texture set |
+| 6 recolour (optional) | only when a recolour is used |
+| 7 AssetKit x4 | the exported HD model, game rig, 4x scale |
+| 8 AssetKit x1 | real game size (shown enlarged with nearest-neighbour) |
+
+- Each stage: 4 views (front, side, three-quarter, back) plus head, chest and weapon close-ups, all with one fixed camera,
+  light and background (Blender for stages 1 to 6, AssetKit for 7 and 8).
+- Write a one-line loss note per stage ("lost: crown filigree, rib gaps") and put all stages on one contact sheet. A loss
+  that is not won back by a later stage is a fix to make, not a note to keep.
+
+### Native reference
+
+Compare the result with a native D2R monster of the same type (a skeleton for Leoric: `skeleton1`) under identical
+AssetKit settings:
+
+```
+python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x1100 --ss 3 --rig game --bg "#2a2a2e" --out <dir>
+```
+
+- Measure the mean luminance of both figures, not only the look. Match the native monster's level.
+- Calibrate against the native monster's own textures: albedo luminance, the roughness and metal ranges, and the ORM
+  channel packing ([hd-monsters.md](../knowledge/hd-monsters.md#route-3-an-original-monster-from-one-blender-master)).
+- Check for one-sided sheets rendering black and for the top of the head showing through the top-down game camera.
+
+### Animation
+
+- Use native donor clips of the same family as the foundation, retargeted onto the fitted skeleton, then polish by hand.
+- The monster's weapon class must match the donor's HD state binding (`animationBindings`), or the model stays in its
+  A-pose in game.
+- Donor keys sit at fractional frames and leak through integer re-keys: remove the donor's curves before re-keying, and
+  keep consecutive quaternions in one hemisphere (flip `q` to `-q` when their dot product is negative).
+- Weapons stay rigid on the wrist.
+- Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
+  speed). The owner approves the GIFs before the final export, integration or an in-game run.
+- End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
+  and close the game afterwards.
+
+### Never ship the source mod's legacy files
+
+When remaking a monster from another mod, its files are reference only. The Legacy sprites are rendered new from the HD
+model (the `legacy` phase), and nothing from another mod ships.
 
 ## Limits today
 

@@ -42,6 +42,16 @@ when the GPU was shared: use it when a close-up needs the detail and nothing els
 single-view here (the other views of 2mv were not given), and its licence rules out some users, so it stays an optional
 adapter. Nothing was tuned per model; a different seed or crop changes every number.
 
+**In a real run (the King Leoric remake, 2026-12).** The benchmark ranks by gate numbers; an authored monster is judged by
+how much of the concept survives to the game. There, TRELLIS.2 at depth 10 (`1536_cascade`) gave by far the sharpest
+shapes (crown filigree, ribs, skull relief, sword ornament) and a PBR texture good enough to be the final look once baked
+onto the game mesh, on the same 16 GB card with nothing else on the GPU. Hunyuan3D-2.1 (`hunyuan21`, shape and paint) was
+softer and stays optional for its licence; TripoSG is the fallback when TRELLIS.2 cannot run. The refine and bake steps
+absorb TRELLIS.2's open, multi-million-triangle mesh ([fidelity](monster-authoring.md#reduction-and-bake)). For each
+monster, run the same crops through the candidates and compare the raw outputs under identical clay renders before
+choosing ([generator choice](monster-authoring.md#generator-choice)). The config default stays `triposg` until a
+default is decided; set `mesh = "trellis2"` in `[monster3d.gen]` for a run.
+
 **Licence limits of the `trellis2` route.** It needs nvdiffrast, whose NVIDIA Source Code License (1-Way Commercial,
 section 3.3) allows research or evaluation use only, not commercial use: the route inherits that limit, so use it only
 where that is acceptable. The DINOv3 licence has no region exclusion but requires a copy of the licence with any
