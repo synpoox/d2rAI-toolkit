@@ -32,6 +32,8 @@ Each entry: the rule, what happens when a mod breaks it, and the fix. "Plugin" m
 | **Sequence skills** need `anim`/`seqtrans` = **SQ** and a `seqnum` (monseq group) | See mode codes below | |
 | **Mode codes**: plrmode/monmode `Token` for Sequence and Knockback is `GH` (same as Get Hit), but the `Code` column the engine resolves is **SQ** (sequence) and **KB** (knockback). Skills reference the Code | `anim GH` plays get-hit/knockback frames and the server never starts the skill; if plrmode/monmode `Code` is changed to GH, SQ resolves to mode -1 and the animation lookup (`0x3b6700`) crashes on first use | Always keep D2R's plrmode/monmode `Code` column; use SQ/KB in skills |
 | Skill tooltip line types (skilldesc `descline`/`dsc2line`/`dsc3line`): D2R uses its own types up to 74-79. The line renderer (`0x287a50`, D2Client UI/SkillDesc.cpp) asserts `stringIndex1 != strdummy` when a type's text A/B is missing | Assert when hovering a skill | Give every line the texts its type needs; don't invent type numbers |
+| **srvdofunc 8 with blank `srvmissilea`/`srvmissileb`** (loader 1.4.0): the SrvDo/missile dispatcher asserts (`SkillAma.cpp:636`). The classic DLL's srvdo 8 (`0x103ae9a0` there) simply makes no missile | Assert on cast | Blank `srvdofunc`, keep `srvmissile`. Source: pd2-resurrected #3150; verified in the classic DLL's disassembly |
+| **Skilldesc line with an empty `textA`** (loader 1.4.0): `SkillDesc.cpp:3657` asserts `stringIndex1 != strdummy` for any line, including ported built-in line types that were empty in the classic tables | Assert when the skill tooltip is built | Give the line a D2R string key (type 13 -> `StrSkill42`). Source: pd2-resurrected #3149; read from tables and the assert text, not disassembled |
 | Skill tree: 6 rows x 3 columns per tab (`skillRow`/`skillColumn` in skillstreepanelhd.json); D2R's panel fills tab titles for 3 tabs (`textTab0-2`) | Extra tabs have no title text | More than 3 tabs works in HD (8 TabWidgets with `ActivateTab:0..7` confirmed); titles must be drawn in art or a label of your own ([ui-layouts.md](ui-layouts.md)) |
 | Skill icons: one HD strip per class, max 16,384 px wide; at D2R's 130 px icon (132 stride) that is **62 icons** (normal + pressed frames) | Bigger strip fails to load or icons shrink | Keep <= 62 icons per class strip or use smaller icons ([hd-graphics.md](hd-graphics.md)) |
 
@@ -127,6 +129,8 @@ For the Red Portal arrival tile, `qty` counter and refusal behavior, see [Red Po
 | misc `pSpell` | -1..15 | `0x236fe30`, 20 entries | 16-19 |
 | cubemain `op` | 28 | switch in `0x529090` / `0x529d50` | anything not 1-28 needs a plugin |
 | skills `srvdofunc` / `cltdofunc` | 171 / 109 | 191 / 130 slots | 172-190 / 110-129 |
+
+Missile `SrvHit 4` with `sHitPar1` set asserts (loader 1.4.0, `MissMode.cpp:4079`) unless the sub-missile is `royalstrikemeteor`. Use `SrvHit 14` with the sub-missile's damage instead. Source: pd2-resurrected #3147; read from code, not verified in disassembly.
 
 ## Events and spawns
 
