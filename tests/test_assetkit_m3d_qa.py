@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 try:
@@ -68,7 +69,6 @@ class Measures(unittest.TestCase):
 
 class OverlapIsAdvice(unittest.TestCase):
     def test_low_overlap_is_advice_not_a_failure(self):
-        from unittest import mock
         with tempfile.TemporaryDirectory() as t:
             w = run.Work(Path(t)); r = Path(t) / "qa" / "1"; (r / "views").mkdir(parents=True)
             fig = np.zeros((64, 64, 4), np.uint8); fig[10:50, 20:40] = 255
@@ -79,7 +79,10 @@ class OverlapIsAdvice(unittest.TestCase):
             def track(*a, **k):                                     # close every image measure opens (Windows locks)
                 im = real_open(*a, **k); opened.append(im); return im
             other = box(0, 0, 64, 20)                               # a concept far from the render
-            with mock.patch.object(qa, "concept_masks", return_value={"front": (None, other, None)}),                     mock.patch.object(qa, "colour_delta", return_value=1.0),                     mock.patch.object(qa, "sheet_match", return_value=[1.0]),                     mock.patch.object(qa, "sheets"), mock.patch.object(qa.Image, "open", track):
+            with mock.patch.object(qa, "concept_masks", return_value={"front": (None, other, None)}), \
+                    mock.patch.object(qa, "colour_delta", return_value=1.0), \
+                    mock.patch.object(qa, "sheet_match", return_value=[1.0]), \
+                    mock.patch.object(qa, "sheets"), mock.patch.object(qa.Image, "open", track):
                 res = qa.measure(w, r, {})
             for im in opened:
                 im.close()
@@ -190,6 +193,22 @@ class Rounds(unittest.TestCase):
         self.w.cfg["qa"] = {"overlap_min": 0.5}
         k3 = qa.inputs_sha(self.w)
         self.assertEqual(len({k0, k1, k2, k3}), 4)
+
+    def test_round_saved_under_older_rules_is_measured_again(self):
+        old = qa.inputs_sha(self.w)
+        with mock.patch.object(qa, "RULES", qa.RULES - 1):
+            self.assertNotEqual(qa.inputs_sha(self.w), old)
+            key = qa.inputs_sha(self.w)
+        # a round saved before overlap became advice: same inputs, a blocking overlap failure, no judge.json
+        (self.r / "result.json").write_text(json.dumps({"numbers": {}, "inputs_sha": key, "failures": [
+            {"owner": "image3d", "msg": "silhouette overlap 0.70 < 0.85"}]}))
+        with mock.patch.object(qa, "render_all", return_value={}), \
+                    mock.patch.object(qa, "measure", return_value={"numbers": {}, "failures": [], "advice": ["low"]}), \
+                mock.patch.object(qa, "_sheet_hashes", return_value={}):
+            qa.run(self.w)
+        r2 = self.w.dir / "qa" / "2"
+        self.assertTrue((r2 / "judge.json").exists())
+        self.assertEqual(json.loads((r2 / "result.json").read_text())["failures"], [])
 
 
 class Retry(unittest.TestCase):

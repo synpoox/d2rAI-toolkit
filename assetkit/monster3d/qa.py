@@ -133,9 +133,13 @@ def rounds(w) -> list:
                   key=lambda p: int(p.name))
 
 
+RULES = 2   # bump when measure() changes what fails a round (2: overlap is advice), so saved rounds are measured again
+
+
 def inputs_sha(w) -> str:
-    """The round key: stage and data files, the concept sheets and the qa thresholds (any change starts a new round)."""
-    h = hashlib.sha256(json.dumps(cfg(w), sort_keys=True).encode())
+    """The round key: stage and data files, the concept sheets, the qa thresholds and RULES (any change starts a new
+    round)."""
+    h = hashlib.sha256(json.dumps({"rules": RULES, **cfg(w)}, sort_keys=True).encode())
     for d, files in (("stage/overlay", sorted((w.dir / "stage/overlay").rglob("*"))), ("data", sorted((w.dir / "data").rglob("*"))),
                      ("concept", w.sheets())):
         for p in files:
