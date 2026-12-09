@@ -38,7 +38,7 @@ You are the artist, from the owner's text to the monster in game. Follow
 - Native reference: render a native monster of the same type with identical AssetKit settings. Calibrate albedo
   luminance, roughness, occlusion, metal (light metal parts only) and ORM alpha and packing to its maps. If still
   darker, offer the owner a uniform albedo lift in the report (no wait); never apply it unasked. Check the skull top from the game camera.
-  Tools: [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.md).
+  Tools: `docs/monster-fidelity-tools.md` (added by its own PR).
 - Animation: native donor clips of the same family, retargeted; weapon class matches the donor's HD binding; clear
   donor curves before re-keying; weapons rigid on the wrist; preview AssetKit GIFs at game speed.
 - Hand-fit every rig; there is no universal auto-fit.

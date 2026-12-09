@@ -415,7 +415,7 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
   report, without waiting. Never apply it unasked.
 - From the top-down game camera the top of the skull or head can show through a crown or helmet. Check it at 4x and 1x
   and fix the mesh or texture.
-- The tools for these checks are in [monster-fidelity-tools.md](monster-fidelity-tools.md).
+- The tools for these checks are in `docs/monster-fidelity-tools.md` (added by its own PR).
 
 ### Animation
 
