@@ -15,7 +15,7 @@ native reference, animation) from the pinned toolkit's root; tools in
 2. The owner approves it (`author approve`, owner only): the only owner stop. Your own checks run and go into
    provenance; nothing else waits for the owner.
 3. Mesh: the image-to-3D generator, one run for the body and one per close-up (head, weapon, other detailed parts).
-   Generate the weapon; never hand-build it. TRELLIS.2 is the default, TripoSG the fallback.
+   Generate the weapon; never hand-build it. TRELLIS.2 is the default (free mods only), TripoSG the fallback.
 4. Then you do everything by hand: graft, reduce, bake, texture, rig, animations, export, integrate, in-game check.
 
 - The runner and its gates are tools. A failed step shows where to look: judge its output by eye, fix it by hand and
