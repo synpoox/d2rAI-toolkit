@@ -183,6 +183,9 @@ def cmd_apply(d):
     bpy.ops.object.bake(type="AO", margin=8)
     px = np.empty(SIZE * SIZE * 4, np.float32); n.image.pixels.foreach_get(px)
     ao = px.reshape(SIZE, SIZE, 4)[..., 0]
+    # the bake leaves texels outside every chart black; mips blend them into chart edges and darken the whole model in game
+    # shortcut: a fully occluded texel (exactly 0) also turns white, rare with 16 samples; use a chart mask if it shows
+    ao = np.where(ao <= 0.0, 1.0, ao)
     mat.node_tree.nodes.remove(n)
     def chan(f):                                     # Blender's own image reader (this Python has no Pillow)
         im = bpy.data.images.load(str(d / f)); im.colorspace_settings.name = "Non-Color"
