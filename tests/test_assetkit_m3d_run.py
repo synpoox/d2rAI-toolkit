@@ -221,6 +221,21 @@ class ApproveSheets(unittest.TestCase):
         run.approve(self.w)
         self.assertIsNone(run.Work(self.w).approval())
 
+    def test_provenance_sidecars_are_not_the_images(self):
+        (self.w / "concept" / "hold.png.json").write_text("{}")
+        (self.w / "concept" / "readability.png.json").write_text("{}")
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("hold or readability", str(e.exception))
+        self.assertFalse((self.w / run.MARKER).exists())
+
+    def test_holds_nothing_still_needs_readability(self):
+        (self.w / "brief.md").write_text("name: x\nholds: nothing\n")
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("readability", str(e.exception))
+        self.assertNotIn("hold or", str(e.exception))
+
     def test_new_sheets_are_in_the_hash(self):
         for n in ("hold.png", "readability.png", "pose_a1.png"):
             (self.w / "concept" / n).write_bytes(n.encode())

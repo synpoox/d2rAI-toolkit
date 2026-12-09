@@ -365,11 +365,14 @@ def run(work: Path, start: str | None = None, only: str | None = None) -> int:
 HOLDS_NOTHING = ("nothing", "none", "no")
 
 
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
 def missing_sheets(w: Work) -> list:
     """Concept sheets the approval must cover that the folder lacks: `hold*` (the rest pose with the weapon held as in
     game) unless the brief says `holds: nothing`, and `readability*` (the front view at game height on a dark ground
     next to a native monster of the same family)."""
-    names = [p.name.lower() for p in w.sheets()]
+    names = [p.name.lower() for p in w.sheets() if p.suffix.lower() in IMAGE_EXT]   # not the .png.json provenance
     holds = brief_keys(w.dir / "brief.md").get("holds", "").strip().lower()
     need = ([] if holds in HOLDS_NOTHING else ["hold"]) + ["readability"]
     return [n for n in need if not any(x.startswith(n) for x in names)]
