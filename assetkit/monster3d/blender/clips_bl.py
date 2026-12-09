@@ -257,6 +257,24 @@ def cmd_dump(a):
     reapply.save_source(a[0], names, parent, bind, out)
 
 
+def put_keys(act, pb, prop, frames, vals):
+    """Key pb.<prop> at every frame as given. keyframe_insert merges keys closer than 0.01 frame, which would move a
+    fractional source key; so one insert makes the curves (and the action's slot), then the points are written."""
+    setattr(pb, prop, vals[0])
+    pb.keyframe_insert(prop, frame=float(frames[0]))
+    path = pb.path_from_id(prop)
+    for i in range(len(vals[0])):
+        fc = act.fcurves.find(path, index=i)
+        kp = fc.keyframe_points
+        kp.clear()
+        kp.add(len(frames))
+        for k, f, v in zip(kp, frames, vals):
+            k.co = (float(f), float(v[i]))
+            k.interpolation = "BEZIER"
+            k.handle_left_type = k.handle_right_type = "AUTO_CLAMPED"
+        fc.update()
+
+
 def cmd_reapply(a):
     rig = rig_object()
     rig.data.pose_position = "POSE"
@@ -301,14 +319,11 @@ def cmd_reapply(a):
             pb.rotation_mode = "QUATERNION"
             qs = reapply.hemisphere(Q[b.name])
             scaled = any(max(abs(v - 1.0) for v in sc) > 1e-4 for sc in S[b.name])
-            for f, q, l, sc in zip(fr, qs, L[b.name], S[b.name]):
-                pb.rotation_quaternion = Quaternion(q)
-                pb.location = Vector(l)
-                pb.keyframe_insert("rotation_quaternion", frame=float(f))
-                pb.keyframe_insert("location", frame=float(f))
-                if scaled:                                                  # scale keys only where the clip scales
-                    pb.scale = Vector(sc)
-                    pb.keyframe_insert("scale", frame=float(f))
+            channels = [("rotation_quaternion", qs), ("location", L[b.name])]
+            if scaled:                                                      # scale keys only where the clip scales
+                channels.append(("scale", S[b.name]))
+            for prop, vals in channels:
+                put_keys(act, pb, prop, fr, vals)
             pb.scale = (1, 1, 1)
         act.frame_range = (float(fr[0]), float(fr[-1]))
         act.use_frame_range = True

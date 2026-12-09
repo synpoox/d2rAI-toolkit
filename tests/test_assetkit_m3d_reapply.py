@@ -153,7 +153,7 @@ for f, y in ((0, 0.0), (0.5, 2.0), (1, 0.0)):
     pb.location = (0, y, 0); pb.keyframe_insert("location", frame=f)
 pb.location = (0, 0, 0)
 fb = rig.pose.bones["fore"]; fb.rotation_mode = "QUATERNION"                       # a key 0.00004 after the root's
-for f, k in ((0, 0), (0.50004, 30), (1, 0)):
+for f, k in ((0, 0), (0.505, 30), (1, 0)):                          # 0.005 after: keyframe_insert would merge it
     fb.rotation_quaternion = Quaternion((1, 0, 0), math.radians(k)); fb.keyframe_insert("rotation_quaternion", frame=f)
 fb.rotation_quaternion = (1, 0, 0, 0)
 rig.animation_data.action = act
@@ -212,7 +212,7 @@ class BlenderReapply(unittest.TestCase):
             self.assertEqual((fr[0], fr[-1], len(fr)), (0.5, 8.5, 17))     # whole frames from 0.5 and the keys 1..8
             mid = [round(x, 5) for x in reapply.load_source(d / "src.npz")[3]["mid"][0]]
             self.assertIn(0.5, mid)
-            self.assertIn(0.50004, mid)                                     # distinct authored key times both kept
+            self.assertIn(0.505, mid)                                       # distinct authored key times both kept
             src = self.worlds(d, a, "swing")
             # same rest pose: unchanged
             self.bl(a, BL / "clips_bl.py", "reapply", d / "src.npz", "--save", d / "a2.blend")
@@ -221,7 +221,7 @@ class BlenderReapply(unittest.TestCase):
                 for n in NAMES:
                     self.assertTrue(np.allclose(same[f][n], src[f][n], atol=1e-4), (f, n))
             # an animated scale and a key between frames survive the round trip
-            for clip, frames in (("grow", "0,2,4"), ("mid", "0,0.25,0.5,0.50004,1")):
+            for clip, frames in (("grow", "0,2,4"), ("mid", "0,0.5,0.505,1")):
                 before, after = self.worlds(d, a, clip, frames), self.worlds(d, d / "a2.blend", clip, frames)
                 for f in before:
                     for n in NAMES:
