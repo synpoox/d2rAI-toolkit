@@ -79,6 +79,13 @@ class ReadGlb(unittest.TestCase):
         js, blob = one_mesh([{"mesh": 0}], indices=[2, 1, 0])
         self.assertEqual(mm.read_glb(glb(js, blob, self.p))[1].tolist(), [[2, 1, 0]])
 
+    def test_place_reads_a_plain_glb_without_trimesh(self):
+        from unittest import mock
+        js, blob = one_mesh([{"mesh": 0, "translation": [1, 0, 0]}])
+        with mock.patch.dict(sys.modules, {"trimesh": None}):           # import trimesh would fail
+            v = place.load_vertices(glb(js, blob, self.p))
+        np.testing.assert_allclose(v, np.asarray(TRI) + [1, 0, 0])
+
     def test_raises_on_what_it_cannot_read(self):
         js, blob = one_mesh([{"mesh": 0}])
         js["extensionsRequired"] = ["KHR_draco_mesh_compression"]

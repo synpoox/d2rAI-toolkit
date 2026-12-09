@@ -249,7 +249,8 @@ def icp(src: np.ndarray, dst: np.ndarray, iters: int = 60, scale: bool = True, i
 
 
 def load_vertices(path) -> np.ndarray:
-    """A mesh's vertices: an .npz with v, verts, vertices or co, else any mesh trimesh reads (glb, obj, ply)."""
+    """A mesh's vertices: an .npz with v, verts, vertices or co; a plain .glb (meshmath.read_glb, no extra package);
+    else any mesh trimesh reads (obj, ply, a glb read_glb refuses)."""
     from pathlib import Path
     p = Path(path)
     if p.suffix == ".npz":
@@ -258,6 +259,12 @@ def load_vertices(path) -> np.ndarray:
             if key is None:
                 raise SystemExit("place: %s has none of v, verts, vertices, co" % p)
             return np.asarray(z[key], float).reshape(-1, 3)
+    if p.suffix.lower() == ".glb":
+        from assetkit.monster3d import meshmath
+        try:
+            return np.asarray(meshmath.read_glb(p)[0], float)
+        except ValueError:
+            pass                                            # Draco, quantized ...: trimesh may still read it
     try:
         import trimesh
     except ImportError:
