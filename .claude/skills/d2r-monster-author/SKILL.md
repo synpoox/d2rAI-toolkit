@@ -23,7 +23,8 @@ native reference, animation) from the pinned toolkit's root; tools in
 - The runner and its gates are tools. A failed step shows where to look: judge its output by eye, fix it by hand and
   continue. Never lower a gate for the owner or loop seed rerolls; overrule a wrong gate yourself, with the reason in
   provenance.
-- Check every image yourself at full size, every frame of every clip, before you claim anything.
+- Check every image yourself at full size, every frame of every clip, before you claim anything. Run `review look`
+  right after the first export and `review clips` after every animation change, before any game run.
 - The generator's own PBR, baked, is the default look; recolour or lift only when the owner asks.
 - Hand-fit every rig. Body parts and asymmetry come from the brief only.
 - Never ship another mod's files: Legacy sprites are rendered new from the HD model.

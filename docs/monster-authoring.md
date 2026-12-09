@@ -429,6 +429,10 @@ Render every step where quality can degrade, identically, and write what each on
   light and background (Blender for stages 1 to 6, AssetKit for 7 and 8).
 - Write a one-line loss note per stage ("lost: crown filigree, rib gaps") and put all stages on one contact sheet. A loss
   that is not won back by a later stage is a fix to make, not a note to keep.
+- `python -m assetkit.monster3d review stages --work <run> <stage dir>...` makes the sheet: one folder per stage
+  holding a PNG per view (same stems in every folder) and its loss note in `note.txt`. For stages 7 and 8 copy
+  `review look`'s renders (`look_renders/unit_x4_d<facing>.png`, `unit_x1_...`) into their own two folders under the
+  view names the other stages use.
 
 ### Rig and weights
 
@@ -443,8 +447,9 @@ Render every step where quality can degrade, identically, and write what each on
   the arms. Check the weights before flipping normals.
 - Measure stretch per clip, not by eye: for every edge, its posed length over its rest length, and the absolute excess
   (posed minus 1.5 times rest). `s5_stretch` reports per clip the summed excess, the max ratio and the share of edges
-  over 1.5x and 2x; count the edges with an excess over 0.1 yourself from `s5_stretch.edge_stretch`. Colour the
-  vertices by their worst ratio and render the frame to find where it is. Group the stretched edges by their two
+  over 1.5x and 2x; count the edges with an excess over 0.1 yourself from `s5_stretch.edge_stretch`. See where it
+  is with `python -m assetkit.monster3d review stretch --work <run> <stage overlay> --clip <clip>`: the clip's worst
+  frame, each face coloured by its longest edge's ratio (blue 1, yellow 1.5, red 2 and up), from 3 facings. Group the stretched edges by their two
   dominant bones to find which joint does it. An edge whose two ends are both mainly on one bone, yet stretches, has
   mixed weights.
 - Smooth the weights with `fidelity weights --smooth`. It runs after the guards in the same `weights` call and leaves
@@ -468,8 +473,12 @@ Compare the result with a native D2R monster of the same type (a skeleton for Le
 AssetKit settings:
 
 ```
-python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x1100 --ss 3 --rig game --bg "#2a2a2e" --out <dir>
+python -m assetkit.monster3d review look --work <run> --unit hd/character/enemy/<unit>.json     --native hd/character/enemy/skeleton1.json --root <stage overlay> --root <game data>
 ```
+
+It renders both at game size (shown x4, nearest-neighbour) and at x4, facings 0, 16 and 40, with the game rig on one
+background, into `<run>/review/<n>/look.png`. Run it straight after the first export and after every look change.
+For other settings call `python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --rig game ...` directly.
 
 - **Material calibration.** Read the native monster's own maps and bring each texture set into its ranges: albedo median
   luminance, roughness, occlusion and metal. Metal only on light metal parts; cloth and bone stay dielectric. ORM alpha
@@ -516,6 +525,10 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
   [`frames.py`](../examples/monster_author/leoric/review/frames.py)).
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
   speed). Judge them yourself before the final export and record them in the provenance.
+- `python -m assetkit.monster3d review clips --work <run> --unit <unit json> --monster <monster.json> --root <stage
+  overlay> [--clips walk,A1]` writes both per clip into `<run>/review/<n>/`: `<clip>_grid.png` (a row per facing) and
+  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds). Run it after every animation change, before
+  any game run.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 
