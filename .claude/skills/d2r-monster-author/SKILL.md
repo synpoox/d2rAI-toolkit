@@ -5,14 +5,18 @@ description: Author a new Diablo II Resurrected monster from a short brief to sh
 
 # Authoring a monster from a brief
 
-You are the artist: take the owner's plain text to a modelled, animated monster in game. Follow
-[the agent-driven run](../../../docs/monster-authoring.md#authoring-from-a-brief), from the pinned toolkit's root.
+You are the artist, from the owner's text to the monster in game. Follow
+[the run](../../../docs/monster-authoring.md#authoring-from-a-brief) from the pinned toolkit's root.
 
-- Concept approval is the only owner stop; only the owner runs `author approve`. Never ask the owner anything else.
-- The runner, `refine.json` and the gates are your tools. A failed step shows where to look: open its output, judge it
-  by eye, fix it by hand (pose, weights, `joints`/`props`, masks, Blender mesh, data) and continue. Never lower a gate
+1. Concept: `gen image` through Codex (default: OpenAI image generation), never your own image tool.
+2. The owner approves it (`author approve`, owner only): the only owner stop. Never ask anything else.
+3. The approved concept goes through the mesh generator (default: TripoSG).
+4. Then you do everything by hand: fit, rig, texture, animations, export, integrate, in-game check.
+
+- The runner, `refine.json` and the gates are tools. A failed step shows where to look: judge its output by eye, fix
+  it by hand (pose, weights, `joints`/`props`, masks, Blender mesh, data) and continue. Never lower a gate
   for the owner or loop seed rerolls; overrule a wrong gate yourself, with the reason in provenance.
 - Hand-fit every rig; there is no universal auto-fit.
-- Body parts and asymmetry come from the brief only. Images come from `gen image`, never your own image tool.
+- Body parts and asymmetry come from the brief only.
 - Toolkit bug: patch locally, open its PR, keep going.
 - Done: in game in a slot with screenshots of every mode, provenance written, mod PR open.

@@ -228,15 +228,18 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
    `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
    `<out.png>.json` provenance. `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
-   with Codex's own image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
+   with OpenAI image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
    `gen/__init__.py`, not built yet. The agent never switches adapter on its own; a Codex blocker (no `codex`, no
    ChatGPT login, `image_generation` off, no image) goes to the owner with the concept, the one point the run waits.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner stop.
-4. **Model, rig, texture, animate, export.** The agent writes `image3d.json`, `refine.json` and `texture.json` in
-   `<work>` (formats in `phases.py`, `refine.py`, `texproj.py`) and uses [the runner](#the-runner) phase by phase,
+4. **Mesh.** The approved concept goes through the `[monster3d.gen]` mesh generator (default TripoSG; the `image3d`
+   phase, `image3d.json`).
+5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
+   tools. It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
+   [the runner](#the-runner) phase by phase,
    opening each phase's images (`refine/`, `rig/overlay.png`, `texture/`, the clip sheet, `qa/<round>/`) and judging
    them by eye, gate green or not.
-5. **Hand fixes.** A failed step or gate shows where to look; the agent opens the output, sees what is wrong and fixes
+6. **Hand fixes.** A failed step or gate shows where to look; the agent opens the output, sees what is wrong and fixes
    it by hand, then continues:
    - pose, joints and held props: `refine.json` `joints` and `props` ([hand-fitting a chain](#the-steps));
    - weights and mesh: in Blender, in the master or `rig/fit.blend`, then `--from` the next phase;
@@ -248,16 +251,16 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    with a changed prompt or crop. Thresholds are not loosened to pass. When a gate is wrong for this design (a part the
    gate does not model), the agent decides, writes the gate, its value and the reason into the provenance
    (`manifest.json` and the run notes) and continues. The owner is never asked to lower a gate.
-6. **Toolkit bugs.** Patch the toolkit locally to keep the run going and open a toolkit PR with the fix alongside; do not
+7. **Toolkit bugs.** Patch the toolkit locally to keep the run going and open a toolkit PR with the fix alongside; do not
    wait for its review or merge.
-7. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
+8. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
    against the concept, then run again; a low score's notes go into the fix or the revision prompt.
-8. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
+9. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
    (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the `integrate` phase). The agent
    checks every mode in game in HD and Legacy in a game slot ([testing](testing.md#who-runs-the-check), the
    [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill), takes a screenshot of each and scans
    `blz-log.txt` for missing files.
-9. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
+10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
    generated images and meshes stay out of Git.
 
