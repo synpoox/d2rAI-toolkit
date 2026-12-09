@@ -309,7 +309,7 @@ def cmd_hd(a):
     # maps: what the donor's material uses, from the master's images (flat where the master has none), per texture set
     size = int(m.get("atlas", 2048))
     for i, st in enumerate(sets):
-        write_set(out / folder, set_stem(name, i), exp, st["maps"], size, float(m.get("specular", 0.25)), base.get("maps", []),
+        write_set(out / folder, set_stem(name, i), exp, st["maps"], size, float(m.get("specular", 1.0)), base.get("maps", []),
                   report.setdefault("sets", []))
     if len(sets) > 1:       # the unit loads every set's textures
         unit_path = out / common.UNIT_JSON

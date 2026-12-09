@@ -17,6 +17,8 @@ You are the artist, from the owner's text to the monster in game. Follow
   it by hand (pose, weights, `joints`/`props`, masks, Blender mesh, data) and continue. Never lower a gate
   for the owner or loop seed rerolls; overrule a wrong gate yourself, with the reason in provenance.
 - Hand-fit every rig; there is no universal auto-fit.
+- Bake normals and AO from the full-resolution high-poly (cut and grafted like the game mesh) onto the game mesh (standard step, `texture.json` `cage`/`ray`): set the
+  cage and ray, inspect the baked maps and a render, fix artefacts by hand.
 - Body parts and asymmetry come from the brief only.
 - Toolkit bug: patch locally, open its PR, keep going.
 - Done: in game in a slot with screenshots of every mode, provenance written, mod PR open.
