@@ -292,6 +292,11 @@ class BlenderTools(unittest.TestCase):
         self.assertEqual((rc, rep["wrist_R_Wrist"], rep["bridges_cut"]), (0, 32, 1))
         g = self.dump(self.d / "envw.blend")["groups"]
         self.assertTrue(all(x == {"R_Wrist": 1.0} for x in g[24:56]), g[24:56])
+        # a wrist set after the bridge (the sliver's top corners, 68-69): the cut drops the bridge's 4 vertices before them
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--wrist", "R_ForeArm", "--wrist-radius", "0.08", "--cut-bridges",
+                           "--smooth", "3", "--save", self.d / "envr.blend")
+        self.assertEqual((rep["wrist_R_ForeArm"], rep["bridges_cut"]), (2, 1))
+        self.assertEqual(self.dump(self.d / "envr.blend")["groups"][64:66], [{"R_ForeArm": 1.0}] * 2)
         r = self.bl(self.d / "rest.blend", BL / "fidelity_bl.py", "weights", "--envelope", "nope", "--envelope-radius", "0.1",
                     "--save", self.d / "x.blend")
         self.assertIn("no bone nope", r.stdout + r.stderr)

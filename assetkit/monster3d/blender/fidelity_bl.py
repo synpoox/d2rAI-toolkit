@@ -204,8 +204,9 @@ def cmd_weights():
             ns = sorted({dom.get(v.index) for v in f.verts} - {None})
             if len(ns) > 1 and max(hop(x, y) for x in ns for y in ns) > K:
                 cut.append(f); pairs[",".join(ns)] = pairs.get(",".join(ns), 0) + 1
-        bmesh.ops.delete(bm, geom=cut, context="FACES")    # also drops the vertices it leaves loose: renumber `fixed`
-        remap = {v.index: k for k, v in enumerate(bm.verts)}
+        vl = list(bm.verts)                               # the delete renumbers survivors and drops loose vertices
+        bmesh.ops.delete(bm, geom=cut, context="FACES")
+        remap = {i: k for k, i in enumerate(i for i, v in enumerate(vl) if v.is_valid)}
         fixed = {remap[i] for i in fixed if i in remap}
         bm.to_mesh(o.data); bm.free(); o.data.update(); vs = o.data.vertices
         rep["bridges_cut"] = len(cut); rep["bridge_pairs"] = dict(sorted(pairs.items(), key=lambda x: -x[1])[:8])
