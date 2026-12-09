@@ -25,6 +25,7 @@ native reference, animation) from the pinned toolkit's root; tools in
   provenance.
 - Check every image yourself at full size, every frame of every clip, before you claim anything. Run `review look`
   right after the first export and `review clips` after every animation change, before any game run.
+- A fresh reviewer agent scores the look after the first export and before the game check (the look review).
 - The generator's own PBR, baked, is the default look; recolour or lift only when the owner asks.
 - Hand-fit every rig. Body parts and asymmetry come from the brief only.
 - Never ship another mod's files: Legacy sprites are rendered new from the HD model.

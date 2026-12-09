@@ -158,9 +158,12 @@ run, kept for doing one step alone.
   pre-check (silhouette overlap per concept view, reported as advice in `result.json` and never a failure, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
   against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
   checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
-  and the rubric with `score: null`. The running agent fills each score 1 to 5, then runs again. The rubric items and
-  `judge_min` come from qa.py and the config, never from the file; a file for another round or other sheets, or
-  missing, stops the run asking for scores (not a pass). A low score retries the item's owner phase.
+  and the rubric with `score: null`, `scored_by` and `notes`. The artist fills each score 1 to 5 and `scored_by` (`author`, or
+  `reviewer` when the scores are a reviewer's), then the run goes on. The
+  rubric items and `judge_min` come from qa.py and the config, never from the file; a file for another round or other
+  sheets, missing, or with any score unset stops the run as "not judged" (never a pass). A form the author scored
+  passes with a printed advice that no reviewer looked. A low score retries the item's owner phase. The independent
+  look review writes its own form ([the look review](#the-look-review)), which gates nothing.
 - A failing gate re-runs its owner phase and every phase after it up to the failing one, within `max_rounds`; an
   owner may be a function of the work dir (it must name an earlier phase). `qa` starts a new round when the stage
   and data files, the concept sheets or the `"qa"` config changed. `export` also runs `author check`; `refine` runs
@@ -280,7 +283,8 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
 7. **Toolkit bugs.** Patch the toolkit locally to keep the run going and open a toolkit PR with the fix alongside; do not
    wait for its review or merge.
 8. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
-   against the concept, then run again; a low score's notes go into the fix or the revision prompt.
+   against the concept, with the look review's notes in hand ([the look review](#the-look-review)), then run again; a
+   low score's notes go into the fix or the revision prompt.
 9. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
    (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the `integrate` phase). The agent
    checks every mode in game in HD and Legacy in a game slot ([testing](testing.md#who-runs-the-check), the
@@ -492,6 +496,28 @@ For other settings call `python -m assetkit.view render <unit json> --dir64 0,16
 - From the top-down game camera the top of the skull or head can show through a crown or helmet. Check it at 4x and 1x
   and fix the mesh or texture.
 - The tools for these checks are in [monster-fidelity-tools.md](monster-fidelity-tools.md).
+
+### The look review
+
+Someone other than the author looks at the model before the owner or the game does. Twice: after the first
+`review look`, and before the in-game check. Start a fresh agent (no part of this conversation) and give it only:
+
+- the approved concept sheets (`concept/`),
+- the look sheet (`review/<n>/look.png`: the model at x1 and x4 next to the native unit) and, before the game check,
+  the clip grids and GIFs (`review clips`) or the qa round's sheets,
+- its form: `review/<n>/look.json`, which `review look` writes next to `look.png`. It holds the rubric items a still
+  can answer (head and face, colour and materials, seams, speckle, floating pieces), each scored 1 (bad) to 5 (matches
+  the concept), and `notes`. Before the game check, give it the clip grids and GIFs too and ask for a line on clip
+  readability in `notes`.
+
+Brief: "You review a game monster against its approved concept. You did not make it. Look at every sheet at full size.
+Score each item in look.json 1 to 5 and write one note per item on what differs from the concept or the native
+monster (blur, scale, colour, silhouette, missing parts). Change no file but look.json."
+
+The review advises: no tool reads `look.json` as a gate, and a low score retries nothing. The artist reads it,
+decides what to fix, writes the decision and the reason into the provenance, and goes on. The qa round's own form
+(`qa/<round>/judge.json`) stays the artist's step; its `scored_by` says who filled it, and a form the author filled
+is reported as such (advice), never as a review.
 
 ### Animation
 

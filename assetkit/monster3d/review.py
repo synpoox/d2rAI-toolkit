@@ -131,8 +131,27 @@ def look(a, render=run_all):
             labels.append("%s x%d%s\n%s" % (tag, s, " (shown x4)" if s == 1 else "", Path(asset).stem))
     p = out / "look.png"
     grid(rows, labels, ["facing %d" % d for d in dirs], left=170).save(p)
+    look_form(out, p)
     print("look", p)
     return p
+
+
+STILL_ITEMS = ("head_face_sharpness", "colour_match", "seams", "speckle", "floating_islands")   # qa.RUBRIC minus the clips
+
+
+def look_form(out, image):
+    """<out>/look.json for the look review (docs/monster-authoring.md): the rubric items a still can answer, a score
+    each, notes. Kept when it exists (a reviewer's scores are never overwritten). Nothing reads it as a gate: the
+    artist reads it and decides."""
+    f = Path(out) / "look.json"
+    if f.exists():
+        return f
+    from assetkit.monster3d.qa import RUBRIC
+    f.write_text(json.dumps({"image": Path(image).name, "scored_by": "reviewer",
+                             "scale": "1 (bad) .. 5 (matches the concept)",
+                             "scores": {k: {"question": RUBRIC[k][0], "score": None} for k in STILL_ITEMS},
+                             "notes": ""}, indent=1), encoding="utf-8")
+    return f
 
 
 # ---- clips --------------------------------------------------------------------------------------------------------

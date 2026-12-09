@@ -148,6 +148,32 @@ class Rounds(unittest.TestCase):
         (self.r / "judge.json").write_text("{not json")
         self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
 
+    def test_unscored_is_not_judged_and_author_scores_only_advise(self):
+        import contextlib
+        import io
+        self.result()
+        self.judge({})
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))         # every score still null: never a pass
+        self.assertIn("not judged", qa.gate(self.w))
+        self.judge(self.all_(4))
+        qa._advised.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(qa.evaluate(self.w), (None, None))      # advice, not a stop
+            other = Path(self.t.name) / "other"                      # a second workspace at the same round number
+            (other / "qa" / "1").mkdir(parents=True)
+            for f in self.r.iterdir():
+                (other / "qa" / "1" / f.name).write_bytes(f.read_bytes())
+            w2 = run.Work(other)
+            self.assertEqual(qa.evaluate(w2), (None, None))
+        self.assertEqual(out.getvalue().count("judged by the author"), 2)
+        self.judge(self.all_(4), scored_by="reviewer")
+        qa._advised.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(qa.evaluate(self.w), (None, None))
+        self.assertNotIn("judged by the author", out.getvalue())
+
     def test_scores_pass_or_route_to_worst_items_owner(self):
         self.result()
         self.judge(self.all_(4))

@@ -34,10 +34,11 @@ RUBRIC = {  # item -> (question, owner phase)
     "speckle": ("Free of stray dots and noise on the surface?", "texture"),
     "floating_islands": ("Free of detached floating pieces and holes?", "refine"),
     "pose_readability": ("Do the clips read clearly (attack, walk, hit, death)?", "clips")}
-AWAIT = "judge: scores missing"
+AWAIT = "judge: not judged"
 
 
 _warned = []   # the iou_min warning prints once per run
+_advised = []  # (work dir, round) whose author-scored advice was printed
 
 
 def cfg(w) -> dict:
@@ -243,6 +244,8 @@ def _judge_form(r: Path) -> None:
         "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)",
         "sheets": {n: (r / (n + ".png")).relative_to(r.parent.parent).as_posix() for n in SHEETS},
         "sha256": _sheet_hashes(r),           # the sheets these scores are for; the rubric items and `min` come from qa.py / config
+        "scored_by": None,                    # who filled the scores: "author" or "reviewer"
+        "notes": "",
         "rubric": {k: {"question": q, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
 
 
@@ -278,8 +281,13 @@ def run(w) -> list:
 
 
 def _ask(r: Path, why: str) -> tuple:
-    return "%s (%s): open %s, look at the sheets in it, fill every `score` (1..5), then run again" % (
+    return "%s (%s): open %s, look at the sheets in it, fill every `score` (1..5) and `scored_by` (\"author\" or \"reviewer\"), then run again" % (
         AWAIT, why, (r / "judge.json").as_posix()), None
+
+
+def judged_by(j) -> str:
+    """"reviewer" only when the form says so; anything else counts as the author's own scores."""
+    return "reviewer" if j.get("scored_by") == "reviewer" else "author"
 
 
 def evaluate(w) -> tuple:
@@ -301,6 +309,10 @@ def evaluate(w) -> tuple:
     s = {k: (rub.get(k) or {}).get("score") for k in RUBRIC}        # the items and the threshold are ours, not the file's
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 5 for v in s.values()):
         return _ask(r, "scores missing")
+    if judged_by(j) != "reviewer" and (str(w.dir), r.name) not in _advised:   # advice only: nothing is blocked
+        _advised.append((str(w.dir), r.name))
+        print("qa advice: round %s was judged by the author, not reviewed: start a fresh reviewer agent with the "
+              "concept, the sheets and the rubric (docs/monster-authoring.md, the look review)" % r.name)
     low = {k: v for k, v in s.items() if v < cfg(w)["judge_min"]}
     if not low:
         return None, None

@@ -91,6 +91,13 @@ class LookAndClips(unittest.TestCase):
             p = review.look(a, render=fake_render(calls))
             self.assertTrue(p.exists())
             self.assertEqual(p.parent, Path(td) / "review" / "1")
+            form = json.loads((p.parent / "look.json").read_text())
+            self.assertEqual(sorted(form["scores"]), sorted(review.STILL_ITEMS))
+            self.assertNotIn("pose_readability", form["scores"])         # a still cannot answer the clips item
+            form["scores"]["seams"]["score"] = 2
+            (p.parent / "look.json").write_text(json.dumps(form))
+            review.look(a, render=fake_render([]))                        # a rerun keeps the reviewer's scores
+            self.assertEqual(json.loads((p.parent / "look.json").read_text())["scores"]["seams"]["score"], 2)
             with Image.open(p) as im:
                 self.assertGreater(im.size[0], 3 * 640)
                 self.assertGreater(im.size[1], 4 * 640)
