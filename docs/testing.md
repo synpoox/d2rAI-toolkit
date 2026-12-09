@@ -484,8 +484,10 @@ mode `monster.json` lists, in HD and in Legacy, that a reviewer reads without th
    sha256, the `blz-log.txt` lines that name the unit) so `author manifest` lists them. A mode the AI never chose is
    listed as missing with the reason.
 
-[`testing/monster_check.py`](../testing/monster_check.py) is an optional helper for steps 4 to 8 (it catches each
-mode's first frame and writes the crops and `check.json`); the agent still does 1 to 3, reads every crop and decides.
+[`testing/monster_check.py`](../testing/monster_check.py) is an optional helper for steps 4, 5 and 8 in the living
+modes (pass `--modes` without DT and DD; it catches each mode's first frame and writes the crops and `check.json`).
+DT and DD come from the death spawn of steps 6 and 7, driven by hand. The agent still does 1 to 3, reads every crop
+and decides.
 
 ### Slot commands for a lane
 
