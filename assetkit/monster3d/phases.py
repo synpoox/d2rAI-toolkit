@@ -172,7 +172,8 @@ def clips_run(w) -> list:
 # ---- export -------------------------------------------------------------------------------------------------------
 
 def export_inputs(w) -> list:
-    return [w.dir / "monster.json", w.dir / "master.blend"]
+    # master.blend links its maps by path, so a repainted texture/*.png must re-run the export too
+    return [w.dir / "monster.json", w.dir / "master.blend", *sorted((w.dir / "texture").glob("*.png"))]
 
 
 def export_run(w) -> list:

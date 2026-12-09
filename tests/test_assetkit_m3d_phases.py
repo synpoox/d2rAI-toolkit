@@ -69,6 +69,9 @@ class Wiring(unittest.TestCase):
             self.assertEqual(rel(phases.texture_inputs(w)), {"texture.json", "concept/f.png", "rig/fit.blend", "refine/body.npz"})
             self.assertIn("texture/master.blend", rel(phases.clips_inputs(w)))
             self.assertEqual(rel(phases.export_inputs(w)), {"monster.json", "master.blend"})
+            (w.dir / "texture").mkdir()
+            (w.dir / "texture/albedo.png").write_bytes(b"png")
+            self.assertIn("texture/albedo.png", rel(phases.export_inputs(w)))   # a repaint re-runs the export
 
 
 class Runs(unittest.TestCase):
