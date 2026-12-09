@@ -623,9 +623,13 @@ def clipboard_set(text: str | None) -> None:
         if text is not None:
             data = text.encode("utf-16-le") + b"\0\0"
             h = k.GlobalAlloc(0x42, len(data))  # GMEM_MOVEABLE | GMEM_ZEROINIT
-            ctypes.memmove(k.GlobalLock(h), data, len(data))
+            p = h and k.GlobalLock(h)
+            if not p:
+                raise GameCtlError("could not allocate clipboard memory")
+            ctypes.memmove(p, data, len(data))
             k.GlobalUnlock(h)
-            u.SetClipboardData(13, ctypes.c_void_p(h))
+            if not u.SetClipboardData(13, ctypes.c_void_p(h)):
+                raise GameCtlError("could not set the clipboard")
     finally:
         u.CloseClipboard()
 
@@ -787,21 +791,31 @@ class Game:
         down, up = (WM_LBUTTONDOWN, WM_LBUTTONUP) if button == "left" else (WM_RBUTTONDOWN, WM_RBUTTONUP)
         bit = BUTTON_BITS[button]
         hn.set_mods(mods)  # shift-click equips an inventory item, ctrl-click drops it
-        hn.buttons(bit)
-        post(hwnd, down, bit, lp(x, y))
-        time.sleep(hold)
-        hn.buttons(0)
-        hn.set_mods(())
-        post(hwnd, up, 0, lp(x, y))
+        try:
+            hn.buttons(bit)
+            post(hwnd, down, bit, lp(x, y))
+            time.sleep(hold)
+        finally:  # Ctrl+C or an error mid-hold must not leave a button or shift down
+            hn.buttons(0)
+            hn.set_mods(())
+            post(hwnd, up, 0, lp(x, y))
         time.sleep(0.4)
 
     def copy_log(self, fx: float, fy: float, settle: float = 0.5) -> str:
         """Click the Combat Log's "Copy to Clipboard" button at (fx, fy), return the text and restore the clipboard."""
-        with clipboard_restored():
+        old = clipboard_get()
+        text = ""
+        try:
             clipboard_set(None)  # so an unchanged clipboard cannot pass for a fresh copy
             self.click(fx, fy)
             time.sleep(settle)
-            return clipboard_get() or ""
+            text = clipboard_get() or ""
+        finally:
+            try:
+                clipboard_set(old)
+            except GameCtlError as e:  # the copied log is still worth returning
+                self.log(f"warning: could not restore the clipboard: {e}")
+        return text
 
     # ------------------------------------------------------------ console
 
@@ -1135,7 +1149,10 @@ def _run(g: Game, a) -> int:
         if c == "copylog":
             print(g.copy_log(o.x, o.y))
         else:
-            g.click(o.x, o.y, o.button, mods=["shift"] if o.shift else [], hold=o.ms / 1000)
+            try:
+                g.click(o.x, o.y, o.button, mods=["shift"] if o.shift else [], hold=o.ms / 1000)
+            finally:
+                g.need_harness().release()  # the game reads the real mouse and keyboard again
             print(f"held {o.button} {o.ms} ms at {o.x:g},{o.y:g}")
     elif c == "console":
         text = g.console_text(" ".join(args))

@@ -44,6 +44,18 @@ class Hold(unittest.TestCase):
         self.assertEqual(calls[-2:], [("buttons", 0), ("mods", ())])
         self.assertEqual(posts[-2:], [game_ctl.WM_RBUTTONDOWN, game_ctl.WM_RBUTTONUP])
 
+    def test_error_mid_hold_still_releases(self):
+        hn, posts = FakeHarness(), []
+
+        def boom(sec):
+            if sec == 1.5:
+                raise KeyboardInterrupt
+        with mock.patch.object(game_ctl, "client_size", return_value=(1000, 500)),                 mock.patch.object(game_ctl, "post", lambda h, m, w, l: posts.append(m)),                 mock.patch.object(game_ctl.time, "sleep", boom):
+            with self.assertRaises(KeyboardInterrupt):
+                fake_game(hn).click(0.5, 0.5, mods=["shift"], hold=1.5)
+        self.assertEqual(hn.calls[-2:], [("buttons", 0), ("mods", ())])
+        self.assertEqual(posts[-1], game_ctl.WM_LBUTTONUP)
+
     def test_plain_click_still_taps(self):
         self.assertIn(0.08, self.run_click()[1])
 

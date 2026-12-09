@@ -690,7 +690,7 @@ What went wrong in real test runs.
   spot walks the character, even with shift, so take a fresh screenshot and hold on the frozen monster's current screen
   position: `game_ctl.py --slot N hold --button left --x FX --y FY --ms 1500 [--shift]` (FX, FY are fractions of the
   client area, like `click`).
-- **`cheat monster !<row>`** takes 0-based rows: the line number in the built monstats minus 3.
+- **`cheat monster !<row>`** takes a 0-based data-row index, not the Id; confirm the row by spawning a known monster first.
 - **Mephisto** spawns inside his council: clear it, or use another prime evil.
 - **The green aura** on a level 99 character is the level aura, not god mode.
 - **Monster health bars do not show in screenshots.** For exact life before and after a hit, open the debug Combat
