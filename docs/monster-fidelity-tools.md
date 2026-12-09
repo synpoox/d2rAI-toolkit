@@ -124,7 +124,7 @@ or lower `--min-faces` for it. Set `--keep` to the number of real parts (body, h
 
 ## weights: weighting guards
 
-Five guards, each opt-in, run in a fixed order on the mesh's vertex weights:
+Seven guards, each opt-in, run in a fixed order on the mesh's vertex weights:
 
 ```
 fidelity weights master.blend --save out.blend [--object NAME] [--report weights.json]
@@ -132,6 +132,8 @@ fidelity weights master.blend --save out.blend [--object NAME] [--report weights
     [--arm-reach R --cloth-bone chest [--arm-bones R_UpperArm,R_ForeArm]]
     [--to-rest]
     [--max-hops 2] [--cut-bridges] [--limb-words arm,hand,...]
+    [--envelope R_UpperArm,R_ForeArm --envelope-radius R [--envelope-blend 0.15]]
+    [--smooth N [--smooth-alpha 0.5] [--rigid R_Wrist,L_Wrist,head,L_Foot,R_Foot]]
 ```
 
 1. **Wrist** (`--wrist`, `--wrist-radius`, `--wrist-extend`): every vertex within the radius of a wrist bone (its tail
@@ -152,6 +154,17 @@ fidelity weights master.blend --save out.blend [--object NAME] [--report weights
    to a limb it only touched. Only limb bones count (names containing a `--limb-words` word, default arm, hand, wrist,
    thigh, calf, leg, foot, knee, elbow, shin, toe, finger); spine, neck and head bones move together in the clips and are
    never cut apart.
+
+6. **Limb envelopes** (`--envelope`, `--envelope-radius`, `--envelope-blend`): armour or bare bone within the radius of
+   a listed bone moves rigidly with it, blended half to the bone's parent over its first `--envelope-blend` (a fraction
+   of the bone) and half to a listed child over its last. A vertex goes to the nearest listed bone. Use it where a limb
+   tore its plates between the limb and the trunk, or a hand turning on a grip wrung the forearm into a ribbon. The
+   wrist guard's vertices are exempt.
+7. **Smoothing** (`--smooth N`, `--smooth-alpha`, `--rigid`): N Laplacian passes over the weights. Neighbours on
+   different bones stretch the faces between them when the bones part (a robe between the legs, a collar between neck
+   and chest). The wrist guard's and envelopes' vertices, and vertices mainly (over 0.5) on a `--rigid` bone, keep their
+   weights. Measure the result per clip (`s5_stretch`): 20 to 30 passes took an authored boss's worst walk stretch from
+   82x to 11x.
 
 Last, always: every vertex keeps its top 4 influences, normalised (what the export ships).
 

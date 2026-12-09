@@ -281,6 +281,43 @@ class BlenderTools(unittest.TestCase):
         self.assertEqual({k: rep2[k] for k in wrep if k != "saved"}, {k: wrep[k] for k in wrep if k != "saved"})
         self.assertTrue(np.allclose(self.dump(self.d / "wp.blend")["verts"], w["verts"], atol=1e-4))
 
+    def test_weights_envelope_and_smooth(self):
+        # envelope: the sliver's two top corners lie on the forearm (0.05 off it) and move rigidly with it alone
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--envelope", "R_UpperArm,R_ForeArm", "--envelope-radius", "0.08",
+                           "--save", self.d / "env.blend")
+        self.assertEqual((rc, rep["envelope"]), (0, 2))
+        g = self.dump(self.d / "env.blend")["groups"]
+        self.assertEqual(g[68:70], [{"R_ForeArm": 1.0}] * 2)
+        self.assertTrue(all("L_Thigh" in x for x in g[70:72]))                     # the sliver's lower corners are off it
+        # the blend toward the parent over the first half of the forearm: t 0.4 and 0.2 along it
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--envelope", "R_ForeArm", "--envelope-radius", "0.08",
+                           "--envelope-blend", "0.5", "--save", self.d / "envb.blend")
+        g = self.dump(self.d / "envb.blend")["groups"]
+        for x, ua in zip(g[68:70], (0.1, 0.3)):
+            self.assertAlmostEqual(x["R_UpperArm"], ua, places=4); self.assertAlmostEqual(x["R_ForeArm"], 1 - ua, places=4)
+        # with the wrist guard and a bridge cut first, the closed fist keeps its wrist through the envelope and smoothing
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--wrist", "R_Wrist", "--wrist-radius", "0.12", "--wrist-extend",
+                           "0.1", "--cut-bridges", "--envelope", "R_ForeArm,R_Wrist", "--envelope-radius", "0.3",
+                           "--smooth", "3", "--save", self.d / "envw.blend")
+        self.assertEqual((rc, rep["wrist_R_Wrist"], rep["bridges_cut"]), (0, 32, 1))
+        g = self.dump(self.d / "envw.blend")["groups"]
+        self.assertTrue(all(x == {"R_Wrist": 1.0} for x in g[24:56]), g[24:56])
+        # a wrist set after the bridge (the sliver's top corners, 68-69): the cut drops the bridge's 4 vertices before them
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--wrist", "R_ForeArm", "--wrist-radius", "0.08", "--cut-bridges",
+                           "--smooth", "3", "--save", self.d / "envr.blend")
+        self.assertEqual((rep["wrist_R_ForeArm"], rep["bridges_cut"]), (2, 1))
+        self.assertEqual(self.dump(self.d / "envr.blend")["groups"][64:66], [{"R_ForeArm": 1.0}] * 2)
+        r = self.bl(self.d / "rest.blend", BL / "fidelity_bl.py", "weights", "--envelope", "nope", "--envelope-radius", "0.1",
+                    "--save", self.d / "x.blend")
+        self.assertIn("no bone nope", r.stdout + r.stderr)
+        # smoothing: the trunk's chest and root corners share weights; the sword (mainly on the --rigid wrist) keeps its own
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--smooth", "5", "--rigid", "R_Wrist", "--save", self.d / "sm.blend")
+        self.assertEqual((rc, rep["smoothed"]), (0, 76 - 24))
+        g = self.dump(self.d / "sm.blend")["groups"]
+        self.assertTrue(all(x == {"R_Wrist": 1.0} for x in g[:24]))
+        trunk = g[24 + 32: 24 + 32 + 4]
+        self.assertTrue(all("chest" in x and "root" in x and 0.2 < x["chest"] < 0.8 for x in trunk), trunk)
+
     def test_grip_seat(self):
         # the grip beside the fist fails, and --seat moves it into the fist
         rc, rep = self.fid(self.d / "beside.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")

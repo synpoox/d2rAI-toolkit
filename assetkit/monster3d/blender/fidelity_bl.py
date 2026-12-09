@@ -3,7 +3,8 @@
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- islands --min-faces N [--keep 3] [--object NAME] [--report r.json] [--save out.blend]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- weights --save out.blend [--object NAME]
         [--wrist R_Wrist[,L_Wrist] --wrist-radius R [--wrist-extend E]] [--arm-reach R --cloth-bone chest [--arm-bones a,b]]
-        [--to-rest] [--max-hops 2] [--cut-bridges] [--limb-words arm,hand,...] [--report r.json]
+        [--to-rest] [--max-hops 2] [--cut-bridges] [--limb-words arm,hand,...]
+        [--envelope b1,b2 --envelope-radius R [--envelope-blend 0.15]] [--smooth N [--smooth-alpha 0.5] [--rigid b1,b2]] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- grip --hand R_Wrist --weapon-material sword [--object NAME]
         [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H] [--seat [--save out.blend]] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- gripframes --hand R_Wrist --weapon-material sword --thumb x,y,z
@@ -205,9 +206,78 @@ def cmd_weights():
             ns = sorted({dom.get(v.index) for v in f.verts} - {None})
             if len(ns) > 1 and max(hop(x, y) for x in ns for y in ns) > K:
                 cut.append(f); pairs[",".join(ns)] = pairs.get(",".join(ns), 0) + 1
-        bmesh.ops.delete(bm, geom=cut, context="FACES"); bm.to_mesh(o.data); bm.free(); o.data.update()
+        vl = list(bm.verts)                               # the delete renumbers survivors and drops loose vertices
+        bmesh.ops.delete(bm, geom=cut, context="FACES")
+        remap = {i: k for k, i in enumerate(i for i, v in enumerate(vl) if v.is_valid)}
+        fixed = {remap[i] for i in fixed if i in remap}
+        bm.to_mesh(o.data); bm.free(); o.data.update(); vs = o.data.vertices
         rep["bridges_cut"] = len(cut); rep["bridge_pairs"] = dict(sorted(pairs.items(), key=lambda x: -x[1])[:8])
-    # 6. what the export keeps, always: the top 4 influences per vertex, normalised
+    # 6. limb envelopes: armour around a listed bone moves rigidly with it (blended with the parent over the first
+    # --envelope-blend of the bone and with a listed child over the last), so a raised arm carries its plates instead of
+    # tearing them between the limb and the trunk. A vertex goes to the nearest listed bone within --envelope-radius
+    env = set()
+    if opt("--envelope"):
+        names = opt("--envelope").split(",")
+        bad = [n for n in names if n not in rig.data.bones]
+        if bad:
+            raise SystemExit("--envelope: no bone %s in the rig" % ", ".join(bad))
+        Rr = float(need("--envelope-radius")); Bf = float(opt("--envelope-blend", 0.15))
+        segs = {n: (rw @ rig.data.bones[n].head_local, rw @ rig.data.bones[n].tail_local) for n in names}   # the mesh is at rest by now
+        X = np.array([(mw @ v.co)[:] for v in vs])
+        def sd(n):
+            a, b = (np.array(x[:]) for x in segs[n]); ab = b - a
+            t = np.clip((X - a) @ ab / max(ab @ ab, 1e-12), 0, 1)
+            return np.linalg.norm(X - a - t[:, None] * ab, axis=1), t
+        D = {n: sd(n) for n in names}
+        near = np.argmin(np.stack([D[n][0] for n in names]), axis=0); dmin = np.min(np.stack([D[n][0] for n in names]), axis=0)
+        # one listed child per parent (an arm chain); with two, the last listed one gets the blend
+        child = {rig.data.bones[n].parent.name: n for n in names if rig.data.bones[n].parent and rig.data.bones[n].parent.name in names}
+        gidx = lambda n: (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).index
+        for i in np.flatnonzero(dmin < Rr):
+            if i in fixed:
+                continue
+            n = names[near[i]]; t = D[n][1][i]; ws = {n: 1.0}
+            par = rig.data.bones[n].parent.name if rig.data.bones[n].parent else None
+            if par and t < Bf:
+                ws[par] = 0.5 * (1 - t / Bf); ws[n] = 1 - ws[par]
+            elif n in child and t > 1 - Bf:
+                ws[child[n]] = 0.5 * (t - (1 - Bf)) / Bf; ws[n] = 1 - ws[child[n]]
+            for g in list(vs[i].groups):
+                o.vertex_groups[g.group].remove([int(i)])
+            for nm, w in ws.items():
+                o.vertex_groups[gidx(nm)].add([int(i)], w, "REPLACE")
+            env.add(int(i))
+        rep["envelope"] = len(env)
+    # 7. Laplacian weight smoothing: neighbours on different bones stretch the faces between them when the bones part
+    # (a robe between the legs, a collar between neck and chest). The wrist fists, the envelopes and vertices mainly on a
+    # --rigid bone (head, feet, the weapon's hand) keep their weights
+    if opt("--smooth"):
+        it = int(opt("--smooth")); al = float(opt("--smooth-alpha", 0.5))
+        rigid = set(opt("--rigid").split(",")) if opt("--rigid") else set()
+        if rigid - {b.name for b in rig.data.bones}:
+            raise SystemExit("--rigid: no bone %s in the rig" % ", ".join(sorted(rigid - {b.name for b in rig.data.bones})))
+        G = len(o.vertex_groups); Nv = len(vs); Wm = np.zeros((Nv, G))
+        for v in vs:
+            for g in v.groups:
+                Wm[v.index, g.group] = g.weight
+        gi = {g.name: g.index for g in o.vertex_groups}
+        keep = np.zeros(Nv, bool); keep[list(fixed | env)] = True
+        for n in rigid & set(gi):
+            keep |= Wm[:, gi[n]] > 0.5
+        E = np.array([e.vertices[:] for e in o.data.edges], dtype=int).reshape(-1, 2)
+        cnt = np.bincount(E.ravel(), minlength=Nv); deg = np.maximum(cnt, 1)
+        keep |= cnt == 0                                  # a vertex with no edges would only decay
+        for _ in range(it):
+            acc = np.zeros_like(Wm); np.add.at(acc, E[:, 0], Wm[E[:, 1]]); np.add.at(acc, E[:, 1], Wm[E[:, 0]])
+            Wn = (1 - al) * Wm + al * acc / deg[:, None]; Wm[~keep] = Wn[~keep]
+        Wm[Wm < 0.01] = 0
+        for i in np.flatnonzero(~keep):
+            for g in list(vs[i].groups):
+                o.vertex_groups[g.group].remove([int(i)])
+            for j in np.flatnonzero(Wm[i]):
+                o.vertex_groups[int(j)].add([int(i)], float(Wm[i, j]), "REPLACE")
+        rep["smoothed"] = int((~keep).sum())
+    # 8. what the export keeps, always: the top 4 influences per vertex, normalised
     limited = 0
     for v in o.data.vertices:
         gs = sorted(((g.weight, g.group) for g in v.groups), reverse=True)
