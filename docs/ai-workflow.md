@@ -127,6 +127,9 @@ Rules that keep this safe:
   the checks later. A docs-only PR skips the gate unless it touches its configured inputs (`d2r-project-conventions` skill).
 - A lane only edits the files its job needs. If it finds a second problem, it writes it down in its report instead
   of fixing it. The orchestrator turns that into a new issue and a new lane.
+- **Exception: a monster artist run** ([the working pattern](monster-authoring.md#the-working-pattern)) is one agent
+  from brief to merge. It patches a toolkit bug it hits and opens that PR alongside, and it merges its own reviewed
+  PRs only when no orchestrator is running; with one, the orchestrator merges as above.
 - Merge in a separate worktree (`git worktree add --detach ../merge-wt origin/<development branch>`), not in the checkout a release
   job is using. Merges are **squash merges**; delete the branch afterwards (never `research/*`, `issue-assets`,
   `handoff/*`, `backup/*`).
