@@ -279,7 +279,7 @@ class BlenderTools(unittest.TestCase):
         self.assertTrue(np.allclose(self.dump(self.d / "wp.blend")["verts"], w["verts"], atol=1e-4))
 
     def test_grip_seat(self):
-        # the grip beside the fist: a loose reach counted the fist's far side; now it fails, and --seat moves it into the fist
+        # the grip beside the fist fails, and --seat moves it into the fist
         rc, rep = self.fid(self.d / "beside.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")
         self.assertEqual((rc, rep["pass"]), (1, False))
         self.assertLess(rep["sectors_45deg"], 7)
@@ -289,6 +289,8 @@ class BlenderTools(unittest.TestCase):
         self.assertTrue(np.allclose(rep["seat_offset"], [-0.12, 0, 0], atol=0.01), rep["seat_offset"])
         rc, rep = self.fid(self.d / "seated.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")
         self.assertEqual((rc, rep["pass"]), (0, True))
+        (self.d / "pp.py").write_text("import bpy; print('PP', bpy.data.objects['rig'].data.pose_position)")
+        self.assertIn("PP POSE", self.bl(self.d / "seated.blend", self.d / "pp.py").stdout)   # the rig still plays its clips
 
     def test_gripframes(self):
         base = ["gripframes", "--hand", "R_Wrist", "--weapon-material", "sword", "--tip", "-1.5,0.5,1.8"]
@@ -304,6 +306,8 @@ class BlenderTools(unittest.TestCase):
         self.assertEqual((rc, rep["pass"]), (1, False))
         self.assertLess(rep["actions"]["swing"]["off_hand_max"] - rep["off_worst"], 1e-6)
         self.assertGreater(rep["off_worst"], 0.2)
+        rc, rep = self.fid(self.d / "rest.blend", *base, "--thumb", "0,1,0", "--actions", "nope")
+        self.assertEqual((rc, rep["pass"], rep["why"]), (1, False, "no action nope"))
 
     def test_colbake_keeps_metal_colour(self):
         rc, rep = self.fid(self.d / "colbake.blend", "colbake", "--high", "hi", "--out", self.d / "cb", "--size", "64")

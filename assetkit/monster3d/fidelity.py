@@ -10,9 +10,10 @@ monsters after assembly. docs/monster-fidelity-tools.md is the guide (what each 
   python -m assetkit.monster3d fidelity weights <master.blend> --save out.blend [--wrist R_Wrist --wrist-radius R]
                                                 [--arm-reach R --cloth-bone chest] [--to-rest] [--max-hops 2] [--cut-bridges]
   python -m assetkit.monster3d fidelity grip    <master.blend> --hand R_Wrist --weapon-material sword [--min-sectors 7] [--max-gap G]
-                                                [--seat [--save out.blend]]
+                                                [--reach R] [--grip-half H] [--seat [--save out.blend]] [--report r.json]
   python -m assetkit.monster3d fidelity gripframes <master.blend> --hand R_Wrist --weapon-material sword --thumb x,y,z
-                                                [--max-angle 30] [--off-hand L_Wrist --off-centre x,y,z [--off-tol 0.1]]
+                                                [--tip x,y,z] [--max-angle 30] [--off-hand L_Wrist --off-centre x,y,z [--off-tol 0.1]]
+                                                [--actions a,b] [--step 1] [--report r.json]
   python -m assetkit.monster3d fidelity headcheck --root <stage>/overlay [--asset A] [--dir64 0,16,32,48] [--top 0.18 | --box x0,y0,x1,y1]
   python -m assetkit.monster3d fidelity colbake <master.blend> --high NAME --out dir [--size 2048] [--cage 0.06] [--ray 0.12]
 

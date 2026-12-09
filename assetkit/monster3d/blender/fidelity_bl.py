@@ -258,6 +258,9 @@ def _wrap(F, G, ax, half, rg, reach):
 def cmd_grip():
     o = target(); rig = rig_of(o)
     hand, wm = need("--hand"), need("--weapon-material")
+    if opt("--save") and "--seat" not in A:
+        raise SystemExit("grip: --save writes the seated weapon; it needs --seat")
+    prev = rig.data.pose_position if rig else None
     if rig:
         rig.data.pose_position = "REST"                   # bind pose: the mesh data as it is
     V = np.array([(o.matrix_world @ v.co)[:] for v in o.data.vertices])
@@ -286,24 +289,21 @@ def cmd_grip():
         steps = np.arange(-0.6, 0.6001, 0.02) * ext
         for a in steps:
             for b in steps:
-                for s in np.arange(-0.5, 0.5001, 0.1) * ext:
-                    P = H + a * e1 + b * e2 + s * ax
-                    n, worst, gap = _wrap(F, P, ax, half, rg, reach)
-                    if gap < -0.25 * rg:
-                        continue
-                    if best is None or (n, -worst) > best[0]:
-                        best = ((n, -worst), P)
+                P = H + a * e1 + b * e2                   # H - G is across the axis: the weapon keeps its place along it
+                n, worst, gap = _wrap(F, P, ax, half, rg, reach)
+                if gap < -0.25 * rg:
+                    continue
+                if best is None or (n, -worst) > best[0]:
+                    best = ((n, -worst), P)
         if best is None:
             rep["pass"] = False; rep["why"] = "--seat: no line through the hand clears the fingers"
             report(rep); sys.exit(1)
-        P = best[1]; off = (P - G) - ((P - G) @ ax) * ax  # radial only: the weapon keeps its place along its axis
+        P = best[1]; off = P - G
         rep["seat_offset"] = [round(x, 4) for x in off]
         mw_inv = o.matrix_world.inverted()
         for i in np.flatnonzero(weapon):
             o.data.vertices[i].co = mw_inv @ Vector((V[i] + off).tolist())
         o.data.update(); S = S + off; c = c + off; G = G + off
-        if opt("--save"):
-            bpy.ops.wm.save_as_mainfile(filepath=opt("--save")); rep["saved"] = opt("--save")
     sectors, worst, gap = _wrap(F, G, ax, half, rg, reach)
     rep.update({"grip_centre": [round(x, 3) for x in G], "axis": [round(x, 3) for x in ax], "grip_half": round(half, 3),
                 "grip_radius": round(rg, 4), "sectors_45deg": sectors, "worst_sector_radius": round(worst, 4),
@@ -312,6 +312,13 @@ def cmd_grip():
     if not rep["pass"]:
         rep["why"] = "hand closes on %d of 8 sectors (need %d), nearest hand vertex %.3f off the grip surface (limit %.3f)%s" % (
             sectors, min_sec, gap, max_gap, "" if "--seat" in A else "; --seat finds the finger curl")
+    if opt("--save"):
+        if rep["pass"]:                                   # only a seat that passes is written, with the rig as it was
+            if rig:
+                rig.data.pose_position = prev
+            bpy.ops.wm.save_as_mainfile(filepath=opt("--save")); rep["saved"] = opt("--save")
+        else:
+            rep["why"] += "; not saved"
     report(rep)
     sys.exit(0 if rep["pass"] else 1)
 
@@ -334,19 +341,38 @@ def cmd_gripframes():
     weapon's grip-to-tip axis, and, with --off-hand, how far the off hand's closed-fist centre is from the weapon axis."""
     o = target(); rig = rig_of(o)
     hand, wm = need("--hand"), need("--weapon-material")
+    def fail(why):
+        report({"hand": hand, "pass": False, "why": why}); sys.exit(1)
+    if not rig:
+        fail("the mesh has no armature")
+    off = opt("--off-hand")
+    for b in [hand] + ([off] if off else []):
+        if b not in rig.data.bones:
+            fail("no bone %r in the rig" % b)
     thumb = _vec("--thumb"); thumb /= np.linalg.norm(thumb)
     max_ang = float(opt("--max-angle", 30)); step = int(opt("--step", 1))
     rig.data.pose_position = "REST"; bpy.context.view_layer.update()
     V0 = np.array([(o.matrix_world @ v.co)[:] for v in o.data.vertices])
     weapon, _ = _weapon_and_hand(o, hand, wm)
+    if weapon.sum() < 3:
+        fail("no weapon vertices (material %r)" % wm)
     S0 = V0[weapon]; c0 = S0.mean(0); ax0 = np.linalg.svd(S0 - c0, full_matrices=False)[2][0]
     tip = _vec("--tip") if opt("--tip") else S0[np.argmax(np.abs((S0 - c0) @ ax0))]
     if (tip - c0) @ ax0 < 0:
         ax0 = -ax0                                        # the axis points at the tip
-    off = opt("--off-hand"); oc = _vec("--off-centre") if off else None
+    oc = _vec("--off-centre") if off else None
     off_tol = float(opt("--off-tol", 0.1))
-    acts = opt("--actions").split(",") if opt("--actions") else [a.name for a in bpy.data.actions]
+    def bone_action(a):
+        try:
+            return any(fc.data_path.startswith("pose.bones[") for fc in a.fcurves)
+        except AttributeError:                            # a layered action the legacy fcurves view cannot read: keep it
+            return True
+    acts = opt("--actions").split(",") if opt("--actions") else [a.name for a in bpy.data.actions if bone_action(a)]
+    missing = [a for a in acts if a not in bpy.data.actions]
+    if missing:
+        fail("no action %s" % ", ".join(missing))
     rw = rig.matrix_world; ad = rig.animation_data or rig.animation_data_create()
+    ad.use_nla = False                                    # each action alone, not mixed with NLA strips (not saved)
     rig.data.pose_position = "POSE"
     pose_m = lambda n: np.array(rw @ rig.pose.bones[n].matrix @ rig.data.bones[n].matrix_local.inverted() @ rw.inverted())
     if not acts:
@@ -361,6 +387,8 @@ def cmd_gripframes():
         for f in range(f0, f1 + 1, step):
             bpy.context.scene.frame_set(f)
             me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+            if len(me.vertices) != len(V0):
+                fail("a modifier changes the vertex count (%d -> %d); apply or disable it" % (len(V0), len(me.vertices)))
             me.vertices.foreach_get("co", co); o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh_clear()
             P = co.reshape(-1, 3) @ np.array(o.matrix_world)[:3, :3].T + np.array(o.matrix_world)[:3, 3]
             R, t = _kabsch(S0, P[weapon]); ax = R @ ax0; c = R @ c0 + t

@@ -180,7 +180,8 @@ finger curl: a gauntlet's cuff or knuckles surround the hand's centroid, not the
 Leoric the hand's centroid was 0.4 from the curl, and a reach of 4 grip radii passed it). `--seat` searches the lines
 along the weapon axis through the hand for the one the hand wraps in the most sectors, with the smallest worst sector
 radius, never cutting into the fingers by more than a quarter of the grip radius. It moves the weapon across its
-axis (not along it) onto that line, reports `seat_offset` and measures again; `--save` writes the result. Check the
+axis (not along it) onto that line, reports `seat_offset` and measures again; `--save` writes the result only when that check passes, with the rig's
+pose setting left as it was (`--save` needs `--seat`). Check the
 seat with close-ups from the game facings: the line is the finger curl, not always where you would put the hand.
 
 ## gripframes: thumb and off hand in every frame
@@ -195,14 +196,16 @@ fidelity gripframes master.blend --hand R_Wrist --weapon-material sword --thumb 
 
 - **Thumb:** `--thumb` is the thumb's direction at bind pose (world space). Each frame it is carried by the hand bone and
   compared with the weapon's axis toward the tip (the weapon's posed vertices fitted rigidly to its bind pose; the tip
-  end is the weapon vertex farthest along the axis, or the one nearest `--tip`). Fail when any frame exceeds
+  end is the weapon vertex farthest along the axis, or the end toward `--tip`). Fail when any frame exceeds
   `--max-angle` (an owner's rule such as "the thumb points toward the blade tip, at most 30 degrees off").
 - **Off hand:** for a two-handed grip, `--off-centre` is the centre of the off hand's closed fist at bind pose (the
   centre of its finger curl). Each frame it is carried by `--off-hand` and its distance to the weapon axis is measured.
   Fail above `--off-tol`. An arm IK that cannot reach shows here as the frame where the hand leaves the grip.
 
 The report has the worst frame overall and the worst value per action. Actions need their slot (Blender 4.4+): the
-tool assigns each action's first slot itself.
+tool assigns each action's first slot itself. The default list is every action that keys pose bones. Each action is
+measured alone (the rig's NLA strips are muted for the check, not in the file). A modifier before the Armature that
+changes the vertex count (subdivision, mirror) fails the check: apply or disable it first.
 
 ## headcheck: top-down head check
 
