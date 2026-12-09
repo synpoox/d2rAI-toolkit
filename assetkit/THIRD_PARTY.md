@@ -146,11 +146,12 @@ Users download these themselves; assetkit only runs them as separate programs or
 |-|-|-|-|
 | realesrgan-ncnn-vulkan with the realesrgan-x4plus model | 4x upscale of map atlases and sprite frames | ncnn build MIT; Real-ESRGAN and its models BSD-3-Clause (checked upstream, 2026-11) | release page of github.com/xinntao/Real-ESRGAN-ncnn-vulkan |
 | Blender (4.5 LTS) | headless bakes, decimation and renders for 3D models (docs/monster-sprite-to-3d.md) | GPL: run only as a separate process (`blender -b --python ...`), never imported or shipped | blender.org |
-| TripoSG | image-to-3D shape, the researched and weaker route | MIT (code and weights) | github.com/VAST-AI-Research/TripoSG |
+| TripoSG | image-to-3D shape, the fallback adapter | MIT (code and weights) | github.com/VAST-AI-Research/TripoSG |
 | TRELLIS.2-4B | image-to-3D shape (the default adapter, docs/monster-providers.md) | MIT code and weights. The route needs nvdiffrast, which is **non-commercial: NVIDIA Source Code License (1-Way Commercial) section 3.3, research or evaluation use only**, so the `trellis2` adapter inherits that limit. Also the DINOv3 encoder: Meta DINOv3 licence (gated download, no region exclusion, a copy of the licence with any redistribution, credit in published research, no ITAR or trade-controlled use; per upstream's GitHub LICENSE.md (2025-08-19)) | github.com/microsoft/TRELLIS.2 |
 | TRELLIS.2 Windows wheels (cumesh, flex_gemm, nvdiffrast, o_voxel) | prebuilt CUDA extensions the user downloads for the `trellis2` adapter; never bundled or installed by assetkit | MIT repo; the wheels carry their components' own licences (nvdiffrast: non-commercial, above) | github.com/visualbruno/ComfyUI-Trellis2 (`wheels/Windows`) |
-| Hunyuan3D-2mv | image-to-3D shape (optional adapter, never the default) | Tencent Hunyuan Community licence: excludes the EU, UK and South Korea; check it before use | github.com/Tencent-Hunyuan/Hunyuan3D-2 |
+| Hunyuan3D-2mv and 2.1 | image-to-3D shape (optional adapters `hunyuan3d`, `hunyuan21`; never the default) | Tencent Hunyuan Community licence: excludes the EU, UK and South Korea; check it before use | github.com/Tencent-Hunyuan/Hunyuan3D-2 |
 | FLUX.2 klein 4B | local concept images (alternative to the Codex default) | Apache-2.0 | huggingface.co/black-forest-labs/FLUX.2-klein-4B |
 
-Image-to-3D models whose licence excludes regions or commercial use never ship with a mod and are never a default; the
-only one with an adapter (Hunyuan3D) is optional and the user checks the licence. pymeshlab (GPL-3.0) is not used by assetkit.
+No image-to-3D model ships with a mod. The default `trellis2` route is MIT, but its nvdiffrast dependency is
+non-commercial, so it fits free mods; a commercial mod sets `mesh = "triposg"`. Region-restricted models (Hunyuan3D)
+are optional and the user checks the licence. pymeshlab (GPL-3.0) is not used by assetkit.

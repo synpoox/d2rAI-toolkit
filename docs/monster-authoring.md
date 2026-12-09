@@ -252,8 +252,7 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
    and records the switch in the image's provenance.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only mandatory
-   owner stop. The second one is the animation GIFs before final export ([animation](#animation)); add more only when
-   the owner asks for them.
+   owner stop ([owner stop](#owner-stop)).
 4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
    phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
@@ -299,6 +298,12 @@ King Leoric remake (skeleton king, crown, sword) and holds for any monster.
   Scripts and gates are tools, not a conveyor belt: run a step, look at its output, fix what is wrong, continue. The
   agent fixes blockers itself and never asks the owner to lower a gate.
 
+### Owner stop
+
+Concept approval is the only owner stop; nothing else waits for the owner. The agent's own checks (the stage sheet, the
+native comparison, the grip check, the GIF previews) still run, and each is recorded in the provenance. (The extra
+owner reviews on the Leoric remake were for calibrating the pipeline, not part of the process.)
+
 ### Generator choice
 
 - **TRELLIS.2-4B** (MIT) is the default: by far the sharpest shapes and a usable PBR texture, on an RTX
@@ -334,14 +339,18 @@ King Leoric remake (skeleton king, crown, sword) and holds for any monster.
 - Refine makes the mesh game-ready: game scale, one closed mesh per texture set for weighting (voxel skin), stray pieces
   removed, the triangle budget met, and under 65,535 vertices per mesh. For the Leoric remake: 40,000 triangles (body
   28,000, head 10,500, sword 1,500).
-- Reduction alone only loses detail (filigree, rib gaps, teeth, hair strands). Always bake the raw high-poly onto the
-  game mesh: normal, AO, colour, roughness and metal (the high-to-low bake, in [the master in Blender](#the-master-in-blender)).
-- Bake AO on the closed game mesh with a short ray distance, not from the high-poly: generated high-polys are two-sided
-  sheets, and an AO ray leaving a sheet's back hits the body and bakes near black.
-- Watch for inverted normals on two-sided sheets, near-black AO, and inside-out faces after the voxel skin. Look at every
-  baked map and a lit render before moving on.
-- Store the baked colour as baked: a Cycles colour bake from an sRGB texture into an sRGB image needs no gamma change
-  (test it once on a flat-colour plane if in doubt).
+- After assembly, remove loose mesh islands below a size threshold (generator crumbs, floating shards) and list what
+  was removed, with sizes, in the run notes.
+- Reduction alone only loses detail (filigree, rib gaps, teeth, hair strands). Always bake the high-poly onto the game
+  mesh ([the high-to-low bake](#the-high-to-low-bake-a-standard-step)): the texture phase bakes normal and AO per texture
+  set from `refine/body_high.npz`, with `texture.json` `cage` and `ray`.
+- Roughness and metal are not baked by the toolkit: they are packed into each set's ORM from the set's images
+  (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, transfer its colour,
+  roughness and metal onto the game mesh's UVs by hand in Blender (selected-to-active) and save them as those images.
+  Bake colour through `EMIT`, never `DIFFUSE`: a diffuse colour bake multiplies by (1 - metal).
+- Watch for near-black AO (a two-sided high-poly sheet: the ray leaving its back hits the body; lower `ray` or fix the
+  sheet), inverted normals on two-sided sheets, and inside-out faces after the voxel skin. Look at every baked map and a
+  lit render before moving on.
 - Rebuild LOD1 to LOD4 from the new LOD0 (`author_bl.py export` decimates them when the master's LOD collections are
   empty). Never keep LODs of an older mesh.
 
@@ -376,6 +385,18 @@ Render every step where quality can degrade, identically, and write what each on
 - Write a one-line loss note per stage ("lost: crown filigree, rib gaps") and put all stages on one contact sheet. A loss
   that is not won back by a later stage is a fix to make, not a note to keep.
 
+### Rig and weights
+
+- Judge the mesh only in its rest pose until rigging re-binds it. Old clips played on a new mesh with a different rest
+  pose make limbs look missing; that is not a mesh fault.
+- Vertices near a wrist follow that wrist.
+- Reassign cloth off the arm bones before the step that returns the arms to their rest pose; cloth on an arm bone is
+  dragged into a slab.
+- Drop weights on bones far from a vertex's main limb.
+- Seat the weapon's grip inside the closed fist at bind pose, and prove it with close-ups from the game facings.
+- A slab that looks one-sided or black is usually a weight fault, not a backface: on Leoric they were cloth weighted to
+  the arms. Check the weights before flipping normals.
+
 ### Native reference
 
 Compare the result with a native D2R monster of the same type (a skeleton for Leoric: `skeleton1`) under identical
@@ -385,10 +406,16 @@ AssetKit settings:
 python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x1100 --ss 3 --rig game --bg "#2a2a2e" --out <dir>
 ```
 
-- Measure the mean luminance of both figures, not only the look. Match the native monster's level.
-- Calibrate against the native monster's own textures: albedo luminance, the roughness and metal ranges, and the ORM
-  channel packing ([hd-monsters.md](../knowledge/hd-monsters.md#route-3-an-original-monster-from-one-blender-master)).
-- Check for one-sided sheets rendering black and for the top of the head showing through the top-down game camera.
+- **Material calibration.** Read the native monster's own maps and bring each texture set into its ranges: albedo median
+  luminance, roughness, occlusion and metal. Metal only on light metal parts; cloth and bone stay dielectric. ORM alpha
+  (specular) as the native maps have it. Check the channel packing against the native maps
+  ([hd-monsters.md](../knowledge/hd-monsters.md#route-3-an-original-monster-from-one-blender-master)).
+- **Luminance.** Measure the mean luminance of both figures in the identical renders, not only the look. If the model is
+  still darker because of the generator's texture, offer the owner a uniform albedo lift (Leoric: 25%) in the run
+  report, without waiting. Never apply it unasked.
+- From the top-down game camera the top of the skull or head can show through a crown or helmet. Check it at 4x and 1x
+  and fix the mesh or texture.
+- The tools for these checks are in [monster-fidelity-tools.md](monster-fidelity-tools.md).
 
 ### Animation
 
@@ -399,7 +426,7 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
   keep consecutive quaternions in one hemisphere (flip `q` to `-q` when their dot product is negative).
 - Weapons stay rigid on the wrist.
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
-  speed). The owner approves the GIFs before the final export, integration or an in-game run.
+  speed). Judge them yourself before the final export and record them in the provenance.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 

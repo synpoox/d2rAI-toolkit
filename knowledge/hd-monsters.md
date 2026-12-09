@@ -167,7 +167,8 @@ Look facts from the King Leoric remake (2026-12), measured with AssetKit's game 
 - A generated PBR texture baked straight in renders much darker than a native monster in the game rig: generated metal
   maps are too metallic (a metal shows its albedo only as a reflection of the dim environment), roughness too low and
   baked AO too dark. Pull them into the native ranges and compare mean luminance with the native monster.
-- One-sided sheets (cloth, hair, crown points) render black from their back face. Close them (the refine voxel skin) and check every facing.
+- A slab that looks one-sided or black is usually cloth weighted to an arm bone and dragged by the pose, not a
+  backface (the Leoric case). Check weights before flipping normals.
 - The game camera looks down from above, so the top of the head shows: a pale cranium through a crown reads as a bright
   spot at game size. Check it at 4x and at 1x.
 - At real game size a large boss is about 105 px tall: silhouette, big colour areas and the weapon read; faces and small
