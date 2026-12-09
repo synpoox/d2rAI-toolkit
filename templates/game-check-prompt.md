@@ -12,7 +12,7 @@ INSTALL NOTE: `<project-specific facts, e.g. "install never builds maps; a missi
 
 ## Already proven statically (do not re-prove)
 
-`<PD2 disassembly match, native host checks, signature uniqueness, table gate>`. The run proves only the rest.
+`<reference-DLL disassembly match, native host checks, signature uniqueness, table gate>`. The run proves only the rest.
 
 ## Proof steps (this PR's own code paths only)
 
@@ -20,7 +20,7 @@ INSTALL NOTE: `<project-specific facts, e.g. "install never builds maps; a missi
 
 Pass/fail on asserts counts only this PR's paths and combat. Known pre-existing asserts, noted and not failed: `<issue numbers, or none>`.
 
-Combat checks: keep god mode; freeze the target (`cheat monfreeze 1`); spawn only the one weapon or item needed by console command (no save edits, no full gear); read exact numbers from the debug Combat Log (`game_ctl copylog`); hold buttons with `game_ctl hold`; confirm charges and states on a zoomed screenshot.
+Combat checks: keep god mode with `mongod 0`; turn debug on with `debug_mode` first; freeze the target (`cheat monfreeze 1`); spawn only the one weapon or item needed by console command (no save edits, no full gear); read exact numbers from the debug Combat Log (`game_ctl copylog`); hold buttons with `game_ctl hold`; confirm charges and states on a zoomed screenshot.
 
 RUNS: one. Stop after it, pass or fail; never repeat a pass.
 

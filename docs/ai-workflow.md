@@ -234,7 +234,8 @@ codex exec -m gpt-6.2-sol -c model_reasoning_effort=medium -C <repo> -o <final.t
 ```
 
 Do not pass `--dangerously-bypass-approvals-and-sandbox`: auto mode refuses it, and Codex's own approval auto-review
-handles escalations. An in-session agent is the fallback; when the orchestrator falls back, it tells the owner.
+handles escalations. The model name is the one exception to the no-hard-coding rule above (as of 2026-12): check the live
+name before dispatch. An in-session agent is the fallback; when the orchestrator falls back, it tells the owner.
 
 ## 5. Game slots and testing
 
