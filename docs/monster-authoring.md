@@ -524,7 +524,7 @@ is reported as such (advice), never as a review.
 - Use native donor clips of the same family as the foundation, retargeted onto the fitted skeleton, then polish by hand.
 - Clips survive a re-bind: `clips_bl.py dump` writes a master's actions as a source, `clips_bl.py reapply` keys them
   onto another master with the same bone names and a different rest pose (each bone turns in the world as it did, the
-  new bone lengths kept, every integer frame, one quaternion hemisphere). For the donor's own clips as the source:
+  new bone lengths kept, every whole and keyed frame, bone scale carried, one quaternion hemisphere). For the donor's own clips as the source:
   `python -m assetkit.monster3d reapply donor <donor> src.npz [--clips walk,attack1]`. Then polish by hand.
 
   ```

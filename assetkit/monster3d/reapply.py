@@ -5,7 +5,7 @@
   blender -b new.blend -noaudio --python clips_bl.py -- reapply <src.npz> --save <out.blend> [--actions walk,attack1]
 
 A source (src.npz) holds bone names, parents, the bind world matrices and, per clip, the posed world matrices at every
-integer frame, all in D2R space (y up, column vectors: the master's export space, author_bl.py). `dump` writes one
+whole and keyed frame, all in D2R space (y up, column vectors: the master's export space, author_bl.py). `dump` writes one
 from a master's actions; `reapply donor` from the donor's own clips (assetkit.view.gr2, the root's translation dropped
 as the engine drops it).
 
@@ -13,9 +13,10 @@ The re-apply keeps world-space motion, bone by bone with the same name: each bon
 source's (its rotation is the source's; the D2R bind frames are what the rig fit kept from the donor, so this is the
 rest-axis correction: a bone whose rest pose changed still points where the source pointed). Translations keep the
 target's own bone lengths: a bone's local offset is the target's bind offset plus the source's offset change from its
-bind, scaled by the two skeletons' size ratio (summed bone lengths). Bone scale is not carried (dump names a clip that
-animates it). A clip re-applied onto the same bind comes back unchanged. Bones the
-source lacks stay at the target's bind relative to their parent. The result is keyed on every integer frame, one
+bind, scaled by the two skeletons' size ratio (summed bone lengths). An animated bone scale is carried as each bone's
+world scale (keyed only on bones that scale). The source holds every whole frame and every keyed frame, fractional
+ones included, so a key between frames survives. A clip re-applied onto the same bind comes back unchanged. Bones the
+source lacks stay at the target's bind relative to their parent. The result is keyed on the source's frames, one
 quaternion hemisphere per bone; polish it by hand.
 """
 import argparse
@@ -67,6 +68,27 @@ def retarget(src_names, src_parent, src_bind, src_worlds, tgt_names, tgt_parent,
             TW[i] = np.eye(4)
             TW[i][:3, :3] = SW[j][:3, :3]
             TW[i][:3, 3] = head
+    return out
+
+
+def world_scale(src_names, src_worlds, tgt_names):
+    """(frames, target bones, 3): each bone's world scale (column lengths) in the source's posed worlds; 1 for a bone
+    the source lacks. reapply keys it, so an animated scale survives (rotation and translation come from retarget)."""
+    si = {n: i for i, n in enumerate(src_names)}
+    W = np.asarray(src_worlds, float)
+    out = np.ones((len(W), len(tgt_names), 3))
+    for t, n in enumerate(tgt_names):
+        if n in si:
+            out[:, t] = np.linalg.norm(W[:, si[n], :3, :3], axis=1)
+    return out
+
+
+def merge_frames(whole, keyed):
+    """Sorted sample frames: the whole frames and every keyed frame, duplicates (within 1e-4) dropped."""
+    out = []
+    for f in sorted(set(float(x) for x in whole) | set(float(x) for x in keyed)):
+        if not out or f - out[-1] > 1e-4:
+            out.append(f)
     return out
 
 

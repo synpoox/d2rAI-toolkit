@@ -13,7 +13,7 @@ clips   makes (and saves into the master) an action per clip name in "modes" (an
         the clips; there is no per-monster code. The death fall is grounded: the root is lowered until the posed mesh
         touches z = 0 (the master's LOD0 meshes).
 dump    writes the master's actions as a reapply source; reapply keys them onto this master's own bind
-        (assetkit/monster3d/reapply.py: world-space motion per bone, the target's bone lengths, every integer frame).
+        (assetkit/monster3d/reapply.py: world-space motion per bone, the target's bone lengths, every whole and keyed frame).
 sheet   renders every mode's frames (3/4 view, frame i at i / frames of the action like the classic render) into
         <out>/<MODE>_<i>.png; `python -m assetkit.monster3d clipsheet` joins them with the event frames boxed.
 """
@@ -233,12 +233,8 @@ def cmd_dump(a):
         use_action(rig, act)
         f0, f1 = (float(x) for x in act.frame_range)
         fr = [f0 + i for i in range(int(math.floor(f1 - f0 + 1e-6)) + 1)]   # whole frames from the range's start
-        if f1 - fr[-1] > 1e-6:
-            fr.append(f1)                                                   # and its end, when that is fractional
-        scaled = sorted({fc.data_path.split('"')[1] for fc in act.fcurves if fc.data_path.endswith(".scale")
-                         and any(abs(k.co[1] - 1.0) > 1e-4 for k in fc.keyframe_points)})
-        if scaled:
-            print("dump %s: bone scale is not carried over (%s)" % (act.name, ", ".join(scaled)), flush=True)
+        keyed = {round(k.co[0], 4) for fc in act.fcurves for k in fc.keyframe_points if f0 - 1e-6 <= k.co[0] <= f1 + 1e-6}
+        fr = reapply.merge_frames(fr + [f1], keyed)                         # and every key between, fractional ones too
         W = []
         for f in fr:
             sc.frame_set(int(math.floor(f)), subframe=f - math.floor(f))
@@ -266,6 +262,7 @@ def cmd_reapply(a):
             raise SystemExit("the source has no clip %s" % name)
         fr, SW = s_clips[name]
         TW = reapply.retarget(s_names, s_parent, s_bind, SW, names, parent, bind)
+        WS = reapply.world_scale(s_names, SW, names)
         old = bpy.data.actions.get(name)
         if old is not None:
             bpy.data.actions.remove(old)
@@ -274,25 +271,34 @@ def cmd_reapply(a):
         use_action(rig, act)
         Q = {b.name: [] for b in bones}
         L = {b.name: [] for b in bones}
+        S = {b.name: [] for b in bones}
         for f in range(len(fr)):
-            P = {}                      # armature-space pose matrices, parents first
+            P = {}                      # armature-space pose matrices with the source's world scale, parents first
             for i in order:
                 b = bones[i]
-                P[i] = C @ Matrix(TW[f][i].tolist()) @ offs[i].inverted()
+                W = np.array(TW[f][i])
+                W[:3, :3] = W[:3, :3] @ np.diag(WS[f][i])
+                P[i] = C @ Matrix(W.tolist()) @ offs[i].inverted()
                 base = b.matrix_local if parent[i] < 0 else (
                     P[parent[i]] @ bones[parent[i]].matrix_local.inverted() @ b.matrix_local)
                 basis = base.inverted() @ P[i]
                 Q[b.name].append(list(basis.to_quaternion()))
                 L[b.name].append(list(basis.to_translation()))
+                S[b.name].append(list(basis.to_scale()))
         for b in bones:
             pb = rig.pose.bones[b.name]
             pb.rotation_mode = "QUATERNION"
             qs = reapply.hemisphere(Q[b.name])
-            for f, q, l in zip(fr, qs, L[b.name]):
+            scaled = any(max(abs(v - 1.0) for v in sc) > 1e-4 for sc in S[b.name])
+            for f, q, l, sc in zip(fr, qs, L[b.name], S[b.name]):
                 pb.rotation_quaternion = Quaternion(q)
                 pb.location = Vector(l)
                 pb.keyframe_insert("rotation_quaternion", frame=float(f))
                 pb.keyframe_insert("location", frame=float(f))
+                if scaled:                                                  # scale keys only where the clip scales
+                    pb.scale = Vector(sc)
+                    pb.keyframe_insert("scale", frame=float(f))
+            pb.scale = (1, 1, 1)
         act.frame_range = (float(fr[0]), float(fr[-1]))
         act.use_frame_range = True
         print("REAPPLY", name, len(fr), "frames", flush=True)

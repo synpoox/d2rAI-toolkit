@@ -91,6 +91,13 @@ class Retarget(unittest.TestCase):
         out = reapply.retarget(NAMES, PARENT, BIND_A, [src], NAMES, PARENT, fold)[0]
         self.assertAlmostEqual(out[0][1, 3], 1 - 0.3)
 
+    def test_world_scale_and_merged_frames(self):
+        W = np.array([pose(BIND_A, (0, 0, 0))])
+        W[0][1][:3, :3] *= 1.2
+        ws = reapply.world_scale(NAMES, W, NAMES + ["extra"])
+        self.assertTrue(np.allclose(ws[0][1], 1.2) and np.allclose(ws[0][0], 1) and np.allclose(ws[0][3], 1))
+        self.assertEqual(reapply.merge_frames([0, 1, 2], [0.5, 1.00001, 2]), [0.0, 0.5, 1.0, 2.0])
+
     def test_donor_sampling_ends_on_the_clip_end(self):
         self.assertEqual(list(reapply.sample_frames(0.97, 25)), [float(i) for i in range(25)] + [24.25])
         self.assertEqual(list(reapply.sample_frames(0.96, 25)), [float(i) for i in range(25)])
@@ -134,6 +141,12 @@ if grow.slots: rig.animation_data.action_slot = grow.slots[0]
 for f, v in ((0, 1.0), (4, 1.2)):
     pb = rig.pose.bones["upper"]; pb.scale = (v, v, v); pb.keyframe_insert("scale", frame=f)
 pb.scale = (1, 1, 1)
+mid = bpy.data.actions.new("mid"); mid.use_fake_user = True; rig.animation_data.action = mid   # a key between frames
+if mid.slots: rig.animation_data.action_slot = mid.slots[0]
+pb = rig.pose.bones["root"]
+for f, y in ((0, 0.0), (0.5, 2.0), (1, 0.0)):
+    pb.location = (0, y, 0); pb.keyframe_insert("location", frame=f)
+pb.location = (0, 0, 0)
 rig.animation_data.action = act
 if act.slots: rig.animation_data.action_slot = act.slots[0]
 bpy.ops.wm.save_mainfile()
@@ -145,11 +158,13 @@ from mathutils import Matrix
 a = sys.argv[sys.argv.index("--") + 1:]
 C = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1))); CI = C.inverted()
 rig = bpy.data.objects["rig"]; act = bpy.data.actions[a[1]]
+for pb in rig.pose.bones:              # channels the action does not key: rest, as clips_bl.use_action does
+    pb.location, pb.scale, pb.rotation_quaternion = (0, 0, 0), (1, 1, 1), (1, 0, 0, 0)
 rig.animation_data.action = act
 if act.slots: rig.animation_data.action_slot = act.slots[0]
 out = {}
-for f in (0, 4, 8):
-    bpy.context.scene.frame_set(f)
+for f in [float(x) for x in a[2].split(",")]:
+    bpy.context.scene.frame_set(int(f), subframe=f - int(f))
     out[f] = {b.name: [list(r) for r in CI @ rig.pose.bones[b.name].matrix @ Matrix([b["d2r_offset"][i * 4:i * 4 + 4] for i in range(4)])]
               for b in rig.data.bones}
 open(a[0], "w").write(json.dumps(out))
@@ -172,10 +187,10 @@ class BlenderReapply(unittest.TestCase):
         self.bl(None, BL / "author_bl.py", "rig", rj, d / (name + ".blend"))
         return d / (name + ".blend")
 
-    def worlds(self, d, blend, clip):
+    def worlds(self, d, blend, clip, frames="0,4,8"):
         (d / "w.py").write_text(WORLDS)
-        self.bl(blend, d / "w.py", d / "w.json", clip)
-        return {int(f): {n: np.array(m) for n, m in v.items()} for f, v in json.loads((d / "w.json").read_text()).items()}
+        self.bl(blend, d / "w.py", d / "w.json", clip, frames)
+        return {float(f): {n: np.array(m) for n, m in v.items()} for f, v in json.loads((d / "w.json").read_text()).items()}
 
     def test_dump_and_reapply_on_two_rest_poses(self):
         with tempfile.TemporaryDirectory() as td:
@@ -183,11 +198,10 @@ class BlenderReapply(unittest.TestCase):
             a, b = self.master(d, "a", BIND_A), self.master(d, "b", BIND_B)
             (d / "anim.py").write_text(ANIMATE)
             self.bl(a, d / "anim.py")
-            r = self.bl(a, BL / "clips_bl.py", "dump", d / "src.npz")
-            self.assertIn("dump grow: bone scale is not carried over (upper)", r.stdout)
-            self.assertNotIn("dump swing: bone scale", r.stdout)
+            self.bl(a, BL / "clips_bl.py", "dump", d / "src.npz")
             fr = reapply.load_source(d / "src.npz")[3]["half"][0]
-            self.assertEqual((fr[0], fr[-1], len(fr)), (0.5, 8.5, 9))
+            self.assertEqual((fr[0], fr[-1], len(fr)), (0.5, 8.5, 17))     # whole frames from 0.5 and the keys 1..8
+            self.assertIn(0.5, list(reapply.load_source(d / "src.npz")[3]["mid"][0]))
             src = self.worlds(d, a, "swing")
             # same rest pose: unchanged
             self.bl(a, BL / "clips_bl.py", "reapply", d / "src.npz", "--save", d / "a2.blend")
@@ -195,6 +209,13 @@ class BlenderReapply(unittest.TestCase):
             for f in src:
                 for n in NAMES:
                     self.assertTrue(np.allclose(same[f][n], src[f][n], atol=1e-4), (f, n))
+            # an animated scale and a key between frames survive the round trip
+            for clip, frames in (("grow", "0,2,4"), ("mid", "0,0.25,0.5,1")):
+                before, after = self.worlds(d, a, clip, frames), self.worlds(d, d / "a2.blend", clip, frames)
+                for f in before:
+                    for n in NAMES:
+                        self.assertTrue(np.allclose(after[f][n], before[f][n], atol=1e-4), (clip, f, n))
+            self.assertAlmostEqual(np.linalg.norm(before[0.5]["root"][:3, 3] - before[0.0]["root"][:3, 3]), 2.0, places=3)
             (d / "rng.py").write_text("import bpy\nprint('RANGE', tuple(bpy.data.actions['half'].frame_range))\n")
             self.assertIn("RANGE (0.5, 8.5)", self.bl(d / "a2.blend", d / "rng.py").stdout)
             # the other rest pose: every bone turned as the source's, the target's own lengths
