@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 try:
@@ -66,6 +67,31 @@ class Measures(unittest.TestCase):
         self.assertTrue(all(x > 0.99 for x in qa.sheet_match(Image.fromarray(s))))
 
 
+class OverlapIsAdvice(unittest.TestCase):
+    def test_low_overlap_is_advice_not_a_failure(self):
+        with tempfile.TemporaryDirectory() as t:
+            w = run.Work(Path(t)); r = Path(t) / "qa" / "1"; (r / "views").mkdir(parents=True)
+            fig = np.zeros((64, 64, 4), np.uint8); fig[10:50, 20:40] = 255
+            Image.fromarray(fig).save(r / "views" / "f_k0.png")
+            Image.fromarray(fig).save(r / "hdleg.png")
+            opened = []
+            real_open = qa.Image.open
+            def track(*a, **k):                                     # close every image measure opens (Windows locks)
+                im = real_open(*a, **k); opened.append(im); return im
+            other = box(0, 0, 64, 20)                               # a concept far from the render
+            with mock.patch.object(qa, "concept_masks", return_value={"front": (None, other, None)}), \
+                    mock.patch.object(qa, "colour_delta", return_value=1.0), \
+                    mock.patch.object(qa, "sheet_match", return_value=[1.0]), \
+                    mock.patch.object(qa, "sheets"), mock.patch.object(qa.Image, "open", track):
+                res = qa.measure(w, r, {})
+            for im in opened:
+                im.close()
+        self.assertLess(res["numbers"]["overlap_front"], 0.85)
+        self.assertEqual(res["failures"], [])
+        self.assertEqual(len(res["advice"]), 1)
+        self.assertIn("silhouette overlap front", res["advice"][0])
+
+
 class RetiredKey(unittest.TestCase):
     def test_iou_min_warns_and_names_overlap_min(self):
         import contextlib, io
@@ -122,24 +148,26 @@ class Rounds(unittest.TestCase):
         (self.r / "judge.json").write_text("{not json")
         self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
 
-    def test_status_names_unscored_author_and_reviewer_forms(self):
+    def test_unscored_is_not_judged_and_author_scores_only_advise(self):
         import contextlib
         import io
         self.result()
-        self.assertEqual(qa.judge_status(self.w), "not judged")      # no form
         self.judge({})
-        self.assertEqual(qa.judge_status(self.w), "not judged")      # every score still null: never a pass
-        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))         # every score still null: never a pass
         self.assertIn("not judged", qa.gate(self.w))
         self.judge(self.all_(4))
-        self.assertEqual(qa.judge_status(self.w), "author")          # no scored_by: the author's own scores
         qa._advised.clear()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(qa.evaluate(self.w), (None, None))      # advice, not a stop
-        self.assertIn("judged by the author", out.getvalue())
+            other = Path(self.t.name) / "other"                      # a second workspace at the same round number
+            (other / "qa" / "1").mkdir(parents=True)
+            for f in self.r.iterdir():
+                (other / "qa" / "1" / f.name).write_bytes(f.read_bytes())
+            w2 = run.Work(other)
+            self.assertEqual(qa.evaluate(w2), (None, None))
+        self.assertEqual(out.getvalue().count("judged by the author"), 2)
         self.judge(self.all_(4), scored_by="reviewer")
-        self.assertEqual(qa.judge_status(self.w), "reviewer")
         qa._advised.clear()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -192,6 +220,36 @@ class Rounds(unittest.TestCase):
         k3 = qa.inputs_sha(self.w)
         self.assertEqual(len({k0, k1, k2, k3}), 4)
 
+    def test_saved_overlap_failure_becomes_advice_in_place(self):
+        # a round saved before overlap became advice: same inputs, a blocking overlap failure, no judge.json
+        key = qa.inputs_sha(self.w)
+        (self.r / "result.json").write_text(json.dumps({"numbers": {}, "inputs_sha": key, "failures": [
+            {"owner": "image3d", "msg": "silhouette overlap 0.70 < 0.85"}]}))
+        with mock.patch.object(qa, "measure") as m:
+            qa.run(self.w)
+        m.assert_not_called()                                 # nothing re-measured, no new round
+        self.assertFalse((self.w.dir / "qa" / "2").exists())
+        res = json.loads((self.r / "result.json").read_text())
+        self.assertEqual(res["failures"], [])
+        self.assertIn("silhouette overlap 0.70 < 0.85", res["advice"])
+        self.assertTrue((self.r / "judge.json").exists())
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))  # now waits for scores, not on overlap
+
+    def test_judged_round_and_other_failures_are_kept(self):
+        key = qa.inputs_sha(self.w)
+        (self.r / "result.json").write_text(json.dumps({"numbers": {}, "inputs_sha": key, "failures": []}))
+        self.judge(self.all_(4))
+        before = (self.r / "judge.json").read_text()
+        qa.run(self.w)
+        self.assertEqual((self.r / "judge.json").read_text(), before)
+        self.assertIsNone(qa.gate(self.w))
+        (self.r / "result.json").write_text(json.dumps({"numbers": {}, "inputs_sha": key, "failures": [
+            {"owner": "image3d", "msg": "silhouette overlap 0.70 < 0.85"}, {"owner": "texture", "msg": "colour 30 > 20"}]}))
+        qa.run(self.w)
+        res = json.loads((self.r / "result.json").read_text())
+        self.assertEqual([x["msg"] for x in res["failures"]], ["colour 30 > 20"])
+        self.assertEqual(qa.owner(self.w), "texture")
+
 
 class Retry(unittest.TestCase):
     def setUp(self):
@@ -217,6 +275,7 @@ class Retry(unittest.TestCase):
         def gate(w):                       # fails twice, then passes: needs the upstream change to be seen
             n.append(1)
             return "bad" if len(n) < 3 else None
+        (self.w / "author.json").write_text('{"max_rounds": 3}')   # rerolls only when the artist asks
         run.PHASES[:] = [self.ph("a"), self.ph("texture"), self.ph("rig"), self.ph("export"), self.ph("qa", gate=gate, owner=lambda w: "texture")]
         self.assertEqual(run.run(self.w), 0)
         self.assertEqual(self.calls, ["a", "texture", "rig", "export", "qa"] + ["texture", "rig", "export", "qa"] * 2)
@@ -224,7 +283,12 @@ class Retry(unittest.TestCase):
     def test_retry_is_capped_and_waiting_does_not_retry(self):
         run.PHASES[:] = [self.ph("texture"), self.ph("qa", gate=lambda w: "bad", owner=lambda w: "texture")]
         self.assertEqual(run.run(self.w), 1)
+        self.assertEqual(self.calls.count("texture"), 1)      # default: no reroll
+        self.calls.clear(); (self.w / "state.json").unlink()
+        (self.w / "author.json").write_text('{"max_rounds": 3}')
+        self.assertEqual(run.run(self.w), 1)
         self.assertEqual(self.calls.count("texture"), 4)      # first run + 3 rounds
+        (self.w / "author.json").unlink()
         self.calls.clear()
         run.PHASES[:] = [self.ph("texture"), self.ph("qa", gate=lambda w: "wait", owner=lambda w: None)]
         (self.w / "state.json").unlink()

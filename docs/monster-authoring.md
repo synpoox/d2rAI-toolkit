@@ -103,7 +103,7 @@ conveyor belt: where it halts, the agent looks, fixes by hand and runs it again.
 `python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]` runs the phases in order (`spec`,
 `concept`, `image3d`, `refine`, `rig`, `texture`, `clips`, `export`, `qa`, `integrate`) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
 result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate halts the run with
-one report line, and a gate that names an owning phase re-runs it first (at most `max_rounds` times, default 3, set in
+one report line, and a gate that names an owning phase re-runs it first (at most `max_rounds` times, default 0: a reroll is the artist's call, set in
 `<work dir>/author.json`). A tool that fails inside a phase halts with `STOP <phase>: ...`. The report names the phase
 and file to open; fix the cause and run again (or `--from <phase>`). The table under "The steps" is what the phases
 run, kept for doing one step alone.
@@ -155,15 +155,15 @@ run, kept for doing one step alone.
 - A later phase lists the files earlier phases wrote as its inputs, so editing one re-runs it; each phase writes its
   own files (a later phase copies a .blend before changing it), so an unchanged phase stays skipped.
 - `qa` (assetkit/monster3d/qa.py) renders `qa/<round>/` (`look.png`, `anim.png`, `hdleg.png`), runs the numeric
-  pre-check (silhouette overlap per concept view, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
+  pre-check (silhouette overlap per concept view, reported as advice in `result.json` and never a failure, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
   against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
   checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
-  and the rubric with `score: null`, `scored_by` and `notes`. A reviewer agent (see [the look review](#the-look-review))
-  or the running agent fills each score 1 to 5 and `scored_by` (`reviewer` or `author`), then the run goes on. The
+  and the rubric with `score: null`, `scored_by` and `notes`. The artist fills each score 1 to 5 and `scored_by` (`author`, or
+  `reviewer` when the scores are a reviewer's), then the run goes on. The
   rubric items and `judge_min` come from qa.py and the config, never from the file; a file for another round or other
   sheets, missing, or with any score unset stops the run as "not judged" (never a pass). A form the author scored
-  passes with a printed advice that no reviewer looked; `qa.judge_status` names the state (not judged, author,
-  reviewer). A low score retries the item's owner phase.
+  passes with a printed advice that no reviewer looked. A low score retries the item's owner phase. The independent
+  look review writes its own form ([the look review](#the-look-review)), which gates nothing.
 - A failing gate re-runs its owner phase and every phase after it up to the failing one, within `max_rounds`; an
   owner may be a function of the work dir (it must name an earlier phase). `qa` starts a new round when the stage
   and data files, the concept sheets or the `"qa"` config changed. `export` also runs `author check`; `refine` runs
@@ -242,10 +242,12 @@ artist and takes the owner's plain text to a fully modelled, animated monster in
 approve the concept. Every other step, including the hand fixes, is the agent's.
 
 1. **Brief.** The agent turns the owner's text into `<work>/brief.md`: `key: value` lines (`name`, `donor`, `size`,
-   `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`) and the description, saved as
-   UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which side
-   carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each
-   image prompt and the part list of `refine.json`.
+   `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`, `holds`) and the description,
+   saved as UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which
+   side carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into
+   each image prompt and the part list of `refine.json`. The brief also has a **hold and motion** part
+   ([the concept set](#the-concept-set)): `holds:` (the weapon and the hand or hands on it, or `nothing`), the rest
+   hold, one line per mode on how it moves, and the donor clips to start from.
 2. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
    `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
@@ -255,7 +257,10 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
    and records the switch in the image's provenance.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner
-   stop ([owner stop](#owner-stop)).
+   stop ([owner stop](#owner-stop)), so the set covers everything the owner will judge later: the design, the hold,
+   the motion and how it reads at game size ([the concept set](#the-concept-set)). `author approve` hashes every file
+   in `concept/` and refuses a folder without a `hold*` sheet (unless the brief says `holds: nothing`) or a
+   `readability*` sheet.
 4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
    phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
@@ -277,9 +282,9 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    (`manifest.json` and the run notes) and continues. The owner is never asked to lower a gate.
 7. **Toolkit bugs.** Patch the toolkit locally to keep the run going and open a toolkit PR with the fix alongside; do not
    wait for its review or merge.
-8. **Judge.** A fresh reviewer agent scores every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`,
-   `anim.png` and `hdleg.png` against the concept ([the look review](#the-look-review)), then run again; a low score's
-   notes go into the fix or the revision prompt.
+8. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
+   against the concept, with the look review's notes in hand ([the look review](#the-look-review)), then run again; a
+   low score's notes go into the fix or the revision prompt.
 9. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
    (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the `integrate` phase). The agent
    checks every mode in game in HD and Legacy in a game slot ([testing](testing.md#who-runs-the-check), the
@@ -288,6 +293,43 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
    generated images and meshes stay out of Git.
+
+### The concept set
+
+On the King Leoric run the owner approved four turnaround views in 20 minutes, then sent about 20 corrections over the
+next 8 hours. None were about the design: they were about how the sword is held, how the attacks and the walk move, and
+how the model reads at game size. The concept set settles those before approval.
+
+| Sheet in `concept/` | What it shows |
+|---|---|
+| `front`, `side`, `back`, `threequarter` | the turnaround (front first; the others pass it as `--ref`) |
+| `hold.png` | the rest pose with the weapon held exactly as in game: which hand or hands, where the thumb points, the blade raised, hanging or dragged. Not needed when the brief says `holds: nothing` |
+| `pose_<mode>.png` | one key pose per attack (`pose_a1.png`, `pose_a2.png`, `pose_s1.png` ...): the strike at its hit frame, the whole body's part in it |
+| `readability.png` | the front view reduced to game height on a dark ground, next to a native monster of the same family at the same height |
+
+The brief's hold and motion part, for example:
+
+```
+holds: greatsword, both hands on the grip, right hand above, thumbs toward the tip
+rest: blade hanging down and back, tip near the ground
+WL: slow heel-to-toe, the blade swaying with the hips
+A1: windup over the right shoulder, whole-body overhead chop landing on the hit frame, follow-through
+A2: diagonal cleave from the left shoulder down to the right
+donor clips: skeleton1 (1hs)
+```
+
+Prompt patterns, modelled on the close-up prompts that worked on Leoric (`gen image` with the approved front view as
+`--ref`):
+
+- hold: "The same character from the reference image in its rest pose, holding the <weapon> exactly as in the game:
+  <hands, grip, thumb, blade direction from the brief>. Strict front orthographic view, whole figure in frame, same
+  design and colours as the reference, flat plain light grey background, no text."
+- key pose: "The same character from the reference image at the moment of impact of its <mode> attack: <the line from
+  the brief>. Three-quarter view from slightly above, whole figure in frame, same design and colours, flat plain light
+  grey background, no text."
+- readability: no prompt. Render a native monster of the same family with `assetkit.view render` at 1x, scale the
+  concept front to the same height in pixels (the native's height times the brief's `size`), and put both side by side
+  on the game's dark ground colour (for example `#1b1b1e`), at 1x and at 3x nearest-neighbour.
 
 ## Fidelity: from the concept to the game look
 
@@ -333,8 +375,8 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   head.
 - Trim the close-up too: remove what the body already has (pauldron bits, a second collar).
 - Seat the part on its own collar (the concept's collar, neck cloth, medallions) so it rests on the body with no gap.
-  Place it by ICP against the body's version first, then adjust by hand (a head often sits lower than ICP puts it)
-  (Leoric: [`icp_head.py`](../examples/monster_author/leoric/remake/icp_head.py)).
+  Place it by ICP against the body's version first (`fidelity place`), then adjust by hand (a head often sits lower
+  than ICP puts it) (Leoric: [`icp_head.py`](../examples/monster_author/leoric/remake/icp_head.py)).
 - Check the join from 4 angles (front, side, three-quarter, back), raw and textured.
 - Weapons are rigid on the wrist bone (one weight, no blending). A generated hand that grips the weapon is rigid on the
   wrist as well.
@@ -349,10 +391,11 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
 - Reduction alone only loses detail (filigree, rib gaps, teeth, hair strands). Always bake the high-poly onto the game
   mesh ([the high-to-low bake](#the-high-to-low-bake-a-standard-step)): the texture phase bakes normal and AO per texture
   set from `refine/body_high.npz`, with `texture.json` `cage` and `ray`.
-- Roughness and metal are not baked by the toolkit: they are packed into each set's ORM from the set's images
-  (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, transfer its colour,
-  roughness and metal onto the game mesh's UVs by hand in Blender (selected-to-active) and save them as those images
-  (Leoric: [`colbake_bl.py`](../examples/monster_author/leoric/remake/colbake_bl.py), [`rmbake_bl.py`](../examples/monster_author/leoric/remake/rmbake_bl.py)).
+- Roughness and metal are packed into each set's ORM from the set's images
+  (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, bake its colour,
+  roughness and metal onto the game mesh's UVs with `fidelity pbrbake` and apply them with `texture_bl.py apply` (not
+  the projection, which writes its own) (Leoric: [`colbake_bl.py`](../examples/monster_author/leoric/remake/colbake_bl.py),
+  [`rmbake_bl.py`](../examples/monster_author/leoric/remake/rmbake_bl.py)).
   Bake colour through `EMIT`, never `DIFFUSE`: a diffuse colour bake multiplies by (1 - metal).
 - Watch for near-black AO (a two-sided high-poly sheet: the ray leaving its back hits the body; lower `ray` or fix the
   sheet), inverted normals on two-sided sheets, and inside-out faces after the voxel skin. Look at every baked map and a
@@ -390,6 +433,10 @@ Render every step where quality can degrade, identically, and write what each on
   light and background (Blender for stages 1 to 6, AssetKit for 7 and 8).
 - Write a one-line loss note per stage ("lost: crown filigree, rib gaps") and put all stages on one contact sheet. A loss
   that is not won back by a later stage is a fix to make, not a note to keep.
+- `python -m assetkit.monster3d review stages --work <run> <stage dir>...` makes the sheet: one folder per stage
+  holding a PNG per view (same stems in every folder) and its loss note in `note.txt`. For stages 7 and 8 copy
+  `review look`'s renders (`look_renders/unit_x4_d<facing>.png`, `unit_x1_...`) into their own two folders under the
+  view names the other stages use.
 
 ### Rig and weights
 
@@ -404,8 +451,9 @@ Render every step where quality can degrade, identically, and write what each on
   the arms. Check the weights before flipping normals.
 - Measure stretch per clip, not by eye: for every edge, its posed length over its rest length, and the absolute excess
   (posed minus 1.5 times rest). `s5_stretch` reports per clip the summed excess, the max ratio and the share of edges
-  over 1.5x and 2x; count the edges with an excess over 0.1 yourself from `s5_stretch.edge_stretch`. Colour the
-  vertices by their worst ratio and render the frame to find where it is. Group the stretched edges by their two
+  over 1.5x and 2x; count the edges with an excess over 0.1 yourself from `s5_stretch.edge_stretch`. See where it
+  is with `python -m assetkit.monster3d review stretch --work <run> <stage overlay> --clip <clip>`: the clip's worst
+  frame, each face coloured by its longest edge's ratio (blue 1, yellow 1.5, red 2 and up), from 3 facings. Group the stretched edges by their two
   dominant bones to find which joint does it. An edge whose two ends are both mainly on one bone, yet stretches, has
   mixed weights.
 - Smooth the weights with `fidelity weights --smooth`. It runs after the guards in the same `weights` call and leaves
@@ -429,8 +477,12 @@ Compare the result with a native D2R monster of the same type (a skeleton for Le
 AssetKit settings:
 
 ```
-python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x1100 --ss 3 --rig game --bg "#2a2a2e" --out <dir>
+python -m assetkit.monster3d review look --work <run> --unit hd/character/enemy/<unit>.json     --native hd/character/enemy/skeleton1.json --root <stage overlay> --root <game data>
 ```
+
+It renders both at game size (shown x4, nearest-neighbour) and at x4, facings 0, 16 and 40, with the game rig on one
+background, into `<run>/review/<n>/look.png`. Run it straight after the first export and after every look change.
+For other settings call `python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --rig game ...` directly.
 
 - **Material calibration.** Read the native monster's own maps and bring each texture set into its ranges: albedo median
   luminance, roughness, occlusion and metal. Metal only on light metal parts; cloth and bone stay dielectric. ORM alpha
@@ -451,15 +503,19 @@ Someone other than the author looks at the model before the owner or the game do
 - the approved concept sheets (`concept/`),
 - the look sheet (`review/<n>/look.png`: the model at x1 and x4 next to the native unit) and, before the game check,
   the clip grids and GIFs (`review clips`) or the qa round's sheets,
-- the rubric: the questions in `qa/<round>/judge.json` (or qa.py's `RUBRIC`), each scored 1 (bad) to 5 (matches the
-  concept).
+- its form: `review/<n>/look.json`, which `review look` writes next to `look.png`. It holds the rubric items a still
+  can answer (head and face, colour and materials, seams, speckle, floating pieces), each scored 1 (bad) to 5 (matches
+  the concept), and `notes`. Before the game check, give it the clip grids and GIFs too and ask for a line on clip
+  readability in `notes`.
 
 Brief: "You review a game monster against its approved concept. You did not make it. Look at every sheet at full size.
-Score each rubric item 1 to 5 and write one note per item on what differs from the concept or the native monster
-(blur, scale, colour, silhouette, missing parts). Change no files except the form: set `scored_by` to `reviewer`."
+Score each item in look.json 1 to 5 and write one note per item on what differs from the concept or the native
+monster (blur, scale, colour, silhouette, missing parts). Change no file but look.json."
 
-The review advises. The artist decides what to fix, writes the decision and the reason into the provenance, and goes
-on; nothing waits on the review. A form the author filled is reported as such, never as a review.
+The review advises: no tool reads `look.json` as a gate, and a low score retries nothing. The artist reads it,
+decides what to fix, writes the decision and the reason into the provenance, and goes on. The qa round's own form
+(`qa/<round>/judge.json`) stays the artist's step; its `scored_by` says who filled it, and a form the author filled
+is reported as such (advice), never as a review.
 
 ### Animation
 
@@ -475,7 +531,7 @@ on; nothing waits on the review. A form the author filled is reported as such, n
 - A master whose armature is set to rest (`pose_position = "REST"`) renders every clip as the rest pose. Set it to
   `"POSE"` before you render or measure.
 - Two-handed grip: solve the main hand on the grip, then put the off hand where the main fist really is, minus the
-  hands' spacing along the blade. Check every frame (`fidelity gripframes`): the thumb angle and the off hand's
+  hands' spacing along the blade (`fidelity grip --two-hand`). Check every frame (`fidelity gripframes`): the thumb angle and the off hand's
   distance to the axis.
 - The off hand turning on the grip can wring its wrist about the forearm into a ribbon. Move the wrist's roll about
   the forearm's axis into the forearm's own roll: the elbow does not move and the wrist keeps its world orientation.
@@ -495,6 +551,10 @@ on; nothing waits on the review. A form the author filled is reported as such, n
   [`frames.py`](../examples/monster_author/leoric/review/frames.py)).
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
   speed). Judge them yourself before the final export and record them in the provenance.
+- `python -m assetkit.monster3d review clips --work <run> --unit <unit json> --monster <monster.json> --root <stage
+  overlay> [--clips walk,A1]` writes both per clip into `<run>/review/<n>/`: `<clip>_grid.png` (a row per facing) and
+  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds). Run it after every animation change, before
+  any game run.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 
