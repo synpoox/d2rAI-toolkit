@@ -304,7 +304,13 @@ def cmd_hd(a):
     # state machine: a mode's state plays its clip only (the donor's walk picks between walk and walk2)
     sm_path = out / folder / ("%s_state_machine.json" % name)
     sm = json.loads(sm_path.read_text(encoding="utf-8"))
+    wclass = m.get("legacy", {}).get("wclass", "hth")
     for st in sm["states"]:
+        # the game looks a state up by the monster's weapon class (monstats2 BaseW): a donor bound to another class
+        # (skeleton1: 1hs) leaves the monster with no animation state at all
+        b = st.get("animationBindings") or {}
+        if b and wclass not in b:
+            b[wclass] = next(iter(b.values()))
         for mode, mm in m["modes"].items():
             if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
                 bound = next((h for h, c in host.items() if c == mm["clip"]), mm["clip"])
