@@ -8,7 +8,7 @@ views and was fixed by hand. All of them are one command:
 python -m assetkit.monster3d fidelity <tool> ...
 ```
 
-`calib`, `lumcmp`, `lift` and `headcheck` run in Python; `islands`, `weights`, `grip` and `colbake` run
+`calib`, `lumcmp`, `lift` and `headcheck` run in Python; `islands`, `weights`, `grip`, `gripframes` and `colbake` run
 `assetkit/monster3d/blender/fidelity_bl.py` in Blender (`ASSETKIT_M3D_BLENDER`, or `blender` on PATH) and print one
 `FID <tool> {json}` line. Native references are read from the game through the configured CASC cache (`[game] dir` in
 `assetkit.toml`). None of the tools runs on its own inside `author run`: the agent runs them, reads the numbers, and
@@ -18,7 +18,8 @@ decides.
 |------|------|----------------|
 | After assembly, before rigging the final mesh | `islands` | only with `--save` |
 | When the mesh is skinned, or re-skinned from a posed copy | `weights` | writes `--save` |
-| After `weights`, for a monster holding a rigid weapon | `grip` | no (exit 1 on fail) |
+| After `weights`, for a monster holding a rigid weapon | `grip` | only with `--seat --save` (exit 1 on fail) |
+| After the clips are keyed, for a held weapon | `gripframes` | no (exit 1 on fail) |
 | When a colour map is baked from a PBR high-poly | `colbake` | writes `--out` |
 | After the texture phase (PNG maps) and after `author hd` (.texture) | `calib` | only with `--recal` |
 | After `author hd`, on the stage | `lumcmp`, `headcheck` | no |
@@ -173,19 +174,51 @@ each guard's count; a large bridge count means the cut runs through a real part,
 ## grip: weapon in the closed hand
 
 For a rigid weapon modelled into the mesh (its own material, all on the hand bone): checks at bind pose that the grip
-sits inside the closed hand.
+sits inside the closed hand, and with `--seat` puts it there.
 
 ```
-fidelity grip master.blend --hand R_Wrist --weapon-material sword [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H] [--report grip.json]
+fidelity grip master.blend --hand R_Wrist --weapon-material sword [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H]
+              [--seat [--save out.blend]] [--report grip.json]
 ```
 
 The weapon's long axis comes from its vertices; the grip centre is the axis point nearest the hand's vertices (those
 whose main bone is `--hand`, weapon excluded). Around a grip slab (`--grip-half`, default the hand's median distance
-along the axis) it counts in how many of the 8 45-degree sectors around the axis hand vertices lie (within `--reach`,
-default 4 x the grip radius), and how far the nearest hand vertex is from the grip surface (negative: the fingers
-overlap it). Pass: at least `--min-sectors` (default 7) sectors and a gap at most `--max-gap` (default half the grip
-radius). Exit code 1 on a fail, with the reason. A fail before `weights --wrist` usually means the fist follows the
-forearm; after it, move the weapon so its grip centre is the fist's centre.
+along the axis) it counts the 45-degree sectors around the axis that the hand closes on: a sector counts when its
+nearest hand vertex is within `--reach` of the grip surface (default 1.5 x the grip radius), and how far the nearest
+hand vertex is from the grip surface (negative: the fingers overlap it). Pass: at least `--min-sectors` (default 7)
+sectors and a gap at most `--max-gap` (default half the grip radius). Exit code 1 on a fail, with the reason.
+
+A fail before `weights --wrist` usually means the fist follows the forearm. After it, the grip usually lies beside the
+finger curl: a gauntlet's cuff or knuckles surround the hand's centroid, not the hole the fingers close around (on
+Leoric the hand's centroid was 0.4 from the curl, and a reach of 4 grip radii passed it). `--seat` searches the lines
+along the weapon axis through the hand for the one the hand wraps in the most sectors, with the smallest worst sector
+radius, never cutting into the fingers by more than a quarter of the grip radius. It moves the weapon across its
+axis (not along it) onto that line, reports `seat_offset` and measures again; `--save` writes the result only when that check passes, with the rig's
+pose setting left as it was (`--save` needs `--seat`). Check the
+seat with close-ups from the game facings: the line is the finger curl, not always where you would put the hand.
+
+## gripframes: thumb and off hand in every frame
+
+For a held weapon, after the clips are keyed: every frame of every action (`--actions`, default all; `--step` frames
+apart), measured on the skinned mesh.
+
+```
+fidelity gripframes master.blend --hand R_Wrist --weapon-material sword --thumb x,y,z [--tip x,y,z] [--max-angle 30]
+                    [--off-hand L_Wrist --off-centre x,y,z [--off-tol 0.1]] [--actions a,b] [--step 1] [--report r.json]
+```
+
+- **Thumb:** `--thumb` is the thumb's direction at bind pose (world space). Each frame it is carried by the hand bone and
+  compared with the weapon's axis toward the tip (the weapon's posed vertices fitted rigidly to its bind pose; the tip
+  end is the weapon vertex farthest along the axis, or the end toward `--tip`). Fail when any frame exceeds
+  `--max-angle` (an owner's rule such as "the thumb points toward the blade tip, at most 30 degrees off").
+- **Off hand:** for a two-handed grip, `--off-centre` is the centre of the off hand's closed fist at bind pose (the
+  centre of its finger curl). Each frame it is carried by `--off-hand` and its distance to the weapon axis is measured.
+  Fail above `--off-tol`. An arm IK that cannot reach shows here as the frame where the hand leaves the grip.
+
+The report has the worst frame overall and the worst value per action. Actions need their slot (Blender 4.4+): the
+tool assigns each action's first slot itself. The default list is every action that keys pose bones. Each action is
+measured alone (the rig's NLA strips are muted for the check, not in the file). A modifier before the Armature that
+changes the vertex count (subdivision, mirror) fails the check: apply or disable it first.
 
 ## headcheck: top-down head check
 

@@ -9,8 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import numpy as np
-from PIL import Image
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError as _e:   # assetkit's own dependencies: pip install -r assetkit/requirements.txt
+    raise unittest.SkipTest("assetkit.monster3d fidelity needs numpy and Pillow: %s" % _e)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -179,8 +182,9 @@ def tube(cx, cz, y0, y1, r, n, g, m):
             t = 2 * math.pi * k / n; V.append((cx + r * math.cos(t), y, cz + r * math.sin(t))); G.append(g)
     for k in range(n):
         Fc.append((i0 + k, i0 + (k + 1) % n, i0 + n + (k + 1) % n, i0 + n + k)); M.append(m)
-tube(-1.5, 1.8, -0.5, 0.5, 0.03, 12, {"R_Wrist": 1}, 1)                                   # the sword, rigid on the wrist
-tube(-1.5, 1.8, -0.06, 0.06, 0.04, 16, {"R_ForeArm": 0.6, "R_Wrist": 0.4}, 0)             # the fist around its grip
+sx = -1.38 if kind == "beside" else -1.5                                                  # "beside": grip next to the fist
+tube(sx, 1.8, -0.5, 0.5, 0.03, 12, {"R_Wrist": 1}, 1)                                     # the sword, rigid on the wrist
+tube(-1.5, 1.8, -0.06, 0.06, 0.04, 16, {"R_Wrist": 1} if kind == "beside" else {"R_ForeArm": 0.6, "R_Wrist": 0.4}, 0)  # fist
 quad([(-0.2, 0.3, 1.5), (0.2, 0.3, 1.5), (0.2, 0.3, 0.5), (-0.2, 0.3, 0.5)], [{"chest": 1}] * 2 + [{"root": 1}] * 2)   # trunk
 quad([(-1.3, 0.3, 1.8), (-1.2, 0.3, 1.8), (0.25, 0.3, 0.6), (0.15, 0.3, 0.6)], [{"R_ForeArm": 1}] * 2 + [{"L_Thigh": 1}] * 2)  # bridge
 quad([(-0.6, 0.9, 1.0), (-0.5, 0.9, 1.0), (-0.5, 0.9, 0.9), (-0.6, 0.9, 0.9)], [{"R_UpperArm": 1}] * 4)   # cloth far from the arm
@@ -201,6 +205,12 @@ for i, g in enumerate(G):
 o.parent = rig; o.modifiers.new("Armature", "ARMATURE").object = rig
 if kind == "posed":   # the mesh authored in a pose: the whole rig lifted by 1
     rig.pose.bones["root"].matrix = Matrix.Translation((0, 0, 1)) @ arm.bones["root"].matrix_local
+if kind == "rest":    # one action: the arm swings the sword 40 degrees about the shoulder; the thigh stays
+    pb = rig.pose.bones["R_UpperArm"]; pb.rotation_mode = "XYZ"
+    act = bpy.data.actions.new("swing"); act.use_fake_user = True; rig.animation_data_create(); rig.animation_data.action = act
+    for f, a in ((0, 0.0), (10, 0.7)):
+        pb.rotation_euler = (0, 0, a); pb.keyframe_insert("rotation_euler", frame=f)
+    rig.animation_data.action = None
 bpy.ops.wm.save_as_mainfile(filepath=out)
 '''
 
@@ -218,7 +228,7 @@ class BlenderTools(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(); cls.d = Path(cls.tmp.name)
         (cls.d / "setup.py").write_text(SETUP); (cls.d / "dump.py").write_text(DUMP)
-        for k in ("rest", "posed", "colbake"):
+        for k in ("rest", "posed", "colbake", "beside"):
             cls.bl(None, cls.d / "setup.py", str(cls.d / (k + ".blend")), k)
 
     @classmethod
@@ -307,6 +317,37 @@ class BlenderTools(unittest.TestCase):
         self.assertTrue(all(x == {"R_Wrist": 1.0} for x in g[:24]))
         trunk = g[24 + 32: 24 + 32 + 4]
         self.assertTrue(all("chest" in x and "root" in x and 0.2 < x["chest"] < 0.8 for x in trunk), trunk)
+
+    def test_grip_seat(self):
+        # the grip beside the fist fails, and --seat moves it into the fist
+        rc, rep = self.fid(self.d / "beside.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")
+        self.assertEqual((rc, rep["pass"]), (1, False))
+        self.assertLess(rep["sectors_45deg"], 7)
+        rc, rep = self.fid(self.d / "beside.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword",
+                           "--seat", "--save", self.d / "seated.blend")
+        self.assertEqual((rc, rep["pass"], rep["sectors_45deg"]), (0, True, 8))
+        self.assertTrue(np.allclose(rep["seat_offset"], [-0.12, 0, 0], atol=0.01), rep["seat_offset"])
+        rc, rep = self.fid(self.d / "seated.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")
+        self.assertEqual((rc, rep["pass"]), (0, True))
+        (self.d / "pp.py").write_text("import bpy; print('PP', bpy.data.objects['rig'].data.pose_position)")
+        self.assertIn("PP POSE", self.bl(self.d / "seated.blend", self.d / "pp.py").stdout)   # the rig still plays its clips
+
+    def test_gripframes(self):
+        base = ["gripframes", "--hand", "R_Wrist", "--weapon-material", "sword", "--tip", "-1.5,0.5,1.8"]
+        rc, rep = self.fid(self.d / "rest.blend", *base, "--thumb", "0,1,0")            # thumb along the blade
+        self.assertEqual((rc, rep["pass"]), (0, True))
+        self.assertLess(rep["thumb_worst_deg"], 1.0)
+        rc, rep = self.fid(self.d / "rest.blend", *base, "--thumb", "0,0,1")            # thumb across it
+        self.assertEqual((rc, rep["pass"]), (1, False))
+        self.assertAlmostEqual(rep["thumb_worst_deg"], 90, delta=1)
+        # an off hand that stays put while the sword swings leaves the grip
+        rc, rep = self.fid(self.d / "rest.blend", *base, "--thumb", "0,1,0", "--off-hand", "L_Thigh",
+                           "--off-centre", "-1.5,0,1.8", "--off-tol", "0.05")
+        self.assertEqual((rc, rep["pass"]), (1, False))
+        self.assertLess(rep["actions"]["swing"]["off_hand_max"] - rep["off_worst"], 1e-6)
+        self.assertGreater(rep["off_worst"], 0.2)
+        rc, rep = self.fid(self.d / "rest.blend", *base, "--thumb", "0,1,0", "--actions", "nope")
+        self.assertEqual((rc, rep["pass"], rep["why"]), (1, False, "no action nope"))
 
     def test_colbake_keeps_metal_colour(self):
         rc, rep = self.fid(self.d / "colbake.blend", "colbake", "--high", "hi", "--out", self.d / "cb", "--size", "64")
