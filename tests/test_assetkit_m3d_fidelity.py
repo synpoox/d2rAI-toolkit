@@ -271,6 +271,22 @@ class BlenderTools(unittest.TestCase):
         self.assertEqual({k: rep2[k] for k in wrep if k != "saved"}, {k: wrep[k] for k in wrep if k != "saved"})
         self.assertTrue(np.allclose(self.dump(self.d / "wp.blend")["verts"], w["verts"], atol=1e-4))
 
+    def test_weights_envelope_and_smooth(self):
+        # envelope: the sliver's two top corners lie on the forearm (0.05 off it) and move rigidly with it alone
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--envelope", "R_UpperArm,R_ForeArm", "--envelope-radius", "0.08",
+                           "--save", self.d / "env.blend")
+        self.assertEqual((rc, rep["envelope"]), (0, 2))
+        g = self.dump(self.d / "env.blend")["groups"]
+        self.assertEqual(g[68:70], [{"R_ForeArm": 1.0}] * 2)
+        self.assertTrue(all("L_Thigh" in x for x in g[70:72]))                     # the sliver's lower corners are off it
+        # smoothing: the trunk's chest and root corners share weights; the sword (mainly on the --rigid wrist) keeps its own
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--smooth", "5", "--rigid", "R_Wrist", "--save", self.d / "sm.blend")
+        self.assertEqual((rc, rep["smoothed"]), (0, 76 - 24))
+        g = self.dump(self.d / "sm.blend")["groups"]
+        self.assertTrue(all(x == {"R_Wrist": 1.0} for x in g[:24]))
+        trunk = g[24 + 32: 24 + 32 + 4]
+        self.assertTrue(all("chest" in x and "root" in x and 0.2 < x["chest"] < 0.8 for x in trunk), trunk)
+
     def test_colbake_keeps_metal_colour(self):
         rc, rep = self.fid(self.d / "colbake.blend", "colbake", "--high", "hi", "--out", self.d / "cb", "--size", "64")
         px = np.asarray(Image.open(self.d / "cb" / "albedo.png").convert("RGB"))[16:48, 16:48]
