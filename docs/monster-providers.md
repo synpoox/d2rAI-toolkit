@@ -12,7 +12,7 @@ from `meshmath.gate` on the raw mesh, silhouette overlap from `qa.iou` against t
 
 | Step | Default | Alternatives |
 |---|---|---|
-| image-to-3D (`mesh`) | `triposg` | `trellis2` (sharper, slower, heavier), `hunyuan3d` (optional, region-restricted licence) |
+| image-to-3D (`mesh`) | `triposg` | `trellis2` (sharper, slower, heavier), `hunyuan3d` and `hunyuan21` (optional, region-restricted licence) |
 | concept images (`image`) | `codex` (a separate Codex worker, ChatGPT login) | `diffusers` (local FLUX.2 klein 4B), `files` (images you supply) |
 
 ## Image-to-3D

@@ -134,6 +134,20 @@ class AuthorTest(unittest.TestCase):
                 self.assertTrue(np.allclose(np.linalg.svd(K1, compute_uv=False),
                                             np.linalg.svd(K0 @ np.linalg.inv(P), compute_uv=False), atol=1e-4))
 
+    def test_split_sets_gives_each_material_its_triangles_and_textures(self):
+        O = lambda **f: dm.Obj(None, f)  # noqa: E731
+        maps = [O(Usage="AlbedoTexture", Map=O(Texture=O(FromFileName="donor_alb"))), O(Usage="ThresholdTexture", Map=O())]
+        me = O(PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=5)]),
+               MaterialBindings=[O(Material=O(Name="body", Maps=maps))])
+        author.split_sets(me, np.array([0, 0, 0, 1, 2]), 3, "hd/x", "boss")
+        self.assertEqual([(g["MaterialIndex"], g["TriFirst"], g["TriCount"]) for g in me["PrimaryTopology"]["Groups"]],
+                         [(0, 0, 3), (1, 3, 1), (2, 4, 1)])
+        alb = [b["Material"]["Maps"][0]["Map"]["Texture"]["FromFileName"] for b in me["MaterialBindings"]]
+        self.assertEqual(alb, ["data/hd/x/boss_alb.texture", "data/hd/x/boss_s1_alb.texture", "data/hd/x/boss_s2_alb.texture"])
+        self.assertEqual(maps[0]["Map"]["Texture"]["FromFileName"], "donor_alb")       # copies, the donor's stays
+        with self.assertRaises(SystemExit):
+            author.split_sets(me, np.array([1, 0, 0, 1, 2]), 3, "hd/x", "boss")
+
     def test_quantise_cuts_alpha_and_keeps_shared_indices(self):
         pal = np.zeros((256, 3), np.uint8)
         pal[1:225] = np.linspace(0, 255, 224)[:, None].astype(np.uint8)

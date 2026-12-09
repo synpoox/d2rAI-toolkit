@@ -9,8 +9,9 @@ The master holds:
   parent; its bind (the D2R bone matrix) is stored as an offset from the Blender bone ("d2r_offset"), so bones may point
   at their children for animating and may even be moved in edit mode (the export writes the moved bind).
 - mesh objects in collections "LOD0".."LOD4" (LOD0 required; a missing lower LOD is made from LOD0 with Decimate), each
-  skinned by vertex groups named after bones (top 4 kept), one material whose node tree has image textures on Base Color,
-  (optional) Normal Map and Roughness;
+  skinned by vertex groups named after bones (top 4 kept), with materials whose node trees have image textures on Base
+  Color, (optional) Normal Map and Roughness. Each material is a texture set of its own (its own albedo, normal and ORM
+  maps; one triangle range of the mesh), as D2R's own monsters split body, armour and weapon;
 - one action per D2R clip, named like the donor's clip (neutral, walk, attack1, skill1, gethit, death, dead, ...); the
   action's frame range is the clip, stretched to the mode's length (modes.json), so the HD clip and the classic frames
   come from the same motion;
@@ -129,9 +130,10 @@ def lod_meshes(k):
 
 
 def mesh_arrays(objs, ob, names, decimate=1.0):
-    """One skinned mesh from objs, in D2R bind space, split at UV and normal seams."""
+    """One skinned mesh from objs, in D2R bind space, split at UV and normal seams; the last array is each triangle's
+    material name ("" where its slot is empty)."""
     dg = bpy.context.evaluated_depsgraph_get()
-    pos, nrm, uv, tris, bi, bw = [], [], [], [], [], []
+    pos, nrm, uv, tris, bi, bw, mat = [], [], [], [], [], [], []
     base = 0
     index = {n: i for i, n in enumerate(names)}
     to_arm = ob.matrix_world.inverted()
@@ -167,6 +169,10 @@ def mesh_arrays(objs, ob, names, decimate=1.0):
         me.calc_loop_triangles()
         lt = np.zeros(len(me.loop_triangles) * 3, int)
         me.loop_triangles.foreach_get("loops", lt)
+        mi = np.zeros(len(me.loop_triangles), int)
+        me.loop_triangles.foreach_get("material_index", mi)
+        slots = [s.material.name if s.material else "" for s in o.material_slots] or [""]
+        mat.append(np.array(slots, dtype=object)[np.minimum(mi, len(slots) - 1)])
         # weights per vertex: the original object's vertex group names -> bone indices
         gname = {g.index: g.name for g in o.vertex_groups}
         W4 = np.zeros((nv, 4))
@@ -195,17 +201,19 @@ def mesh_arrays(objs, ob, names, decimate=1.0):
         ev.to_mesh_clear()
         for m in mods:
             o.modifiers.remove(m)
-    return (np.vstack(pos), np.vstack(nrm), np.vstack(uv), np.vstack(tris), np.vstack(bi), np.vstack(bw))
+    return (np.vstack(pos), np.vstack(nrm), np.vstack(uv), np.vstack(tris), np.vstack(bi), np.vstack(bw),
+            np.concatenate(mat).astype(str))
 
 
-def save_maps(objs, out):
+def save_maps(objs, out, material=None, prefix=""):
     """The images on the first material's Base Color, Normal Map, Roughness and Metallic inputs, and its image node named "orm"
-    (R occlusion, G roughness, B metal; texproj's apply writes it), as PNG."""
+    (R occlusion, G roughness, B metal; texproj's apply writes it), as PNG named <prefix><kind>.png. With `material`, only
+    that material's images."""
     found = {}
     for o in objs:
         for slot in o.material_slots:
             mt = slot.material
-            if not (mt and mt.use_nodes):
+            if not (mt and mt.use_nodes) or (material is not None and mt.name != material):
                 continue
             bsdf = next((n for n in mt.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
             if bsdf is None:
@@ -219,7 +227,7 @@ def save_maps(objs, out):
                     n = n.inputs["Color"].links[0].from_node
                 if n.type == "TEX_IMAGE" and n.image and kind not in found:
                     img = n.image
-                    path = Path(out) / (kind + ".png")
+                    path = Path(out) / (prefix + kind + ".png")
                     src = Path(bpy.path.abspath(img.filepath)) if img.filepath else None
                     if src and src.is_file():
                         path.write_bytes(src.read_bytes())
@@ -230,10 +238,10 @@ def save_maps(objs, out):
             if on is not None and on.type == "TEX_IMAGE" and on.image and "orm" not in found:
                 src = Path(bpy.path.abspath(on.image.filepath))
                 if src.is_file():
-                    (Path(out) / "orm.png").write_bytes(src.read_bytes())
+                    (Path(out) / (prefix + "orm.png")).write_bytes(src.read_bytes())
                 else:
-                    on.image.save_render(str(Path(out) / "orm.png"))
-                found["orm"] = "orm.png"
+                    on.image.save_render(str(Path(out) / (prefix + "orm.png")))
+                found["orm"] = prefix + "orm.png"
     return found
 
 
@@ -265,17 +273,28 @@ def cmd_export(a):
     if not lod0:
         raise SystemExit("collection LOD0 holds no mesh")
     report = {"bones": len(names), "scale": float(ob.get("d2r_scale", 1.0)), "lods": [], "clips": {}}
+    materials = None
     for k in range(5):
         objs = lod_meshes(k) or lod0
         ratio = 1.0 if lod_meshes(k) else LOD_RATIOS[k]
-        P, N, U, T, I, Wt = mesh_arrays(objs, ob, names, ratio)
+        P, N, U, T, I, Wt, M = mesh_arrays(objs, ob, names, ratio)
+        if materials is None:       # LOD0's materials in order of first use: texture set i is material i
+            materials = list(dict.fromkeys(M.tolist()))
+        if set(M.tolist()) - set(materials):
+            raise SystemExit("lod %d uses materials LOD0 does not: %s" % (k, sorted(set(M.tolist()) - set(materials))))
+        mi = np.array([materials.index(x) for x in M.tolist()], int)
+        order = np.argsort(mi, kind="stable")       # one triangle range per material
+        T, mi = T[order], mi[order]
         used = sorted(set(I[Wt > 0].ravel().tolist()))
-        np.savez(out / ("lod%d.npz" % k), pos=P, nrm=N, uv=U, tris=T, bone_idx=I, weights=Wt, bones=np.array(names))
+        np.savez(out / ("lod%d.npz" % k), pos=P, nrm=N, uv=U, tris=T, bone_idx=I, weights=Wt, bones=np.array(names),
+                 mat=mi, materials=np.array(materials))
         report["lods"].append({"lod": k, "vertices": len(P), "triangles": len(T), "bones_used": len(used),
                                "decimate": ratio, "bounds": [P.min(0).tolist(), P.max(0).tolist()]})
         print("lod %d: %d vertices, %d triangles" % (k, len(P), len(T)), flush=True)
     ob.data.pose_position = "POSE"
     report["maps"] = save_maps(lod0, out)
+    if len(materials) > 1:      # several texture sets: each material's own maps, set<i>_<kind>.png
+        report["sets"] = [{"material": mt, "maps": save_maps(lod0, out, mt, "set%d_" % i)} for i, mt in enumerate(materials)]
     for act in bpy.data.actions:
         f0, f1 = action_sampler(ob, act)
         n = max(2, int(round((f1 - f0) / bpy.context.scene.render.fps * SAMPLE_HZ)) + 1)
