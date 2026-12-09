@@ -6,7 +6,7 @@ The worker is told to copy the image to the exact output path; the adapter check
 `<out>.json` (thread id, prompt, refs, sha256) as provenance.
 
 Preflight, all required: `codex` on PATH, `codex login status` says ChatGPT, `codex features list` has image_generation
-true. A failed preflight or a run that returns no image raises CodexBlocker: a blocker for the owner, never a silent
+true. A failed preflight or a run that returns no image raises CodexBlocker: the agent fixes the cause or picks another adapter explicitly, never a silent
 switch to another provider (pick `files` or a local adapter explicitly in `[monster3d.gen] image`).
 The prompt goes in on stdin (`-`), so a Windows .cmd shim never sees it on a command line. Stale output is deleted
 first and the new file must be newer than the start. Size rule: the decoded shorter side must be at least half the
@@ -27,7 +27,8 @@ from pathlib import Path
 
 
 class CodexBlocker(RuntimeError):
-    """Codex image generation is not available or returned no image: report to the owner."""
+    """Codex image generation is not available or returned no image: fix the cause, or set another adapter in
+    [monster3d.gen] image and record why (docs/monster-providers.md)."""
 
 
 def _run(args, **kw):

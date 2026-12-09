@@ -73,7 +73,7 @@ The same two prompts, 1024 x 1024: a front view from text, then a strict side pr
 Codex is the default: it keeps a character consistent across views and carries more detail. The Codex adapter is a hard
 rule, not a fallback chain: if Codex is not on PATH, not logged in with ChatGPT, or does not return an image, the adapter
 stops with the reason and never switches provider on its own. The agent fixes the cause, or sets `diffusers` or `files`
-explicitly in config and records the switch and its reason in the image's provenance
+explicitly in config and writes the switch and its reason to the image's `<out.png>.json`
 ([the run](monster-authoring.md#authoring-from-a-brief)); it is not an owner stop.
 
 ## Install

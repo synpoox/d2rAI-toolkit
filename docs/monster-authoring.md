@@ -271,13 +271,13 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    hold, one line per mode on how it moves, and the donor clips to start from.
 2. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
-   `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
-   `<out.png>.json` provenance. `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
+   `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`; the codex adapter writes
+   `<out.png>.json` provenance (the others write only the image). `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
    with OpenAI image generation), `files` (owner-supplied pictures) or `diffusers` (a local FLUX.2). `gen doctor` lists which
    adapters are usable on this machine (interpreter, repository and weights present). A Codex blocker (no `codex`, no
    ChatGPT login, `image_generation` off, no image) is never a silent switch: the agent retries or fixes the cause;
-   to use another adapter it sets `[monster3d.gen] image` explicitly and records the change and its reason in the
-   image's provenance.
+   to use another adapter it sets `[monster3d.gen] image` explicitly and writes the image's
+   `<out.png>.json` itself: `{"adapter": ..., "reason": ...}`.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner
    stop ([owner stop](#owner-stop)), so the set covers everything the owner will judge later: the design, the hold,
    the motion and how it reads at game size ([the concept set](#the-concept-set)). `author approve` hashes every file
