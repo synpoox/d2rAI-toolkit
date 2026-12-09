@@ -84,7 +84,7 @@ The ones tests use. All 157, one grep away: [cheat-commands-all.md](cheat-comman
 | `durability` | `<amount>` | Sets carried inventory-grid item durability, clamped by max durability. |
 | `quantity` | `<amount>` | Sets carried stack quantity, clamped by max stack size, and sends an update. |
 | `invincible` | `<0\|1>` | Sets the raw player no-damage/invincibility helper. |
-| `mongod` | `<0\|1>` | Sets the monster receive-no-damage flag. Observed on 95032: with `mongod 1` a monster still took damage from a player hit (combat log `hp` fell), so it is not a damage block there; whether it affects hit recovery is unverified (#493). |
+| `mongod` | `<0\|1>` | Sets the monster receive-no-damage flag. Observed on 95032: with `mongod 1` a monster still took damage from a player hit (combat log `hp` fell), so it is not a damage block there; whether it affects hit recovery is unverified (#493). Also observed on 95032 (a modded map-boss check, 2026-12): `mongod 1` killed every spawned monster at once, so a monster check runs with `mongod 0` and `god 1` on the player. |
 | `monfreeze` | `<0\|1>` | Sets the monster freeze flag. |
 | `goto` | `<level>[,<x>[,<y>]]` | Warps to a level by name/id, optionally resolving the room from x/y. |
 | `spawn` | `<code>[,<option>...]` | Spawns items by Inventory.txt code; supports num, qty, lvl, nid, typ, pre/suf, seeds, inv, and spc. |

@@ -20,6 +20,7 @@ Superuniques normally spawn once per game. Upstream traced an exception when the
 | PantherJavelin | aip3 is compared against squared distance. The PantherWoman comparison is in subtiles. | Static classic comparison |
 | CatapultSpotter and FetishShaman | The compendium and classic traces disagree on spotter search direction and the shaman's last movement step, respectively. | Open in 93847 |
 | Arrow traps | The per-routine research says aip4 is stored but unread. The companion monster notes describe a second delay. | Open |
+| Casting monsters (custom map-boss AI) | A cast reads the skill slot's `SkNmode`; an empty slot (skill, mode and level cleared) reads mode 0, which is DT (death), so a boss that casts an empty slot dies the moment it spawns. Skip empty slots in the cast. | Observed 95032, a mod's map-boss AI after its summon skill was cleared |
 
 ## Act bosses and corpse use
 

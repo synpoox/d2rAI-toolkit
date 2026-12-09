@@ -2,7 +2,7 @@
 
 run(w) renders, into <work>/qa/<round>/:  look.png (concept | render per view), anim.png (each mode over its clip),
 hdleg.png (`author sheet`), result.json (numbers + failures) and, when the numeric pre-check passed, judge.json.
-Numeric pre-check (no model): silhouette overlap (texproj.overlap, strict IoU reported too) per concept view, speckle and island counts, colour difference (texproj.colour_match)
+Numeric pre-check (no model): silhouette overlap per concept view (texproj.overlap, strict IoU too; advice, never a failure), speckle and island counts, colour difference (texproj.colour_match)
 to the concept, HD vs Legacy silhouette match. A failure there never reaches the judge; it names the phase that owns it.
 
 Vision judge = a contract: judge.json holds the sheet paths and a fixed rubric with `score` null. The running agent
@@ -194,7 +194,7 @@ def sheets(r: Path, spec: dict, concept: dict, picked: dict) -> None:
 
 def measure(w, r: Path, spec: dict) -> dict:
     """The numeric pre-check. Failures are {owner, msg}."""
-    c, concept, bad, num, picked = cfg(w), concept_masks(w), [], {}, {}
+    c, concept, bad, num, picked, advice = cfg(w), concept_masks(w), [], {}, {}, []
     for v, keys in c["views"].items():
         if v not in concept:
             continue
@@ -213,8 +213,9 @@ def measure(w, r: Path, spec: dict) -> dict:
         num["overlap_" + v], num["iou_" + v] = round(best, 3), round(strict, 3)
         num["colour_" + v] = round(colour_delta(Image.open(picked[v]), m, *concept[v]), 3)
         num["speckles_" + v], num["islands_" + v] = speckle_islands(m, c["speckle_frac"])
+        if best < c["overlap_min"]:     # advice only: a weapon or loose cloth lowers it on a good model; the artist judges
+            advice.append("silhouette overlap %s %.2f < %.2f (IoU %.2f)" % (v, best, c["overlap_min"], strict))
         for ok, owner, msg in (
-                (best >= c["overlap_min"], "image3d", "silhouette overlap %s %.2f < %.2f (IoU %.2f)" % (v, best, c["overlap_min"], strict)),
                 (not num["colour_" + v] > c["colour_max"], "texture", "colour difference %s %.1f > %.1f" % (v, num["colour_" + v], c["colour_max"])),
                 (num["speckles_" + v] <= c["speckle_max"], "texture", "%d speckles, %s view" % (num["speckles_" + v], v)),
                 (num["islands_" + v] <= c["islands_max"], "refine", "%d floating islands, %s view" % (num["islands_" + v], v))):
@@ -225,7 +226,9 @@ def measure(w, r: Path, spec: dict) -> dict:
     if num["hdleg_mean"] < c["hdleg_min"]:
         bad.append({"owner": "export", "msg": "HD vs Legacy silhouette match %.2f < %.2f" % (num["hdleg_mean"], c["hdleg_min"])})
     sheets(r, spec, concept, picked)
-    return {"numbers": num, "failures": bad}
+    for m in advice:
+        print("qa advice: " + m)
+    return {"numbers": num, "failures": bad, "advice": advice}
 
 
 SHEETS = ("look", "anim", "hdleg")
@@ -235,22 +238,42 @@ def _sheet_hashes(r: Path) -> dict:
     return {n: hashlib.sha256((r / (n + ".png")).read_bytes()).hexdigest() for n in SHEETS}
 
 
+def _judge_form(r: Path) -> None:
+    (r / "judge.json").write_text(json.dumps({
+        "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)",
+        "sheets": {n: (r / (n + ".png")).relative_to(r.parent.parent).as_posix() for n in SHEETS},
+        "sha256": _sheet_hashes(r),           # the sheets these scores are for; the rubric items and `min` come from qa.py / config
+        "rubric": {k: {"question": q, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
+
+
+def migrate(r: Path, res: dict) -> dict:
+    """A round saved when low silhouette overlap still failed it: that failure becomes advice, and a round left with
+    no failure gets its judge form (judge scores already given are kept)."""
+    moved = [x for x in res["failures"] if x.get("msg", "").startswith("silhouette overlap")]
+    if not moved:
+        return res
+    res = {**res, "failures": [x for x in res["failures"] if x not in moved],
+           "advice": res.get("advice", []) + [x["msg"] for x in moved]}
+    (r / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    if not res["failures"] and not (r / "judge.json").exists():
+        _judge_form(r)
+    return res
+
+
 def run(w) -> list:
     old = rounds(w)
     key = inputs_sha(w)
-    if old and json.loads((old[-1] / "result.json").read_text())["inputs_sha"] == key:
+    last = json.loads((old[-1] / "result.json").read_text()) if old else None
+    if last and last["inputs_sha"] == key:
         r = old[-1]                                   # same inputs: keep the round (and the scores the agent gave it)
+        migrate(r, last)
     else:
         r = w.dir / "qa" / str(int(old[-1].name) + 1 if old else 1)
         r.mkdir(parents=True)
         res = measure(w, r, render_all(w, r))
         (r / "result.json").write_text(json.dumps({**res, "inputs_sha": key}, indent=1), encoding="utf-8")
         if not res["failures"]:
-            (r / "judge.json").write_text(json.dumps({
-                "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)",
-                "sheets": {n: (r / (n + ".png")).relative_to(w.dir).as_posix() for n in SHEETS},
-                "sha256": _sheet_hashes(r),           # the sheets these scores are for; the rubric items and `min` come from qa.py / config
-                "rubric": {k: {"question": q, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
+            _judge_form(r)
     return [p.relative_to(w.dir).as_posix() for p in sorted(r.rglob("*.png")) + [r / "result.json"]]
 
 

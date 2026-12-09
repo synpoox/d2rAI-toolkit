@@ -9,8 +9,8 @@ line, and so does a tool that fails inside a phase (STOP <phase>: ...): fix it a
 is `run(w)` (build the outputs under w.dir, return their paths relative to it), optionally `gate(w)` (None = pass, else a
 report string), and `inputs(w)`, the files it reads; refine.py and phases.py hold them.
 
-<work dir>/author.json (optional): {"max_rounds": 3, "project": "<mod project folder>"}.
-<work dir>/brief.md: lines `key: value` (name, donor, size, project, optional unit and body_material).
+<work dir>/author.json (optional): {"max_rounds": 0, "project": "<mod project folder>"}.
+<work dir>/brief.md: lines `key: value` (name, donor, size, project, optional unit, body_material and holds).
 The concept sheets are <work dir>/concept/*; the owner's approval is <work dir>/concept.approved, holding the sha256 of
 those sheets. Every phase after `concept` refuses without a matching marker; a changed sheet invalidates it.
 """
@@ -79,9 +79,16 @@ ALIAS_MODES = ("KB", "SQ", "RN")      # no COF of their own: the aliases above f
 LEGACY = {"comp": "tr", "style": "lit", "dirs": 8}   # pipeline choices; canvas, anchor, palette only from the brief
 
 
-def read_brief(path: Path) -> dict:
+def brief_keys(path: Path) -> dict:
+    """The brief's `key: value` lines (keys lower-case); {} without a brief."""
+    if not Path(path).is_file():
+        return {}
     text = Path(path).read_text(encoding="utf-8-sig")       # a byte-order mark (Notepad) is not part of `name`
-    b = {m[1].lower(): m[2] for m in re.finditer(r"^[ \t]*[-*]?[ \t]*(\w+):[ \t]*(.+?)[ \t]*$", text, re.M)}
+    return {m[1].lower(): m[2] for m in re.finditer(r"^[ \t]*[-*]?[ \t]*(\w+):[ \t]*(.+?)[ \t]*$", text, re.M)}
+
+
+def read_brief(path: Path) -> dict:
+    b = brief_keys(path)
     for k in ("name", "donor", "size", "project"):
         if k not in b:
             raise SystemExit("spec: brief has no `%s:` line" % k)
@@ -291,7 +298,7 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
     if _fresh(w, p, ph):
         print("%s: skipped (inputs and outputs unchanged)" % p.name)
         return None
-    max_rounds, rounds, own = int(w.cfg.get("max_rounds", 3)), 0, None
+    max_rounds, rounds, own = int(w.cfg.get("max_rounds", 0)), 0, None   # a reroll is the artist's call, never the default
     names = list(by_name)
     while True:
         if rounds and own:                  # the owner and every phase after it, so p sees new inputs
@@ -355,10 +362,30 @@ def run(work: Path, start: str | None = None, only: str | None = None) -> int:
     return 0
 
 
+HOLDS_NOTHING = ("nothing", "none", "no")
+
+
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def missing_sheets(w: Work) -> list:
+    """Concept sheets the approval must cover that the folder lacks: `hold*` (the rest pose with the weapon held as in
+    game) unless the brief says `holds: nothing`, and `readability*` (the front view at game height on a dark ground
+    next to a native monster of the same family)."""
+    names = [p.name.lower() for p in w.sheets() if p.suffix.lower() in IMAGE_EXT]   # not the .png.json provenance
+    holds = brief_keys(w.dir / "brief.md").get("holds", "").strip().lower()
+    need = ([] if holds in HOLDS_NOTHING else ["hold"]) + ["readability"]
+    return [n for n in need if not any(x.startswith(n) for x in names)]
+
+
 def approve(work: Path) -> None:
     w = Work(Path(work))
     if not w.sheets():
         raise SystemExit("approve: no concept sheets in %s" % (w.dir / "concept"))
+    if miss := missing_sheets(w):
+        raise SystemExit("approve: %s has no %s sheet: the approval must cover them (docs/monster-authoring.md, "
+                         "the concept set); a monster that holds nothing says `holds: nothing` in brief.md"
+                         % (w.dir / "concept", " or ".join(miss)))
     (w.dir / MARKER).write_text(w.concept_hash() + "\n", encoding="utf-8")
     print("approved %d sheet(s): %s" % (len(w.sheets()), w.concept_hash()[:12]))
 

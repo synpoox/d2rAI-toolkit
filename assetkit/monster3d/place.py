@@ -4,6 +4,7 @@ hand step (numpy; Pillow and scipy only to read a reference image, see ref_mask)
   View.from_mask(mask, height, centre)       calibrate a reference view from its silhouette and the body height
   side_sign(view, body_v)                    which way the side view looks (image right = +y or -y), by silhouette overlap
   place_part(pv, crop, origin, side, front)  -> (placed verts, report): orientation, fit box, width, per-axis stretch
+  icp(src, dst)                              -> (s, R, t, report): rigid ICP seating of a part on a body region (`fidelity place`)
 
 Blender axes (meshmath): z up, the monster faces -y, feet at z = 0, +x is the viewer's right in the front view. Nothing is a
 pixel constant: a view's scale and feet row come from its silhouette (the body is `height` tall, feet at the silhouette's bottom),
@@ -209,3 +210,57 @@ def place_part(pv, crop, origin, side, front=None, front_mask=None, at_x=None):
     rep = dict(turn=int(k) * 90, iou=iou, ok=bool(iou >= MIN_IOU), scale_y=sc[1], scale_z=sc[2], scale_x=sc[0],
                stretch=max(sc) / min(sc), box_px=[int(c0), int(r0), int(c1), int(r1)])
     return out, rep
+
+
+# ---- ICP seating (`fidelity place`) -------------------------------------------------------------------------------
+
+def umeyama(A: np.ndarray, B: np.ndarray, scale: bool = True):
+    """s, R, t with s R A + t ~ B (least squares, a proper rotation)."""
+    ma, mb = A.mean(0), B.mean(0); a, b = A - ma, B - mb
+    U, S, Vt = np.linalg.svd(b.T @ a / len(A))
+    D = np.eye(3); D[2, 2] = np.sign(np.linalg.det(U @ Vt))
+    R = U @ D @ Vt
+    s = float((S * np.diag(D)).sum() / ((a ** 2).sum() / len(A))) if scale else 1.0
+    return s, R, mb - s * R @ ma
+
+
+def icp(src: np.ndarray, dst: np.ndarray, iters: int = 60, scale: bool = True, init=None, sample: int = 40000, trim: float = 90):
+    """Rigid (plus uniform scale) ICP of the part's vertices `src` onto the body region `dst`, matching both ways and
+    dropping the worst (100 - trim)% of pairs each round. init (s, R, t) or None: centroids and bounding-box diagonals.
+    Returns (s, R, t, report); the report's median and p90 residuals are in the body's units. It decides nothing."""
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(0)
+    S = src[rng.choice(len(src), min(sample, len(src)), replace=False)]
+    D = dst[rng.choice(len(dst), min(sample, len(dst)), replace=False)]
+    if init is None:
+        s = float(np.linalg.norm(np.ptp(D, 0)) / np.linalg.norm(np.ptp(S, 0))) if scale else 1.0
+        R = np.eye(3); t = D.mean(0) - s * S.mean(0)
+    else:
+        s, R, t = float(init[0]), np.asarray(init[1], float), np.asarray(init[2], float)
+    kd = cKDTree(D)
+    for _ in range(iters):
+        X = s * S @ R.T + t
+        d, j = kd.query(X); d2, k = cKDTree(X).query(D)
+        a, b = d <= np.percentile(d, trim), d2 <= np.percentile(d2, trim)
+        s, R, t = umeyama(np.vstack([S[a], S[k[b]]]), np.vstack([D[j[a]], D[b]]), scale)
+    d, _ = kd.query(s * S @ R.T + t)
+    return s, R, t, {"scale": round(s, 5), "median": round(float(np.median(d)), 5), "p90": round(float(np.percentile(d, 90)), 5),
+                     "part_verts": int(len(src)), "body_verts": int(len(dst))}
+
+
+def load_vertices(path) -> np.ndarray:
+    """A mesh's vertices: an .npz with v, verts, vertices or co, else any mesh trimesh reads (glb, obj, ply)."""
+    from pathlib import Path
+    p = Path(path)
+    if p.suffix == ".npz":
+        with np.load(p) as z:
+            key = next((k for k in ("v", "verts", "vertices", "co") if k in z), None)
+            if key is None:
+                raise SystemExit("place: %s has none of v, verts, vertices, co" % p)
+            return np.asarray(z[key], float).reshape(-1, 3)
+    try:
+        import trimesh
+    except ImportError:
+        raise SystemExit("place: %s needs trimesh (or give an .npz with v)" % p)
+    m = trimesh.load(p, force="mesh")
+    return np.asarray(m.vertices, float)

@@ -80,6 +80,8 @@ class Runs(unittest.TestCase):
         self.w = Path(self.t.name)
         (self.w / "concept").mkdir()
         (self.w / "concept" / "front.png").write_bytes(b"sheet")
+        for n in ("hold.png", "readability.png"):            # the approval covers hold and readability (#562)
+            (self.w / "concept" / n).write_bytes(n.encode())
         run.approve(self.w)
         self.saved = run.PHASES[:]
         by = {p.name: p for p in run.PHASES}
@@ -104,6 +106,7 @@ class Runs(unittest.TestCase):
         def gate(w):
             bad, fails[0] = fails[0], False
             return "mesh too big" if bad else None
+        (self.w / "author.json").write_text('{"max_rounds": 3}')   # rerolls only when the artist asks
         run.PHASES.append(run.Phase("refine", lambda w: [], lambda w: [], gate, "image3d"))
         with mock.patch.object(gen, "generate_mesh", self.fake_mesh):
             self.assertEqual(run.run(self.w), 0)
@@ -117,6 +120,7 @@ class Runs(unittest.TestCase):
                 bad, fails[n] = fails[n], False
                 return "bad" if bad else None
             return g
+        (self.w / "author.json").write_text('{"max_rounds": 3}')   # rerolls only when the artist asks
         run.PHASES += [run.Phase("refine", lambda w: [], lambda w: [], gate("refine"), "image3d"),
                        run.Phase("later", lambda w: [], lambda w: [], gate("later"), "image3d")]
         with mock.patch.object(gen, "generate_mesh", self.fake_mesh):

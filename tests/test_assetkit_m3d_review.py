@@ -1,0 +1,179 @@
+"""assetkit.monster3d.review: rounds, clip timing, look/clips sheets (renderer replaced), stages sheet, stretch heat."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError as _e:
+    raise unittest.SkipTest("assetkit.monster3d.review needs numpy and Pillow: %s" % _e)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from assetkit.monster3d import review  # noqa: E402
+
+
+def fake_render(calls):
+    """Stands in for run_all: writes what assetkit.view render would, a figure that moves with --time."""
+    def run(cmds):
+        for c in cmds:
+            calls.append(c)
+            out, name = Path(c[c.index("--out") + 1]), c[c.index("--name") + 1]
+            w, h = map(int, c[c.index("--size") + 1].split("x"))
+            t = float(c[c.index("--time") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            for d in c[c.index("--dir64") + 1].split(","):
+                im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                x = int(w * 0.2 + 100 * t)
+                im.paste((200, 50, 50, 255), (x, h // 4, x + w // 4, h * 3 // 4))
+                im.save(out / ("%s_d%02d.png" % (name, int(d))))
+    return run
+
+
+MONSTER = {"modes": {"NU": {"clip": "neutral", "frames": 4, "speed": 128},
+                     "WL": {"clip": "walk", "frames": 6, "speed": 256}}}
+
+
+class Rounds(unittest.TestCase):
+    def test_new_round_each_time_unless_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(review.round_dir(td).name, "1")
+            self.assertEqual(review.round_dir(td).name, "2")
+            self.assertEqual(review.round_dir(td, 2).name, "2")
+            self.assertEqual(review.round_dir(td).name, "3")
+
+
+class ClipPlan(unittest.TestCase):
+    def test_by_clip_or_code_and_game_time(self):
+        with tempfile.TemporaryDirectory() as td:
+            m = Path(td) / "monster.json"
+            m.write_text(json.dumps(MONSTER), encoding="utf-8")
+            self.assertEqual(review.clip_plan(m), [("NU", "neutral", 4, 128), ("WL", "walk", 6, 256)])
+            self.assertEqual(review.clip_plan(m, ["wl"]), [("WL", "walk", 6, 256)])
+            self.assertEqual(review.clip_plan(m, ["neutral"]), [("NU", "neutral", 4, 128)])
+            with self.assertRaises(SystemExit):
+                review.clip_plan(m, ["attack9"])
+        self.assertAlmostEqual(review.frame_time(5, 256), 0.2)
+        self.assertAlmostEqual(review.frame_time(5, 128), 0.4)
+
+
+class Resolve(unittest.TestCase):
+    def test_state_machine_binding_wins_and_unbound_is_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "hd" / "character" / "enemy" / "u"
+            d.mkdir(parents=True)
+            (d / "u_state_machine.json").write_text(json.dumps({"states": [
+                {"name": "sc", "stateId": 0, "modeId": 7, "animationBindings": {"hth": ["skill1"]}},
+                {"name": "nu", "stateId": 1, "modeId": 1, "animationBindings": {"hth": ["neutral"]}}]}))
+            plan = [("SC", "cast", 16, 256), ("NU", "neutral", 12, 128), ("WL", "walk", 18, 256)]
+            out, notes = review.resolve_clips("hd/character/enemy/u.json", ["o=" + td], plan)
+        self.assertEqual([c for _m, c, _n, _s in out], ["skill1", "neutral", "walk"])
+        self.assertTrue(any("cast" in n and "skill1" in n for n in notes))
+        self.assertTrue(any(n.startswith("WL") for n in notes))
+
+    def test_edge(self):
+        im = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
+        im.paste((255, 0, 0, 255), (5, 5, 10, 10))
+        self.assertFalse(review.touches_edge(im))
+        im.paste((255, 0, 0, 255), (0, 5, 3, 8))
+        self.assertTrue(review.touches_edge(im))
+
+
+class LookAndClips(unittest.TestCase):
+    def test_look_renders_unit_and_native_at_x1_and_x4(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as td:
+            a = SimpleNamespace(work=td, round=None, facings="0,16,40", unit="u.json", native="hd/n.json",
+                                root=["o", "base=g"], clip="neutral", time=0.0)
+            p = review.look(a, render=fake_render(calls))
+            self.assertTrue(p.exists())
+            self.assertEqual(p.parent, Path(td) / "review" / "1")
+            with Image.open(p) as im:
+                self.assertGreater(im.size[0], 3 * 640)
+                self.assertGreater(im.size[1], 4 * 640)
+        self.assertEqual(sorted((c[4], c[c.index("--scale") + 1]) for c in calls),
+                         [("hd/n.json", "1"), ("hd/n.json", "4"), ("u.json", "1"), ("u.json", "4")])
+        for c in calls:
+            self.assertIn("game", c)
+            self.assertEqual(c.count("--root"), 2)
+
+    def test_clips_grid_and_gif_at_game_speed(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as td:
+            m = Path(td) / "monster.json"
+            m.write_text(json.dumps(MONSTER), encoding="utf-8")
+            a = SimpleNamespace(work=td, round=None, facings="0,16", unit="u.json", monster=str(m), root=[],
+                                clips=None, scale=1.0, size=180)
+            out = review.clips(a, render=fake_render(calls))
+            names = sorted(p.name for p in out)
+            self.assertEqual(names, ["neutral.gif", "neutral_grid.png", "walk.gif", "walk_grid.png"])
+            d = Path(td) / "review" / "1"
+            with Image.open(d / "walk.gif") as g:
+                self.assertEqual(g.n_frames, 6)
+                self.assertEqual(g.info["duration"], 40)
+                self.assertEqual(g.size[0] % 2, 0)
+            with Image.open(d / "neutral.gif") as g:
+                self.assertEqual(g.n_frames, 4)
+                self.assertEqual(g.info["duration"], 80)
+            with Image.open(d / "walk_grid.png") as im:
+                w, h = im.size
+            # cropped to the figure: far narrower than 6 uncropped 180 px cells per row
+            self.assertLess(w, 80 + 6 * 184)
+            self.assertLess(h, 20 + 2 * 184)
+        times = sorted(float(c[c.index("--time") + 1]) for c in calls if "walk" in c)
+        self.assertAlmostEqual(times[-1], 0.2)
+        # speed 208: 49.2 ms a frame; the delays follow the game's clock instead of 20 x 40 ms
+        dur = review.gif_durations(20, 208)
+        self.assertEqual(sum(dur), 980)
+        self.assertEqual(set(dur), {40, 50})
+
+
+class Stages(unittest.TestCase):
+    def test_sheet_rows_per_stage_columns_per_view(self):
+        with tempfile.TemporaryDirectory() as td:
+            for s, views in (("1_raw", ["front", "side"]), ("2_game", ["front", "side", "head"])):
+                f = Path(td) / s
+                f.mkdir()
+                for v in views:
+                    Image.new("RGB", (64, 64), (90, 120, 160)).save(f / (v + ".png"))
+            (Path(td) / "2_game" / "note.txt").write_text("Lost: crown filigree.", encoding="utf-8")
+            a = SimpleNamespace(work=td, round=None, stage_dirs=[str(Path(td) / "1_raw"), str(Path(td) / "2_game")],
+                                cell=100)
+            p = review.stages(a)
+            with Image.open(p) as im:
+                self.assertEqual(im.size, (300 + 3 * 104, 20 + 2 * 104))
+                # the missing head view of stage 1 is left empty
+                self.assertEqual(im.getpixel((300 + 2 * 104 + 50, 20 + 50)), review.BG)
+                self.assertEqual(im.getpixel((300 + 2 * 104 + 50, 20 + 104 + 50)), (90, 120, 160))
+
+
+class Stretch(unittest.TestCase):
+    def test_triangle_ratio_and_heat(self):
+        bind = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], float)
+        tris = np.array([[0, 1, 2], [1, 3, 2]])
+        posed = bind.copy()
+        posed[3] = [3, 1, 0]  # pulls vertex 3 out
+        r = review.tri_stretch(bind, posed, tris)
+        self.assertAlmostEqual(r[0], 1.0)
+        self.assertAlmostEqual(r[1], 3.0)
+        self.assertEqual(tuple(review.heat(1.0)), (60, 90, 200))
+        self.assertEqual(tuple(review.heat(3.0)), (220, 40, 30))
+
+    def test_heat_view_paints_the_stretched_part_red(self):
+        # a quad standing in the y-up model, its right half pulled far out
+        bind = np.array([[-1, 0, 0], [0, 0, 0], [1, 0, 0], [-1, 2, 0], [0, 2, 0], [1, 2, 0]], float)
+        tris = np.array([[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]])
+        posed = bind.copy()
+        posed[[2, 5], 0] = 4
+        im = np.asarray(review.heat_view([(bind, posed, tris)], 0, size=200))
+        red = (im[..., 0] > 200) & (im[..., 1] < 60)
+        blue = (im[..., 2] > 180) & (im[..., 0] < 80)
+        self.assertGreater(red.sum(), 100)
+        self.assertGreater(blue.sum(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
