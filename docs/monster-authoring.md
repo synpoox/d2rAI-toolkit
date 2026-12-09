@@ -97,15 +97,16 @@ capsule biped on the `megademon1` profile with keyed clips for every mode. It pr
 
 ## The runner
 
-An agent drives it from a brief: see [authoring from a brief](#authoring-from-a-brief).
+The runner is a tool the authoring agent uses (see [authoring from a brief](#authoring-from-a-brief)), not a
+conveyor belt: where it halts, the agent looks, fixes by hand and runs it again.
 
 `python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]` runs the phases in order (`spec`,
 `concept`, `image3d`, `refine`, `rig`, `texture`, `clips`, `export`, `qa`, `integrate`) and records each in `<work dir>/state.json`: the sha256 of its inputs and outputs, its gate
-result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate stops the run with
+result and its round count. A phase whose inputs and outputs are unchanged is skipped; a failing gate halts the run with
 one report line, and a gate that names an owning phase re-runs it first (at most `max_rounds` times, default 3, set in
-`<work dir>/author.json`). A tool that fails inside a phase stops the run with `STOP <phase>: ...`; fix the cause and run
-again (or `--from <phase>`). From a brief and approved concept sheets the run goes to `integrate` with no hand step; the
-table under "The steps" is what the phases run, kept for doing one step alone.
+`<work dir>/author.json`). A tool that fails inside a phase halts with `STOP <phase>: ...`. The report names the phase
+and file to open; fix the cause and run again (or `--from <phase>`). The table under "The steps" is what the phases
+run, kept for doing one step alone.
 
 - `spec` reads `brief.md` (UTF-8, a byte-order mark is fine; `name`, `donor`, `size`, `project`, optional `unit`, `body_material`,
   `absent`, `extra_data`; one `key: value` per line) and writes `monster.json`. The token comes from the project's `monstats`, the modes from `monstats2`, and each
@@ -113,9 +114,9 @@ table under "The steps" is what the phases run, kept for doing one step alone.
   `extra_data` is optional: `;`-separated read-only data folders (each laid out like a `data` folder, with `global/monsters/...`),
   for COFs held in neither, such as a classic mod's extracted archive. Nothing from them is copied into outputs. A mode with no COF or no clip slot
   fails the spec; nothing is invented.
-- `concept` stops until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
+- `concept` waits until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
   `concept.approved` (the sha256 of the sheets). Every later phase refuses without a matching marker, so a changed sheet
-  needs a new approval. This is the only routine stop.
+  needs a new approval. This is the only owner stop.
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
 - `absent` (e.g. `absent: wing`) lists the donor chain roles the monster does not have (`arm`, `leg`, `wing`, `tail`);
@@ -214,35 +215,55 @@ optional numbers in the monster config tune the feel: `"style": {"weight": 1, "s
 
 ## Authoring from a brief
 
-The route the [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill drives:
+The [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill is an agent-driven run: the agent is the
+artist and takes the owner's plain text to a fully modelled, animated monster in D2R. The owner steps in once, to
+approve the concept. Every other step, including the hand fixes, is the agent's.
 
-1. **Brief.** `<work>/brief.md` holds `key: value` lines (`name`, `donor`, `size`, `project`, optional `unit`,
-   `body_material`, `canvas`, `anchor`, `palette`) and a free-text description, saved as UTF-8 (a byte-order mark
-   is fine). The body comes only from the brief: which parts exist, how many, and which side carries what (one horn, one
-   claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each image prompt and the part list
-   of `refine.json`.
-2. **Run** `author run <work>` (see [the runner](#the-runner)). Its phases from `image3d` to `integrate` run in order
-   with no hand step; write their inputs `image3d.json`, `refine.json` and
-   `texture.json` in `<work>` (formats in `phases.py`, `refine.py`, `texproj.py`). [The steps](#the-steps) stay for
-   running one step alone.
-3. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
+1. **Brief.** The agent turns the owner's text into `<work>/brief.md`: `key: value` lines (`name`, `donor`, `size`,
+   `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`) and the description, saved as
+   UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which side
+   carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each
+   image prompt and the part list of `refine.json`.
+2. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
    `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
    `<out.png>.json` provenance. `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
-   with Codex's own image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
-   `gen/__init__.py`, not built yet. A Codex blocker (no `codex`, no ChatGPT login, `image_generation` off, no image)
-   is reported to the owner, never answered by switching adapter.
-4. **Concept approval.** The run stops until the owner has looked at `concept/` and run `author approve <work>`.
-5. **Gate reports.** Fix the cause in the owner phase's inputs (brief, prompts, crops, `refine.json`, config) and run
-   again; thresholds are not loosened to pass. After `max_rounds`, report to the owner.
-6. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
-   against the concept, then run again; a low score's notes go into the revision prompt.
-7. **Done.** HD and Legacy output for every mode; `author check` clean; QA gates and judge green; `author manifest`
-   written; the unit mapped (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the
-   `integrate` phase); every mode
-   seen in game in HD and Legacy in a test slot ([testing](testing.md#who-runs-the-check), GH with the weak-hitting
-   check character), `blz-log.txt` scanned for missing files; an independent review. Work folders, renders, generated
-   images and meshes stay out of Git.
+   with OpenAI image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
+   `gen/__init__.py`, not built yet. The agent handles a Codex blocker (no `codex`, no ChatGPT login,
+   `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
+   and records the switch in the image's provenance.
+3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner stop.
+4. **Mesh.** The approved concept goes through the `[monster3d.gen]` mesh generator (default TripoSG; the `image3d`
+   phase, `image3d.json`).
+5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
+   tools. It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
+   [the runner](#the-runner) phase by phase,
+   opening each phase's images (`refine/`, `rig/overlay.png`, `texture/`, the clip sheet, `qa/<round>/`) and judging
+   them by eye, gate green or not.
+6. **Hand fixes.** A failed step or gate shows where to look; the agent opens the output, sees what is wrong and fixes
+   it by hand, then continues:
+   - pose, joints and held props: `refine.json` `joints` and `props` ([hand-fitting a chain](#the-steps));
+   - weights and mesh: in Blender, in the master or `rig/fit.blend`, then `--from` the next phase;
+   - masks and crops: the texture spec, the crop boxes;
+   - data: `brief.md`, `monster.json`, the mod's tables.
+
+   Rigs are hand-fit per monster: read every chain in the landmark images and place the wrong ones; there is no
+   universal auto-fit. Seed rerolls are not a fix: reroll only when the generated mesh itself is the fault, and then
+   with a changed prompt or crop. Thresholds are not loosened to pass. When a gate is wrong for this design (a part the
+   gate does not model), the agent decides, writes the gate, its value and the reason into the provenance
+   (`manifest.json` and the run notes) and continues. The owner is never asked to lower a gate.
+7. **Toolkit bugs.** Patch the toolkit locally to keep the run going and open a toolkit PR with the fix alongside; do not
+   wait for its review or merge.
+8. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
+   against the concept, then run again; a low score's notes go into the fix or the revision prompt.
+9. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
+   (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the `integrate` phase). The agent
+   checks every mode in game in HD and Legacy in a game slot ([testing](testing.md#who-runs-the-check), the
+   [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill), takes a screenshot of each and scans
+   `blz-log.txt` for missing files.
+10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
+   overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
+   generated images and meshes stay out of Git.
 
 ## Limits today
 
