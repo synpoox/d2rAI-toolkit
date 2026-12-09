@@ -91,12 +91,12 @@ class Retarget(unittest.TestCase):
         out = reapply.retarget(NAMES, PARENT, BIND_A, [src], NAMES, PARENT, fold)[0]
         self.assertAlmostEqual(out[0][1, 3], 1 - 0.3)
 
-    def test_world_scale_and_merged_frames(self):
-        W = np.array([pose(BIND_A, (0, 0, 0))])
-        W[0][1][:3, :3] *= 1.2
-        ws = reapply.world_scale(NAMES, W, NAMES + ["extra"])
-        self.assertTrue(np.allclose(ws[0][1], 1.2) and np.allclose(ws[0][0], 1) and np.allclose(ws[0][3], 1))
-        self.assertEqual(reapply.merge_frames([0, 1, 2], [0.5, 1.00001, 2]), [0.0, 0.5, 1.0, 2.0])
+    def test_local_scale_and_merged_frames(self):
+        S = np.ones((1, 3, 3))
+        S[0][1] = (1.2, 1, 1)
+        ls = reapply.local_scale(NAMES, S, NAMES + ["extra"])
+        self.assertTrue(np.allclose(ls[0][1], (1.2, 1, 1)) and np.allclose(ls[0][0], 1) and np.allclose(ls[0][3], 1))
+        self.assertEqual(reapply.merge_frames([0, 1, 2], [0.5, 0.50004, 2.0000001]), [0.0, 0.5, 0.50004, 1.0, 2.0])
 
     def test_donor_sampling_ends_on_the_clip_end(self):
         self.assertEqual(list(reapply.sample_frames(0.97, 25)), [float(i) for i in range(25)] + [24.25])
@@ -116,6 +116,9 @@ class Retarget(unittest.TestCase):
             n, par, b, clips = reapply.load_source(p)
             self.assertEqual((n, par, sorted(clips)), (NAMES, PARENT, ["walk"]))
             self.assertEqual(clips["walk"][1].shape, (2, 3, 4, 4))
+            self.assertIsNone(clips["walk"][2])                              # no scale channels saved
+            reapply.save_source(p, NAMES, PARENT, BIND_A, {"walk": ([0, 1], np.array([BIND_A, BIND_A]), np.ones((2, 3, 3)))})
+            self.assertEqual(reapply.load_source(p)[3]["walk"][2].shape, (2, 3, 3))
 
 
 def blender_exe():
@@ -138,15 +141,21 @@ half = act.copy(); half.name = "half"; half.use_fake_user = True
 half.use_frame_range = True; half.frame_range = (0.5, 8.5)           # a fractional range keeps its timing
 grow = bpy.data.actions.new("grow"); grow.use_fake_user = True; rig.animation_data.action = grow
 if grow.slots: rig.animation_data.action_slot = grow.slots[0]
-for f, v in ((0, 1.0), (4, 1.2)):
-    pb = rig.pose.bones["upper"]; pb.scale = (v, v, v); pb.keyframe_insert("scale", frame=f)
-pb.scale = (1, 1, 1)
+for f, v in ((0, 1.0), (4, 1.2)):                                   # a non-uniform parent scale under a turned child
+    pb = rig.pose.bones["upper"]; pb.scale = (v, 1, 1); pb.keyframe_insert("scale", frame=f)
+    fb = rig.pose.bones["fore"]; fb.rotation_mode = "QUATERNION"
+    fb.rotation_quaternion = Quaternion((0, 0, 1), math.radians(45 * f / 4)); fb.keyframe_insert("rotation_quaternion", frame=f)
+pb.scale = (1, 1, 1); fb.rotation_quaternion = (1, 0, 0, 0)
 mid = bpy.data.actions.new("mid"); mid.use_fake_user = True; rig.animation_data.action = mid   # a key between frames
 if mid.slots: rig.animation_data.action_slot = mid.slots[0]
 pb = rig.pose.bones["root"]
 for f, y in ((0, 0.0), (0.5, 2.0), (1, 0.0)):
     pb.location = (0, y, 0); pb.keyframe_insert("location", frame=f)
 pb.location = (0, 0, 0)
+fb = rig.pose.bones["fore"]; fb.rotation_mode = "QUATERNION"                       # a key 0.00004 after the root's
+for f, k in ((0, 0), (0.50004, 30), (1, 0)):
+    fb.rotation_quaternion = Quaternion((1, 0, 0), math.radians(k)); fb.keyframe_insert("rotation_quaternion", frame=f)
+fb.rotation_quaternion = (1, 0, 0, 0)
 rig.animation_data.action = act
 if act.slots: rig.animation_data.action_slot = act.slots[0]
 bpy.ops.wm.save_mainfile()
@@ -201,7 +210,9 @@ class BlenderReapply(unittest.TestCase):
             self.bl(a, BL / "clips_bl.py", "dump", d / "src.npz")
             fr = reapply.load_source(d / "src.npz")[3]["half"][0]
             self.assertEqual((fr[0], fr[-1], len(fr)), (0.5, 8.5, 17))     # whole frames from 0.5 and the keys 1..8
-            self.assertIn(0.5, list(reapply.load_source(d / "src.npz")[3]["mid"][0]))
+            mid = [round(x, 5) for x in reapply.load_source(d / "src.npz")[3]["mid"][0]]
+            self.assertIn(0.5, mid)
+            self.assertIn(0.50004, mid)                                     # distinct authored key times both kept
             src = self.worlds(d, a, "swing")
             # same rest pose: unchanged
             self.bl(a, BL / "clips_bl.py", "reapply", d / "src.npz", "--save", d / "a2.blend")
@@ -210,7 +221,7 @@ class BlenderReapply(unittest.TestCase):
                 for n in NAMES:
                     self.assertTrue(np.allclose(same[f][n], src[f][n], atol=1e-4), (f, n))
             # an animated scale and a key between frames survive the round trip
-            for clip, frames in (("grow", "0,2,4"), ("mid", "0,0.25,0.5,1")):
+            for clip, frames in (("grow", "0,2,4"), ("mid", "0,0.25,0.5,0.50004,1")):
                 before, after = self.worlds(d, a, clip, frames), self.worlds(d, d / "a2.blend", clip, frames)
                 for f in before:
                     for n in NAMES:

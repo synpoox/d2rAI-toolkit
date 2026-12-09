@@ -233,13 +233,26 @@ def cmd_dump(a):
         use_action(rig, act)
         f0, f1 = (float(x) for x in act.frame_range)
         fr = [f0 + i for i in range(int(math.floor(f1 - f0 + 1e-6)) + 1)]   # whole frames from the range's start
-        keyed = {round(k.co[0], 4) for fc in act.fcurves for k in fc.keyframe_points if f0 - 1e-6 <= k.co[0] <= f1 + 1e-6}
+        keyed = {k.co[0] for fc in act.fcurves for k in fc.keyframe_points if f0 - 1e-6 <= k.co[0] <= f1 + 1e-6}
         fr = reapply.merge_frames(fr + [f1], keyed)                         # and every key between, fractional ones too
+        sfc = [fc for fc in act.fcurves if fc.data_path.endswith(".scale")]
+        S = None
+        if sfc:                         # the scale channels apart, then the worlds with scale muted at 1
+            S = []
+            for f in fr:
+                sc.frame_set(int(math.floor(f)), subframe=f - math.floor(f))
+                S.append([list(rig.pose.bones[b.name].scale) for b in bones])
+            for fc in sfc:
+                fc.mute = True
+            for pb in rig.pose.bones:
+                pb.scale = (1, 1, 1)
         W = []
         for f in fr:
             sc.frame_set(int(math.floor(f)), subframe=f - math.floor(f))
             W.append([np.array(CI @ rig.pose.bones[b.name].matrix @ o) for b, o in zip(bones, offs)])
-        out[act.name] = (fr, W)
+        for fc in sfc:
+            fc.mute = False
+        out[act.name] = (fr, W, S)
         print("dump", act.name, len(fr), "frames", flush=True)
     reapply.save_source(a[0], names, parent, bind, out)
 
@@ -260,9 +273,9 @@ def cmd_reapply(a):
     for name in want:
         if name not in s_clips:
             raise SystemExit("the source has no clip %s" % name)
-        fr, SW = s_clips[name]
+        fr, SW, SS = s_clips[name]
         TW = reapply.retarget(s_names, s_parent, s_bind, SW, names, parent, bind)
-        WS = reapply.world_scale(s_names, SW, names)
+        LS = reapply.local_scale(s_names, SS, names) if SS is not None else np.ones((len(fr), len(names), 3))
         old = bpy.data.actions.get(name)
         if old is not None:
             bpy.data.actions.remove(old)
@@ -273,18 +286,16 @@ def cmd_reapply(a):
         L = {b.name: [] for b in bones}
         S = {b.name: [] for b in bones}
         for f in range(len(fr)):
-            P = {}                      # armature-space pose matrices with the source's world scale, parents first
+            P = {}                      # armature-space pose matrices (scale at 1), parents first
             for i in order:
                 b = bones[i]
-                W = np.array(TW[f][i])
-                W[:3, :3] = W[:3, :3] @ np.diag(WS[f][i])
-                P[i] = C @ Matrix(W.tolist()) @ offs[i].inverted()
+                P[i] = C @ Matrix(TW[f][i].tolist()) @ offs[i].inverted()
                 base = b.matrix_local if parent[i] < 0 else (
                     P[parent[i]] @ bones[parent[i]].matrix_local.inverted() @ b.matrix_local)
                 basis = base.inverted() @ P[i]
                 Q[b.name].append(list(basis.to_quaternion()))
                 L[b.name].append(list(basis.to_translation()))
-                S[b.name].append(list(basis.to_scale()))
+                S[b.name].append(list(LS[f][i]))
         for b in bones:
             pb = rig.pose.bones[b.name]
             pb.rotation_mode = "QUATERNION"
