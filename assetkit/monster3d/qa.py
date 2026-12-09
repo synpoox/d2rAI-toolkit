@@ -133,13 +133,9 @@ def rounds(w) -> list:
                   key=lambda p: int(p.name))
 
 
-RULES = 2   # bump when measure() changes what fails a round (2: overlap is advice), so saved rounds are measured again
-
-
 def inputs_sha(w) -> str:
-    """The round key: stage and data files, the concept sheets, the qa thresholds and RULES (any change starts a new
-    round)."""
-    h = hashlib.sha256(json.dumps({"rules": RULES, **cfg(w)}, sort_keys=True).encode())
+    """The round key: stage and data files, the concept sheets and the qa thresholds (any change starts a new round)."""
+    h = hashlib.sha256(json.dumps(cfg(w), sort_keys=True).encode())
     for d, files in (("stage/overlay", sorted((w.dir / "stage/overlay").rglob("*"))), ("data", sorted((w.dir / "data").rglob("*"))),
                      ("concept", w.sheets())):
         for p in files:
@@ -242,22 +238,42 @@ def _sheet_hashes(r: Path) -> dict:
     return {n: hashlib.sha256((r / (n + ".png")).read_bytes()).hexdigest() for n in SHEETS}
 
 
+def _judge_form(r: Path) -> None:
+    (r / "judge.json").write_text(json.dumps({
+        "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)",
+        "sheets": {n: (r / (n + ".png")).relative_to(r.parent.parent).as_posix() for n in SHEETS},
+        "sha256": _sheet_hashes(r),           # the sheets these scores are for; the rubric items and `min` come from qa.py / config
+        "rubric": {k: {"question": q, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
+
+
+def migrate(r: Path, res: dict) -> dict:
+    """A round saved when low silhouette overlap still failed it: that failure becomes advice, and a round left with
+    no failure gets its judge form (judge scores already given are kept)."""
+    moved = [x for x in res["failures"] if x.get("msg", "").startswith("silhouette overlap")]
+    if not moved:
+        return res
+    res = {**res, "failures": [x for x in res["failures"] if x not in moved],
+           "advice": res.get("advice", []) + [x["msg"] for x in moved]}
+    (r / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    if not res["failures"] and not (r / "judge.json").exists():
+        _judge_form(r)
+    return res
+
+
 def run(w) -> list:
     old = rounds(w)
     key = inputs_sha(w)
-    if old and json.loads((old[-1] / "result.json").read_text())["inputs_sha"] == key:
+    last = json.loads((old[-1] / "result.json").read_text()) if old else None
+    if last and last["inputs_sha"] == key:
         r = old[-1]                                   # same inputs: keep the round (and the scores the agent gave it)
+        migrate(r, last)
     else:
         r = w.dir / "qa" / str(int(old[-1].name) + 1 if old else 1)
         r.mkdir(parents=True)
         res = measure(w, r, render_all(w, r))
         (r / "result.json").write_text(json.dumps({**res, "inputs_sha": key}, indent=1), encoding="utf-8")
         if not res["failures"]:
-            (r / "judge.json").write_text(json.dumps({
-                "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)",
-                "sheets": {n: (r / (n + ".png")).relative_to(w.dir).as_posix() for n in SHEETS},
-                "sha256": _sheet_hashes(r),           # the sheets these scores are for; the rubric items and `min` come from qa.py / config
-                "rubric": {k: {"question": q, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
+            _judge_form(r)
     return [p.relative_to(w.dir).as_posix() for p in sorted(r.rglob("*.png")) + [r / "result.json"]]
 
 

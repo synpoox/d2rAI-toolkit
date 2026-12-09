@@ -194,21 +194,35 @@ class Rounds(unittest.TestCase):
         k3 = qa.inputs_sha(self.w)
         self.assertEqual(len({k0, k1, k2, k3}), 4)
 
-    def test_round_saved_under_older_rules_is_measured_again(self):
-        old = qa.inputs_sha(self.w)
-        with mock.patch.object(qa, "RULES", qa.RULES - 1):
-            self.assertNotEqual(qa.inputs_sha(self.w), old)
-            key = qa.inputs_sha(self.w)
+    def test_saved_overlap_failure_becomes_advice_in_place(self):
         # a round saved before overlap became advice: same inputs, a blocking overlap failure, no judge.json
+        key = qa.inputs_sha(self.w)
         (self.r / "result.json").write_text(json.dumps({"numbers": {}, "inputs_sha": key, "failures": [
             {"owner": "image3d", "msg": "silhouette overlap 0.70 < 0.85"}]}))
-        with mock.patch.object(qa, "render_all", return_value={}), \
-                    mock.patch.object(qa, "measure", return_value={"numbers": {}, "failures": [], "advice": ["low"]}), \
-                mock.patch.object(qa, "_sheet_hashes", return_value={}):
+        with mock.patch.object(qa, "measure") as m:
             qa.run(self.w)
-        r2 = self.w.dir / "qa" / "2"
-        self.assertTrue((r2 / "judge.json").exists())
-        self.assertEqual(json.loads((r2 / "result.json").read_text())["failures"], [])
+        m.assert_not_called()                                 # nothing re-measured, no new round
+        self.assertFalse((self.w.dir / "qa" / "2").exists())
+        res = json.loads((self.r / "result.json").read_text())
+        self.assertEqual(res["failures"], [])
+        self.assertIn("silhouette overlap 0.70 < 0.85", res["advice"])
+        self.assertTrue((self.r / "judge.json").exists())
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))  # now waits for scores, not on overlap
+
+    def test_judged_round_and_other_failures_are_kept(self):
+        key = qa.inputs_sha(self.w)
+        (self.r / "result.json").write_text(json.dumps({"numbers": {}, "inputs_sha": key, "failures": []}))
+        self.judge(self.all_(4))
+        before = (self.r / "judge.json").read_text()
+        qa.run(self.w)
+        self.assertEqual((self.r / "judge.json").read_text(), before)
+        self.assertIsNone(qa.gate(self.w))
+        (self.r / "result.json").write_text(json.dumps({"numbers": {}, "inputs_sha": key, "failures": [
+            {"owner": "image3d", "msg": "silhouette overlap 0.70 < 0.85"}, {"owner": "texture", "msg": "colour 30 > 20"}]}))
+        qa.run(self.w)
+        res = json.loads((self.r / "result.json").read_text())
+        self.assertEqual([x["msg"] for x in res["failures"]], ["colour 30 > 20"])
+        self.assertEqual(qa.owner(self.w), "texture")
 
 
 class Retry(unittest.TestCase):
