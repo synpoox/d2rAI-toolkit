@@ -20,6 +20,22 @@ files are here; the shipped master and its outputs live in the mod that ships th
 | `monster.json` | modes, frames, speeds and events the export used |
 | `provenance.md` | the remake's full record: generator, graft, bakes, calibration, fixes and why |
 
+## Handoffs between steps
+
+Some steps were joined by hand in the run; do these between them:
+
+- After step 3's `icp.py` (it writes the transform `tb_xf.npz`): apply it to the body's vertices (`s R v + t`) and save
+  them as `remake/tb_aligned_v.npy`, which `icp_head.py` and `posefit.py` read.
+- After step 6: copy the colour bakes into `remake/final/` under the names step 7 reads: `bake/body_col.png` as
+  `final/body_albedo.base.png`, `bake/head_col.png` as `final/head_albedo.gen.png`, and `sword2/bake/sword_col.png` as
+  `final/sword_albedo.base.png`. Roughness, metal and AO stay in `bake/` and `sword2/bake/`.
+- Step 7 runs `cranium.py` first (it writes `final/head_albedo.base.png`), then `calib_orm.py`, then `lift.py` only if
+  the owner asked for a lift.
+- xatlas runs from both `build1_bl.py` and `swordlo_bl.py`: change the interpreter path in both.
+- The stage sheet (`sheet2.py`) runs last, after step 12's export: it reads `remake/gate/stages/stage<N>_<name>_<view>.png`
+  for the views front, side, tq, back, head, chest and hilt. Stages 7 and 8 were `assetkit.view render` images renamed
+  by hand to those views (close-ups cropped from the x4 render). A new run uses `review look` and `review stages`.
+
 ## Steps, in run order
 
 Setup: copy `remake/xatlas_run.py` into `$LEORIC_WORK/remake/` (build1 runs it there with the Python of
@@ -36,7 +52,7 @@ sword (step 5) before the stage gate. Section names are those of [monster-author
 | 6 Generator PBR onto the game mesh | [Reduction and bake](../../../docs/monster-authoring.md#reduction-and-bake) | `remake/colbake_bl.py`, `remake/rmbake_bl.py` |
 | 7 Calibrate and fix the look | [Native reference](../../../docs/monster-authoring.md#native-reference) | `remake/calib_orm.py`, `remake/cranium.py`, `remake/lift.py` |
 | 8 Skin into the rig, clean islands | [Rig and weights](../../../docs/monster-authoring.md#rig-and-weights) | `remake/chain2.sh`: `build2_bl.py`, `islands_bl.py` |
-| 9 Stage gate | [The stage gate](../../../docs/monster-authoring.md#the-stage-gate) | `review/stage_bl.py` (stages 1 to 5), then stages 7 and 8 as `stage7_assetkit_<view>.png` and `stage8_assetkit1x_<view>.png` from `assetkit.view render` (x4 and x1, game rig, neutral at t 0) after step 12's export, then `review/sheet2.py` |
+| 9 Stage gate | [The stage gate](../../../docs/monster-authoring.md#the-stage-gate) | `review/stage_bl.py` (stages 1 to 5); stages 7 and 8 and `review/sheet2.py` after step 12 (see the handoffs) |
 | 10 Weights, sword seat, clips, two-hand grip, strip | [Rig and weights](../../../docs/monster-authoring.md#rig-and-weights), [Animation](../../../docs/monster-authoring.md#animation) | `rig2/rig.sh` runs all of it: `meas_bl.py`, `fix_bl.py`, `polish2_bl.py` (with `motion.py`, `common_arm.py`, `hands.json`), `../strip_bl.py` (probes: `seat_bl.py`, `sword_bl.py`) |
 | 11 Review every frame | [Animation](../../../docs/monster-authoring.md#animation) | `review/prev.sh`, `review/frames.py`, `review/review.py`, `review/view_bl.py`, `review/stretchloc_bl.py` |
 | 12 Export (the strip ran in step 10) | [Never ship the source mod's legacy files](../../../docs/monster-authoring.md#never-ship-the-source-mods-legacy-files) | `final.sh`, `strip_bl.py` |

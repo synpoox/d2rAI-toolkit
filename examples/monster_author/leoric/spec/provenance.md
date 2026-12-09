@@ -12,7 +12,7 @@
   value mapped rank for rank onto concept/front.png's guard and pommel pixels, value x1.2). Blade and grip untouched.
 - Graft (revised): the head is seated 0.25 lower (th_xf.npz t.z; th_xf.v1.npz is the ICP result) so its red neck cloth and
   medallions, the concept's collar, rest on the body's robe; only its white pauldron bits are removed.
-- Game sword: sword2/swordlo_bl.py, voxel skin + decimate to 1,500 tris, baked from the raw TRELLIS.2 sword (normal,
+- Game sword: swordlo_bl.py, voxel skin + decimate to 1,500 tris, baked from the raw TRELLIS.2 sword (normal,
   colour, roughness, metal, AO). Body/head roughness and metal baked from the generator PBR too (rmbake_bl.py); the final
   maps are remake/final/<set>_{albedo,normal,orm}.png (albedo stored as baked, no gamma).
 - LOD1-4 are decimated from the new LOD0 by author_bl export (the master's LOD1-4 collections are empty).

@@ -1,5 +1,5 @@
 # ICP of the head close-up onto the body's own head: th_xf.npz (seated lower by hand afterwards).
-# General; becomes `place` (#563).
+# Leoric only (head orientation and crop region); general form becomes `fidelity place` (#563).
 import numpy as np
 from scipy.spatial import cKDTree
 from icp import umeyama

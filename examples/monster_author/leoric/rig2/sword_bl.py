@@ -10,7 +10,7 @@ u=np.linalg.svd(S-c0)[2][0]; t=(S-c0)@u
 if abs(t.max())<abs(t.min()): u=-u; t=-t   # u toward the longer end (tip)
 print("axis",u.round(3),"c0",c0.round(3),"t",t.min().round(2),t.max().round(2))
 for a in np.arange(t.min(),t.max(),0.1):
-    m=(t>=a)&(t<a+0.1); 
+    m=(t>=a)&(t<a+0.1);
     if m.sum(): d=S[m]-c0-np.outer(t[m],u); r=np.linalg.norm(d,axis=1); print("%.2f n=%3d rmax=%.3f"%(a,m.sum(),r.max()))
 th=np.load(os.environ["LEORIC_WORK"] + "/anim/thumb_rest.npy"); print("TH",th.tolist())
 tv=th[1]-th[0]; print("thumb-vs-tip angle", np.degrees(np.arccos(tv@u/np.linalg.norm(tv))))
