@@ -279,6 +279,22 @@ class BlenderTools(unittest.TestCase):
         g = self.dump(self.d / "env.blend")["groups"]
         self.assertEqual(g[68:70], [{"R_ForeArm": 1.0}] * 2)
         self.assertTrue(all("L_Thigh" in x for x in g[70:72]))                     # the sliver's lower corners are off it
+        # the blend toward the parent over the first half of the forearm: t 0.4 and 0.2 along it
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--envelope", "R_ForeArm", "--envelope-radius", "0.08",
+                           "--envelope-blend", "0.5", "--save", self.d / "envb.blend")
+        g = self.dump(self.d / "envb.blend")["groups"]
+        for x, ua in zip(g[68:70], (0.1, 0.3)):
+            self.assertAlmostEqual(x["R_UpperArm"], ua, places=4); self.assertAlmostEqual(x["R_ForeArm"], 1 - ua, places=4)
+        # with the wrist guard and a bridge cut first, the closed fist keeps its wrist through the envelope and smoothing
+        rc, rep = self.fid(self.d / "rest.blend", "weights", "--wrist", "R_Wrist", "--wrist-radius", "0.12", "--wrist-extend",
+                           "0.1", "--cut-bridges", "--envelope", "R_ForeArm,R_Wrist", "--envelope-radius", "0.3",
+                           "--smooth", "3", "--save", self.d / "envw.blend")
+        self.assertEqual((rc, rep["wrist_R_Wrist"], rep["bridges_cut"]), (0, 32, 1))
+        g = self.dump(self.d / "envw.blend")["groups"]
+        self.assertTrue(all(x == {"R_Wrist": 1.0} for x in g[24:56]), g[24:56])
+        r = self.bl(self.d / "rest.blend", BL / "fidelity_bl.py", "weights", "--envelope", "nope", "--envelope-radius", "0.1",
+                    "--save", self.d / "x.blend")
+        self.assertIn("no bone nope", r.stdout + r.stderr)
         # smoothing: the trunk's chest and root corners share weights; the sword (mainly on the --rigid wrist) keeps its own
         rc, rep = self.fid(self.d / "rest.blend", "weights", "--smooth", "5", "--rigid", "R_Wrist", "--save", self.d / "sm.blend")
         self.assertEqual((rc, rep["smoothed"]), (0, 76 - 24))
