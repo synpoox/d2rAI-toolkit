@@ -104,6 +104,7 @@ class Runs(unittest.TestCase):
         def gate(w):
             bad, fails[0] = fails[0], False
             return "mesh too big" if bad else None
+        (self.w / "author.json").write_text('{"max_rounds": 3}')   # rerolls only when the artist asks
         run.PHASES.append(run.Phase("refine", lambda w: [], lambda w: [], gate, "image3d"))
         with mock.patch.object(gen, "generate_mesh", self.fake_mesh):
             self.assertEqual(run.run(self.w), 0)
@@ -117,6 +118,7 @@ class Runs(unittest.TestCase):
                 bad, fails[n] = fails[n], False
                 return "bad" if bad else None
             return g
+        (self.w / "author.json").write_text('{"max_rounds": 3}')   # rerolls only when the artist asks
         run.PHASES += [run.Phase("refine", lambda w: [], lambda w: [], gate("refine"), "image3d"),
                        run.Phase("later", lambda w: [], lambda w: [], gate("later"), "image3d")]
         with mock.patch.object(gen, "generate_mesh", self.fake_mesh):
