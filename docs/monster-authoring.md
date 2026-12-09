@@ -469,7 +469,8 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
 - A bulky armoured elbow pointed at the camera reads as a cannon in the front facing. Tuck the arm's IK pole down.
 - Review every gameplay frame of every facing at full size, in one grid per clip and facing (frames in a row). Check
   for two hands on the grip, missing limbs, floating pieces, stretch and the loop seam (the last frame against the
-  first). Keep the grids in the run folder as provenance (Leoric: [`review/`](../examples/monster_author/leoric/review/)).
+  first). Keep the grids in the run folder as provenance (Leoric: grids by [`review.py`](../examples/monster_author/leoric/review/review.py), GIFs by
+  [`frames.py`](../examples/monster_author/leoric/review/frames.py)).
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
   speed). Judge them yourself before the final export and record them in the provenance.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,

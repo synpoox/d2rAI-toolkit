@@ -1,5 +1,5 @@
 # Sword grip axis against the fist and thumb (seat probe).
-# Superseded by `fidelity grip`.
+# Leoric only (its fist and thumb bones); superseded by `fidelity grip`.
 import bpy, numpy as np
 import os
 from mathutils import Vector

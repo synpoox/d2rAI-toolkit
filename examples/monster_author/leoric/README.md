@@ -22,7 +22,9 @@ files are here; the shipped master and its outputs live in the mod that ships th
 
 ## Steps, in run order
 
-Section names are those of [monster-authoring.md](../../../docs/monster-authoring.md).
+Setup: copy `remake/xatlas_run.py` into `$LEORIC_WORK/remake/` (build1 runs it there with the Python of
+`$M3D_TOOLS/venv-hunyuan21`, any Python with xatlas and numpy will do: change the path in `build1_bl.py`). Run the
+sword (step 5) before the stage gate. Section names are those of [monster-authoring.md](../../../docs/monster-authoring.md).
 
 | Step | Doc section | Scripts |
 |---|---|---|
@@ -34,11 +36,10 @@ Section names are those of [monster-authoring.md](../../../docs/monster-authorin
 | 6 Generator PBR onto the game mesh | [Reduction and bake](../../../docs/monster-authoring.md#reduction-and-bake) | `remake/colbake_bl.py`, `remake/rmbake_bl.py` |
 | 7 Calibrate and fix the look | [Native reference](../../../docs/monster-authoring.md#native-reference) | `remake/calib_orm.py`, `remake/cranium.py`, `remake/lift.py` |
 | 8 Skin into the rig, clean islands | [Rig and weights](../../../docs/monster-authoring.md#rig-and-weights) | `remake/chain2.sh`: `build2_bl.py`, `islands_bl.py` |
-| 9 Stage gate | [The stage gate](../../../docs/monster-authoring.md#the-stage-gate) | `review/stage_bl.py`, `review/sheet2.py` |
-| 10 Weights and sword seat | [Rig and weights](../../../docs/monster-authoring.md#rig-and-weights) | `rig2/rig.sh`: `meas_bl.py`, `fix_bl.py` (probes: `seat_bl.py`, `sword_bl.py`) |
-| 11 Clips, two-hand grip | [Animation](../../../docs/monster-authoring.md#animation) | `rig2/polish2_bl.py`, `rig2/motion.py`, `rig2/common_arm.py`, `rig2/hands.json` |
-| 12 Review every frame | [Animation](../../../docs/monster-authoring.md#animation) | `review/prev.sh`, `review/frames.py`, `review/review.py`, `review/view_bl.py`, `review/stretchloc_bl.py` |
-| 13 Export, strip | [Never ship the source mod's legacy files](../../../docs/monster-authoring.md#never-ship-the-source-mods-legacy-files) | `final.sh`, `strip_bl.py` |
+| 9 Stage gate | [The stage gate](../../../docs/monster-authoring.md#the-stage-gate) | `review/stage_bl.py` (stages 1 to 5), then stages 7 and 8 as `stage7_assetkit_<view>.png` and `stage8_assetkit1x_<view>.png` from `assetkit.view render` (x4 and x1, game rig, neutral at t 0) after step 12's export, then `review/sheet2.py` |
+| 10 Weights, sword seat, clips, two-hand grip, strip | [Rig and weights](../../../docs/monster-authoring.md#rig-and-weights), [Animation](../../../docs/monster-authoring.md#animation) | `rig2/rig.sh` runs all of it: `meas_bl.py`, `fix_bl.py`, `polish2_bl.py` (with `motion.py`, `common_arm.py`, `hands.json`), `../strip_bl.py` (probes: `seat_bl.py`, `sword_bl.py`) |
+| 11 Review every frame | [Animation](../../../docs/monster-authoring.md#animation) | `review/prev.sh`, `review/frames.py`, `review/review.py`, `review/view_bl.py`, `review/stretchloc_bl.py` |
+| 12 Export (the strip ran in step 10) | [Never ship the source mod's legacy files](../../../docs/monster-authoring.md#never-ship-the-source-mods-legacy-files) | `final.sh`, `strip_bl.py` |
 
 Checks run between steps with the toolkit's own commands: `fidelity grip`, `gripframes`, `headcheck`, `lumcmp`,
 `author check`.

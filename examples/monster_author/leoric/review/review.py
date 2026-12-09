@@ -1,4 +1,4 @@
-# One grid per clip and facing, frames in a row, plus a GIF at game speed.
+# Paged PNG grid per clip: one row per facing, every gameplay frame, cropped to the figure.
 # General; becomes `review clips` (#564).
 # review.py <prev dir> <clip> [cols]: full-size review grid: one row per facing, every gameplay frame, cropped to the figure
 import sys, os, glob

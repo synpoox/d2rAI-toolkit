@@ -1,4 +1,4 @@
-# Leoric remake: provenance (pd2-resurrected#3117)
+# Leoric remake: provenance
 - Generator: TRELLIS.2-4B (MIT), local, 1536_cascade. Body from concept/front.png (sword masked out); head from
   closeups/head.png; sword from closeups/sword.png (gen image from concept/front.png, seed 42), all with TRELLIS.2's PBR.
 - Texture: the owner chose the generator's own texture (TRELLIS.2 PBR, baked onto the game mesh) as the final look.

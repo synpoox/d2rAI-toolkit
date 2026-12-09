@@ -1,7 +1,7 @@
-# Stage gate renders 1 to 6, one fixed camera, light and background: 4 views plus close-ups.
-# General; becomes `review stages` (#564).
-"""Quality-loss stages 1-6 in Blender, one fixed camera / light / background for all.
-blender -b -P stage_bl.py -- <stage 1..6> <out dir>   -> stage<N>_<name>_<view>.png (front, side, tq, back, head, chest, hilt)"""
+# Stage gate renders 1 to 5, one fixed camera, light and background: 4 views plus close-ups.
+# Leoric only (its parts, transforms, views); general form becomes `review stages` (#564).
+"""Quality-loss stages 1-5 in Blender, one fixed camera / light / background for all.
+blender -b -P stage_bl.py -- <stage 1..5> <out dir>   -> stage<N>_<name>_<view>.png (front, side, tq, back, head, chest, hilt)"""
 import os
 import bpy, sys, math, numpy as np
 from mathutils import Matrix, Vector

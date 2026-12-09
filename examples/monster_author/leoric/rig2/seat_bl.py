@@ -1,5 +1,5 @@
 # Translates the sword island by an offset (seat probe).
-# Superseded by `fidelity grip --seat`.
+# Leoric only (island ids); superseded by `fidelity grip --seat`.
 """seat_bl.py -- out.blend dx,dy,dz : translate the sword island (islands.npy == 2) by the offset."""
 import bpy, numpy as np, sys
 import os

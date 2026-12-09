@@ -1,5 +1,5 @@
 # Contact sheet of the stages with a loss note per stage.
-# General; becomes `review stages` (#564).
+# Leoric only (its loss notes); general form becomes `review stages` (#564).
 import os
 import glob, textwrap
 from PIL import Image, ImageDraw, ImageFont

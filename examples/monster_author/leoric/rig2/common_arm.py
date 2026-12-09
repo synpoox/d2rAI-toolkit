@@ -1,5 +1,5 @@
 # Arm alignment helpers (align, EXT) for polish2_bl.py.
-# General helper.
+# Leoric only (its sword-arm design); no toolkit successor.
 # shared by fist2_bl.py / hang2_bl.py / heavy2_bl.py: Leoric's sword-arm design
 import math
 from mathutils import Vector, Matrix, Quaternion

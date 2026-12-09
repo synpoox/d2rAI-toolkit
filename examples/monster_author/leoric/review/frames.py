@@ -1,5 +1,5 @@
-# AssetKit renders of every gameplay frame per clip at facings 0, 16, 40.
-# General; becomes `review clips` (#564).
+# AssetKit renders of every gameplay frame per clip at facings 0, 16, 40, then a GIF and a sheet.
+# Leoric only (clip lengths, its HD json); general form becomes `review clips` (#564).
 # frames.py <prev dir> clip:frames ... : one render per gameplay frame (3 facings), then a GIF at 25 fps and a sheet
 import sys, subprocess, os
 import os
