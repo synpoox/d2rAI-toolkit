@@ -147,7 +147,9 @@ Rules that keep this safe:
    more than 5 implementer agents at once (reviewers do not count).
 3. While they run, answer the owner (one line per vital update or blocker) and start a reviewer for each arriving PR using [`templates/reviewer-prompt.md`](../templates/reviewer-prompt.md).
 4. Reviewer findings go back to the implementer (fix cycle 1, then 2 at most). When the reviewer reports no blocking findings,
-   squash-merge in a separate worktree and run the targeted checks for the merged code.
+   squash-merge in a separate worktree and run the targeted checks for the merged code. Before merging against a game
+   checker's literal verdict (FAIL or INCONCLUSIVE), post a merge-rationale comment on the PR: what was proven at
+   runtime, what statically, and why the rest does not block.
 5. Clean up: delete the branch, remove the worktree, clear stale slot locks.
 6. When a batch of fixes is merged: release ([section 6](#6-releasing)).
 7. When your context fills up: write the handoff ([below](#handoff)).
@@ -221,6 +223,18 @@ Spread lanes over several accounts or providers when you can:
 
 Give each lane a model on purpose: the table above is a default, and the orchestrator may promote a job to a stronger
 model when a cheaper lane gets stuck twice.
+
+### Game checks: Sol through Codex
+
+Run a game check with Sol from the command line, as a background command, with a brief written from
+[game-check-prompt.md](../templates/game-check-prompt.md):
+
+```bash
+codex exec -m gpt-6.2-sol -c model_reasoning_effort=medium -C <repo> -o <final.txt> - < <brief.md>
+```
+
+Do not pass `--dangerously-bypass-approvals-and-sandbox`: auto mode refuses it, and Codex's own approval auto-review
+handles escalations. An in-session agent is the fallback; when the orchestrator falls back, it tells the owner.
 
 ## 5. Game slots and testing
 
@@ -339,7 +353,7 @@ A lane starts with no memory, but the issue, agent contract and pinned skills ar
 
 State whether a game check is needed and name it; the testing skill owns slot policy. For RE name the target image and address references; the engine skill owns byte re-verification, unique signatures and compatibility. The agent contract and project conventions own Git, safety, required tests and reporting. Never repeat them in every brief.
 
-Keep new standing rules at their canonical owner, not in each prompt. See the maintainer-only [migration ledger](context-rule-ledger.md). A reviewer uses [reviewer-prompt.md](../templates/reviewer-prompt.md); a game checker uses [game-check-prompt.md](../templates/game-check-prompt.md).
+Keep new standing rules at their canonical owner, not in each prompt. See the maintainer-only [migration ledger](context-rule-ledger.md). A reviewer uses [reviewer-prompt.md](../templates/reviewer-prompt.md); a game checker uses [game-check-prompt.md](../templates/game-check-prompt.md), filled in fresh for each PR (never copied from another PR's brief) and run as in [Game checks: Sol through Codex](#game-checks-sol-through-codex).
 
 ## 10. Common failure modes and their fixes
 
