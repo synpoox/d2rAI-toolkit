@@ -603,7 +603,34 @@ is reported as such (advice), never as a review.
 
 ### Animation
 
-- Use native donor clips of the same family as the foundation, retargeted onto the fitted skeleton, then polish by hand.
+- Native clips are the foundation; parametric templates are a fallback for a mode no native clip fits. Template-only
+  clips read as stiff legacy motion (the Leoric and Lucion pilots both shipped them first, and the clips phase now
+  warns). Give each mode a native source in the monster config:
+
+  ```
+  "A1": {"clip": "attack1", "frames": 16, "speed": 256, "events": {"9": 1}, "from": "attack1", "from_event": 0.5625},
+  "NU": {"clip": "neutral", ..., "from": "neutral", "hd_length": 2.58},
+  "DT": {"clip": "death", ..., "from": "death", "donor": "megademon1", "hd_length": 1.6},
+  "native": {"posture": {"axial": 0.5}}
+  ```
+
+  `from` names the donor's clip; `donor` another monster's (default the monster's donor). The own donor's clips map by
+  bone name (`reapply donor`); another skeleton's map by rig chains (`reapply chains`: role and side, bones by
+  fraction of chain length, pelvis to pelvis, the root drop scaled by pelvis height), so any demon's death or gethit
+  can drive the master. `from_event` is the donor's own event fraction: the clip is time-warped so its contact lands on
+  the mode's event. `span: [a, b]` plays part of the clip. `hd_length` (seconds) sets the HD clip length; loops and idles
+  should keep the donor's pacing (donor native length x this monster's classic duration / the donor's classic
+  duration), not the classic frames' length. `native.posture` scales the donor's posture by role (`axial` 0.5 keeps
+  half of a stooped donor's lean). Bones whose rig words are in `rig_ignore` keep the template motion.
+- Pick each source by watching it: the donor's death may not fall (Diablo's crouches and rises), and some
+  donors have no gethit. Look at each candidate's grid on the master before choosing it.
+- Secondary motion runs after the clips, on the chains named in `"secondary": {"chains": [...], "follow": {...},
+  "roles": {...}}`: a Verlet spring per bone (stiffness, damping, soft limit) plus slow waves, each chain on its own
+  phase so wings and tails never move in sync. Defaults per role (wing, tail, cloth) are in `clip_templates.json`;
+  `follow` carries a chain's root rigidly with a body bone (Lucion's side tails with the hips), which stops a chain
+  rooted on a static bone from fanning the mesh. Loops warm up two cycles so the seam matches; one-shots settle.
+- Check stretch after any secondary change: smoothing the master's weights (30 passes) fixed fin fanning where hop
+  limits and weight moves made it worse.
 - Clips survive a re-bind: `clips_bl.py dump` writes a master's actions as a source, `clips_bl.py reapply` keys them
   onto another master with the same bone names and a different rest pose (each bone turns in the world as it did, the
   new bone lengths kept, every whole and keyed frame, bone scale carried, one quaternion hemisphere). For the donor's own clips as the source:
@@ -646,8 +673,12 @@ is reported as such (advice), never as a review.
   speed). Judge them yourself before the final export and record them in the provenance.
 - `python -m assetkit.monster3d review clips --work <run> --unit <unit json> --monster <monster.json> --root <stage
   overlay> [--clips walk,A1]` writes both per clip into `<run>/review/<n>/`: `<clip>_grid.png` (a row per facing) and
-  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds). Run it after every animation change, before
-  any game run.
+  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at every 1/25 s of
+  its HD length). `--unit` is the logical path (`hd/character/enemy/<unit>.json`). Run it after every animation change,
+  before any game run.
+- Read the GIFs: break each one into its frames (the grid is that), look at every frame, and judge quality, not only
+  defects. Ask of every clip: does the weight shift, do the feet stay planted, is there a wind-up and recovery, do the
+  wings and tails lag and settle on their own. A clip with no defect can still be stiff.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 

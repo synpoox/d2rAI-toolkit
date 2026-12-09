@@ -51,9 +51,13 @@ class ClipPlan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             m = Path(td) / "monster.json"
             m.write_text(json.dumps(MONSTER), encoding="utf-8")
-            self.assertEqual(review.clip_plan(m), [("NU", "neutral", 4, 128), ("WL", "walk", 6, 256)])
-            self.assertEqual(review.clip_plan(m, ["wl"]), [("WL", "walk", 6, 256)])
-            self.assertEqual(review.clip_plan(m, ["neutral"]), [("NU", "neutral", 4, 128)])
+            nu = ("NU", "neutral", [review.frame_time(i, 128) for i in range(5)])
+            wl = ("WL", "walk", [review.frame_time(i, 256) for i in range(7)])
+            self.assertEqual(review.clip_plan(m), [nu, wl])
+            self.assertEqual(review.clip_plan(m, ["wl"]), [wl])
+            self.assertEqual(review.clip_plan(m, ["neutral"]), [nu])
+            m.write_text(json.dumps({"modes": {"NU": dict(MONSTER["modes"]["NU"], hd_length=0.1)}}), encoding="utf-8")
+            self.assertEqual(review.clip_plan(m), [("NU", "neutral", [0.0, 0.04, 0.08, 0.1])])   # the whole HD clip at 25 fps
             with self.assertRaises(SystemExit):
                 review.clip_plan(m, ["attack9"])
         self.assertAlmostEqual(review.frame_time(5, 256), 0.2)
@@ -68,9 +72,9 @@ class Resolve(unittest.TestCase):
             (d / "u_state_machine.json").write_text(json.dumps({"states": [
                 {"name": "sc", "stateId": 0, "modeId": 7, "animationBindings": {"hth": ["skill1"]}},
                 {"name": "nu", "stateId": 1, "modeId": 1, "animationBindings": {"hth": ["neutral"]}}]}))
-            plan = [("SC", "cast", 16, 256), ("NU", "neutral", 12, 128), ("WL", "walk", 18, 256)]
+            plan = [("SC", "cast", [0.0, 0.1]), ("NU", "neutral", [0.0, 0.1]), ("WL", "walk", [0.0, 0.1])]
             out, notes = review.resolve_clips("hd/character/enemy/u.json", ["o=" + td], plan)
-        self.assertEqual([c for _m, c, _n, _s in out], ["skill1", "neutral", "walk"])
+        self.assertEqual([c for _m, c, _t in out], ["skill1", "neutral", "walk"])
         self.assertTrue(any("cast" in n and "skill1" in n for n in notes))
         self.assertTrue(any(n.startswith("WL") for n in notes))
 
@@ -141,7 +145,7 @@ class LookAndClips(unittest.TestCase):
         times = sorted(float(c[c.index("--time") + 1]) for c in calls if "walk" in c)
         self.assertAlmostEqual(times[-1], 0.2)
         # speed 208: 49.2 ms a frame; the delays follow the game's clock instead of 20 x 40 ms
-        dur = review.gif_durations(20, 208)
+        dur = review.gif_durations([review.frame_time(i, 208) for i in range(21)])
         self.assertEqual(sum(dur), 980)
         self.assertEqual(set(dur), {40, 50})
 

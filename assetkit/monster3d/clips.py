@@ -395,3 +395,93 @@ def clip_keys(T, rig, name, modes=None, style=None, notes=None):
     if spec.get("loop", False):
         keys.append((1.0, keys[0][1], False))
     return keys
+
+
+# --- native donor clips (clips_bl.py clips --native) ---------------------------------------------------------------------
+
+def native_plan(monster):
+    """{clip: {"from", "span", "anchor", "donor"}} for every clip a mode plays from a native clip ("from"; "donor"
+    names another monster whose clip it is, retargeted by chains, default the monster's donor): the native
+    motion is the foundation (retargeted, then the clip's own timing), the parametric template only a fallback.
+    span: the part of the donor clip used, as fractions [a, b] (default [0, 1]). anchor: (donor fraction, clip
+    fraction) when the mode has an event and "from_event" says where the donor's contact is (the donor's own event
+    frame / frames), so the contact lands on the mode's event frame; None keeps the donor's timing."""
+    plan = {}
+    for mode, m in monster.get("modes", {}).items():
+        if "from" not in m:
+            continue
+        span = [float(x) for x in m.get("span", (0.0, 1.0))]
+        if not 0.0 <= span[0] < span[1] <= 1.0:
+            raise ValueError("%s: span %s must be 0 <= a < b <= 1" % (mode, span))
+        anchor = None
+        if "from_event" in m and m.get("events"):
+            f = min(int(k) for k in m["events"])
+            anchor = (float(m["from_event"]), f / int(m["frames"]))
+        p = {"from": m["from"], "span": span, "anchor": anchor, "donor": m.get("donor", monster.get("donor"))}
+        if plan.get(m["clip"], p) != p:
+            raise ValueError("modes playing clip %s disagree on its native source" % m["clip"])
+        plan[m["clip"]] = p
+    return plan
+
+
+def warp(u, span, anchor=None):
+    """Donor-clip fraction shown at clip fraction u: piecewise linear through (0, a), (anchor) and (1, b), so the
+    donor's contact pose plays at the mode's event fraction (an anchor outside the span is ignored)."""
+    a, b = span
+    pts = [(0.0, a), (1.0, b)]
+    if anchor and a < anchor[0] < b and 0.0 < anchor[1] < 1.0:
+        pts.insert(1, (anchor[1], anchor[0]))
+    for (u0, s0), (u1, s1) in zip(pts, pts[1:]):
+        if u <= u1 or (u1, s1) == pts[-1]:
+            return s0 + (s1 - s0) * (min(max(u, u0), u1) - u0) / (u1 - u0)
+    return b
+
+
+def soft_clamp(deg, limit):
+    """limit x tanh(deg / limit): small swings unchanged, big ones capped (Leoric's cloth flipped 170 degrees)."""
+    return limit * math.tanh(deg / limit) if limit > 0 else deg
+
+
+def chain_phase(name):
+    """A stable 0..1 offset per chain, so no two appendages move in step."""
+    h = 0
+    for ch in name:
+        h = (h * 131 + ord(ch)) % 1000003
+    return (h % 997) / 997.0
+
+
+def wave_deg(t, length, cycles, amp, k, phase_step, phase0):
+    """Bone k's angle of a travelling wave down a chain at time t of a clip `length` seconds long: `cycles` whole
+    periods per clip (a loop stays seamless), each bone `phase_step` degrees behind its parent."""
+    return amp * math.sin(2 * math.pi * (cycles * t / length + phase0) - math.radians(phase_step) * k)
+
+
+def mode_length(m):
+    """Seconds a mode's HD clip lasts: "hd_length" when given (a loop the donor paces slower than its classic frames,
+    as diablo's 3.9 s idle over 1.28 s of classic frames), else the classic frames / fps."""
+    if "hd_length" in m:
+        return float(m["hd_length"])
+    return int(m["frames"]) / (25.0 * int(m["speed"]) / 256)
+
+
+def clip_length(monster, clip):
+    """The HD length of a clip: the first mode playing it (an alias plays its source's)."""
+    src = monster.get("aliases", {}).get(clip, clip)
+    for m in monster["modes"].values():
+        if m["clip"] == src:
+            return mode_length(m)
+    raise ValueError("no mode plays clip %s" % clip)
+
+
+def whip_share(depth):
+    """{bone: share} of a chain's tip total per bone, (d + 1) / sum over the chain's depths: a bone at depth d (0 at the
+    root) moves d + 1 times the root's part, so the root stays on the body and the tip whips; the shares down any one
+    path from the root to the deepest tip sum to 1."""
+    n = max(depth.values()) + 1
+    total = n * (n + 1) / 2.0
+    return {b: (d + 1) / total for b, d in depth.items()}
+
+
+def native_donors(monster):
+    """The donors whose native clips the modes use: the monster's own donor (name-matched) and others (by chains)."""
+    return sorted({m.get("donor", monster.get("donor")) for m in monster.get("modes", {}).values() if "from" in m})

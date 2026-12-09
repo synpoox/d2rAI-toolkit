@@ -2,6 +2,8 @@
 
   blender -b old.blend -noaudio --python clips_bl.py -- dump <src.npz> [--actions walk,attack1]
   python -m assetkit.monster3d reapply donor <donor> <src.npz> [--clips walk,attack1] [--fps 25]
+  python -m assetkit.monster3d reapply chains <donor> <src.npz> --onto <export/bind.npz> --classification <rig/classification.json>
+                                              [--clips death] [--ignore words]
   blender -b new.blend -noaudio --python clips_bl.py -- reapply <src.npz> --save <out.blend> [--actions walk,attack1]
 
 A source (src.npz) holds bone names, parents, the bind world matrices and, per clip, the posed world matrices at every
@@ -133,8 +135,8 @@ def load_source(path):
         return [str(n) for n in z["names"]], [int(p) for p in z["parent"]], z["bind"], clips
 
 
-def donor_source(donor, out, wanted=None, fps=25.0):
-    """The donor's own clips as a source: posed worlds at every 1/fps of each clip (frames 0..n)."""
+def donor_clips(donor, wanted=None, fps=25.0):
+    """The donor's bones (author.donor_skeleton) and its own clips: posed worlds at every 1/fps of each clip."""
     from assetkit.monster3d import common
     from assetkit.monster3d.author import donor_skeleton, prefetch
     from assetkit.view import gr2
@@ -154,8 +156,177 @@ def donor_source(donor, out, wanted=None, fps=25.0):
     for c in pick:
         fr = sample_frames(clip_set[c].duration, fps)
         clips[c] = (fr, np.array([gr2.pose_at(sk, clip_set[c], float(f) / fps).worlds for f in fr]))
+    return bones, clips
+
+
+def donor_source(donor, out, wanted=None, fps=25.0):
+    """The donor's own clips as a source: posed worlds at every 1/fps of each clip (frames 0..n)."""
+    bones, clips = donor_clips(donor, wanted, fps)
+    names = [b["name"] for b in bones]
     save_source(out, names, [b["parent"] for b in bones], [b["world"] for b in bones], clips)
-    print("source %s: %d bones, clips %s -> %s" % (donor, len(names), ", ".join(pick), out))
+    print("source %s: %d bones, clips %s -> %s" % (donor, len(names), ", ".join(clips), out))
+
+
+# --- another skeleton's clips, by chains ----------------------------------------------------------------------------------
+
+def _rot_between(u, v):
+    """The smallest rotation (3x3) taking direction u to direction v."""
+    u, v = u / (np.linalg.norm(u) or 1.0), v / (np.linalg.norm(v) or 1.0)
+    c, ax = float(u @ v), np.cross(u, v)
+    s = np.linalg.norm(ax)
+    if s < 1e-9:
+        if c > 0:
+            return np.eye(3)
+        p = np.cross(u, [1.0, 0, 0] if abs(u[0]) < 0.9 else [0, 1.0, 0])
+        p /= np.linalg.norm(p)
+        return 2 * np.outer(p, p) - np.eye(3)
+    k = ax / s
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + s * K + (1 - c) * K @ K
+
+
+def chain_paths(cls, names, parent, heads):
+    """{chain id: (role, side, [bone index along the chain's main line, root first])}; heads in any one space."""
+    from assetkit.monster3d import clips as _clips
+    idx = {n: i for i, n in enumerate(names)}
+    par = {n: (names[parent[i]] if parent[i] >= 0 else None) for i, n in enumerate(names)}
+    hd = {n: tuple(heads[i]) for i, n in enumerate(names)}
+    out = {}
+    for c in cls["chains"]:
+        mem = [b for b in c["bones"] if b in idx]
+        if len(mem) < 2 or c["root"] not in idx:
+            continue
+        out[c["id"]] = (c["role"], c["side"], [idx[b] for b in _clips._path(c["root"], set(mem), par, hd)])
+    return out
+
+
+def pelvis(paths, parent):
+    """The trunk's root: the deepest common ancestor (inclusive) of the axial chain's root and the leg chains' roots
+    (diablo: root_main above the spine; megademon1: cog, the first bone of its axial line)."""
+    def up(i):
+        out = []
+        while i >= 0:
+            out.append(i)
+            i = parent[i]
+        return out
+    roots = [v[2][0] for v in paths.values() if v[0] in ("axial", "leg")]
+    ax = [v[2][0] for v in paths.values() if v[0] == "axial"]
+    if not ax:
+        return None
+    common = set(up(ax[0]))
+    for r in roots:
+        common &= set(up(r))
+    return next((i for i in up(ax[0]) if i in common), None)
+
+
+def chain_map(src, tgt):
+    """{target bone: source bone} by chains: each target chain takes the source chain of its role and side (the n-th of
+    several, in id order), and each bone on its main line the source bone at the nearest fraction of the line's
+    length; the pelvis (`pelvis`) maps to the source's. src / tgt: (paths, heads, parent)."""
+    (sp, sh, spar), (tp, th, tpar) = src, tgt
+
+    def fracs(path, H):
+        d = np.r_[0, np.cumsum([np.linalg.norm(H[b] - H[a]) for a, b in zip(path, path[1:])])]
+        return d / (d[-1] or 1.0)
+    sP, tP = pelvis(sp, spar), pelvis(tp, tpar)
+    sp = {k: (v[0], v[1], [i for i in v[2] if i != sP]) for k, v in sp.items()}     # the pelvis maps apart
+    tp = {k: (v[0], v[1], [i for i in v[2] if i != tP]) for k, v in tp.items()}
+    by = {}
+    for cid in sorted(sp):
+        by.setdefault(sp[cid][:2], []).append(cid)
+    seen, out = {}, {}
+    for cid in sorted(tp):
+        role, side, path = tp[cid]
+        k = seen.get((role, side), 0)
+        seen[(role, side)] = k + 1
+        cands = by.get((role, side)) or by.get((role, "C"))
+        if not cands:
+            continue
+        spath = sp[cands[min(k, len(cands) - 1)]][2]
+        sf, tf = fracs(spath, sh), fracs(path, th)
+        if len(path) < 2 or len(spath) < 2:
+            continue
+        for b, f in zip(path, tf):
+            out[b] = spath[int(np.argmin(np.abs(sf - f)))]
+    if sP is not None and tP is not None:
+        out[tP] = sP
+    return out
+
+
+def chain_retarget(src_bind, src_parent, src_worlds, tgt_bind, tgt_parent, bone_map, pelvis):
+    """Target worlds (frames, bones, 4, 4) for source worlds of another skeleton. A mapped bone turns as its source bone
+    turns from the source's bind, after a rest alignment taking the target bone's rest direction onto its source's
+    (the two binds need not share a pose); an unmapped one rides rigidly on its parent. Every head is placed from its
+    parent with the target's own bone offset; the pelvis (target, source) moves as the source's does, scaled by the
+    two pelvis heights (y up)."""
+    sB = np.array([rigid(m) for m in src_bind])
+    tB = np.array([rigid(m) for m in tgt_bind])
+    tkids = [[] for _ in tgt_parent]
+    for i, p in enumerate(tgt_parent):
+        if p >= 0:
+            tkids[p].append(i)
+    inv = {}
+    for t, s in bone_map.items():
+        inv.setdefault(s, t)
+
+    def tdir(i):
+        ks = [k for k in tkids[i] if k in bone_map] or tkids[i]
+        if ks:
+            return tB[ks[0]][:3, 3] - tB[i][:3, 3]
+        return tB[i][:3, 3] - tB[tgt_parent[i]][:3, 3] if tgt_parent[i] >= 0 else np.array([0, 1.0, 0])
+    A = {}
+    for t, s in bone_map.items():
+        ks = [k for k in tkids[t] if k in bone_map]
+        if ks:
+            sd = sB[bone_map[ks[0]]][:3, 3] - sB[s][:3, 3]
+        elif tgt_parent[t] in bone_map:
+            sd = sB[s][:3, 3] - sB[bone_map[tgt_parent[t]]][:3, 3]
+        else:
+            sd = tdir(t)
+        A[t] = _rot_between(tdir(t), sd) if np.linalg.norm(sd) > 1e-6 else np.eye(3)
+    tp_, sp_ = pelvis
+    k = (tB[tp_][1, 3] / sB[sp_][1, 3]) if abs(sB[sp_][1, 3]) > 1e-6 else 1.0
+    order = topo(tgt_parent)
+    out = np.zeros((len(src_worlds), len(tgt_parent), 4, 4))
+    for f, SW in enumerate(src_worlds):
+        SW = np.array([rigid(m) for m in SW])
+        TW = out[f]
+        for i in order:
+            p = tgt_parent[i]
+            lb = tB[i] if p < 0 else np.linalg.inv(tB[p]) @ tB[i]
+            TW[i] = lb if p < 0 else TW[p] @ lb
+            s = bone_map.get(i)
+            if s is not None:
+                TW[i][:3, :3] = SW[s][:3, :3] @ sB[s][:3, :3].T @ A[i] @ tB[i][:3, :3]
+            if i == tp_:
+                TW[i][:3, 3] = tB[i][:3, 3] + k * (SW[sp_][:3, 3] - sB[sp_][:3, 3])
+    return out
+
+
+def chains_source(donor, out, onto_bind, onto_cls, wanted=None, fps=25.0, ignore=()):
+    """The donor's clips retargeted by chains onto another skeleton (onto_bind: an export's bind.npz; onto_cls: its rig
+    classification.json), written as a reapply source in the target's own names, so `clips_bl.py` takes it as it takes
+    the target donor's own clips."""
+    import json
+    from assetkit.monster3d import rigfit
+    bones, clips = donor_clips(donor, wanted, fps)
+    sb = [dict(b, world=rigid(b["world"]).tolist()) for b in bones]
+    scls = rigfit.classify({"bones": sb, "ignore": list(ignore)})
+    with np.load(onto_bind) as z:
+        tn, tpar, tB = [str(n) for n in z["names"]], [int(p) for p in z["parent"]], np.array(z["world"], float)
+    tcls = json.loads(Path(onto_cls).read_text(encoding="utf-8"))
+    spar = [b["parent"] for b in bones]
+    sB = np.array([rigid(b["world"]) for b in bones])
+    sp = chain_paths(scls, [b["name"] for b in bones], spar, sB[:, :3, 3])
+    tp = chain_paths(tcls, tn, tpar, tB[:, :3, 3])
+    bm = chain_map((sp, sB[:, :3, 3], spar), (tp, tB[:, :3, 3], tpar))
+    pel = pelvis(tp, tpar)
+    if pel is None or pel not in bm:
+        raise SystemExit("chains: no trunk to map (the target's axial chain or the donor's)")
+    res = {c: (fr, chain_retarget(sB, spar, W, tB, tpar, bm, (pel, bm[pel]))) for c, (fr, W) in clips.items()}
+    save_source(out, tn, tpar, tB, res)
+    print("source %s by chains onto %d bones (%d mapped; chains %s), clips %s -> %s"
+          % (donor, len(tn), len(bm), ", ".join(sorted({tp[c][0] + "_" + tp[c][1] for c in tp})), ", ".join(res), out))
 
 
 def sample_frames(duration, fps):
@@ -180,7 +351,19 @@ def main(argv=None):
     d.add_argument("out")
     d.add_argument("--clips", default=None)
     d.add_argument("--fps", type=float, default=25.0)
+    c = sub.add_parser("chains", help="another skeleton's clips, mapped by rig chains onto a fitted master's skeleton")
+    c.add_argument("donor")
+    c.add_argument("out")
+    c.add_argument("--onto", required=True, help="the master export's bind.npz")
+    c.add_argument("--classification", required=True, help="the master's rig/classification.json")
+    c.add_argument("--clips", default=None)
+    c.add_argument("--fps", type=float, default=25.0)
+    c.add_argument("--ignore", default="", help="name words of the donor's bones to leave out of its chains")
     a = ap.parse_args(argv)
+    if a.cmd == "chains":
+        chains_source(a.donor, a.out, a.onto, a.classification, a.clips.split(",") if a.clips else None, a.fps,
+                      [w for w in a.ignore.split(",") if w])
+        return 0
     donor_source(a.donor, a.out, a.clips.split(",") if a.clips else None, a.fps)
     return 0
 

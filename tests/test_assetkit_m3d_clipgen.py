@@ -208,3 +208,51 @@ class ClipsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeTiming(unittest.TestCase):
+    MON = {"donor": "d", "modes": {
+        "A1": {"clip": "attack1", "frames": 10, "speed": 256, "events": {"4": 1}, "from": "attack1", "from_event": 0.6},
+        "NU": {"clip": "neutral", "frames": 15, "speed": 180, "from": "neutral", "hd_length": 2.5},
+        "DT": {"clip": "death", "frames": 30, "speed": 130, "from": "death", "donor": "other", "span": [0.2, 0.8]},
+        "WL": {"clip": "walk", "frames": 12, "speed": 180}}}
+
+    def test_plan_anchor_and_donors(self):
+        p = clips.native_plan(self.MON)
+        self.assertEqual(sorted(p), ["attack1", "death", "neutral"])            # walk stays a template clip
+        self.assertEqual(p["attack1"]["anchor"], (0.6, 0.4))
+        self.assertEqual(p["death"]["donor"], "other")
+        self.assertEqual(p["neutral"]["donor"], "d")
+        self.assertEqual(clips.native_donors(self.MON), ["d", "other"])
+        with self.assertRaises(ValueError):
+            clips.native_plan({"modes": {"X": dict(self.MON["modes"]["DT"], span=[0.8, 0.2])}})
+
+    def test_warp_lands_the_contact_on_the_event(self):
+        span, anchor = (0.0, 1.0), (0.6, 0.4)
+        self.assertAlmostEqual(clips.warp(0.4, span, anchor), 0.6)
+        self.assertAlmostEqual(clips.warp(0.0, span, anchor), 0.0)
+        self.assertAlmostEqual(clips.warp(1.0, span, anchor), 1.0)
+        self.assertAlmostEqual(clips.warp(0.5, (0.2, 0.8)), 0.5)
+        us = [i / 20 for i in range(21)]
+        self.assertTrue(all(clips.warp(a, span, anchor) <= clips.warp(b, span, anchor) for a, b in zip(us, us[1:])))
+
+    def test_lengths(self):
+        self.assertAlmostEqual(clips.clip_length(self.MON, "neutral"), 2.5)                # hd_length wins
+        self.assertAlmostEqual(clips.clip_length(self.MON, "attack1"), 0.4)                 # 10 frames at 256
+        self.assertAlmostEqual(clips.clip_length(dict(self.MON, aliases={"fidget": "neutral"}), "fidget"), 2.5)
+
+
+class Secondary(unittest.TestCase):
+    def test_whip_share_root_light_tip_heavy(self):
+        sh = clips.whip_share({"a": 0, "b": 1, "c": 2, "c2": 2})
+        self.assertAlmostEqual(sh["a"] + sh["b"] + sh["c"], 1.0)                        # one path sums to the tip total
+        self.assertLess(sh["a"], sh["b"])
+        self.assertEqual(sh["c"], sh["c2"])
+
+    def test_soft_clamp_and_wave(self):
+        self.assertAlmostEqual(clips.soft_clamp(1.0, 35), 1.0, places=2)
+        self.assertLess(clips.soft_clamp(500, 35), 35)
+        a = [clips.wave_deg(t, 2.0, 2, 10, 0, 30, 0.25) for t in (0.0, 2.0)]
+        self.assertAlmostEqual(a[0], a[1])                                                  # whole cycles: seamless loop
+        self.assertNotAlmostEqual(clips.wave_deg(0.3, 2.0, 1, 10, 0, 30, 0), clips.wave_deg(0.3, 2.0, 1, 10, 2, 30, 0))
+        self.assertNotEqual(clips.chain_phase("wing_L"), clips.chain_phase("wing_R"))

@@ -26,6 +26,7 @@ Renders go through `python -m assetkit.view render --rig game`; nothing here jud
 """
 import argparse
 import json
+import math
 
 import subprocess
 import sys
@@ -158,14 +159,22 @@ def look_form(out, image):
 # ---- clips --------------------------------------------------------------------------------------------------------
 
 def clip_plan(monster, wanted=None):
-    """[(mode code, clip, frames, speed)] from monster.json's modes, picked by clip name or mode code (case ignored)."""
+    """[(mode code, clip, times)] from monster.json's modes, picked by clip name or mode code (case ignored): times are
+    the seconds the review samples, every gameplay frame (i x 256 / (25 x speed)), or every 1/25 s of an "hd_length"
+    clip (an idle the donor paces slower than its classic frames plays its whole HD length in game)."""
     modes = json.loads(Path(monster).read_text(encoding="utf-8"))["modes"]
     want = {w.lower() for w in wanted} if wanted else None
     plan = []
     for code, m in modes.items():
         clip = m.get("clip", code)
         if want is None or code.lower() in want or clip.lower() in want:
-            plan.append((code, clip, int(m["frames"]), int(m.get("speed", 256))))
+            if "hd_length" in m:
+                L = float(m["hd_length"])
+                times = [i / 25.0 for i in range(max(1, math.ceil(L * 25 - 1e-6)))] + [L]
+            else:
+                n, speed = int(m["frames"]), int(m.get("speed", 256))
+                times = [frame_time(i, speed) for i in range(n + 1)]
+            plan.append((code, clip, times))
     if want is not None and not plan:
         raise SystemExit("no mode or clip named %s in %s" % (",".join(sorted(want)), monster))
     return plan
@@ -188,7 +197,7 @@ def resolve_clips(unit, roots, plan):
             from assetkit.view import gr2
             anims = set(gr2.load_clips((d / "animation" / "combined.animations").read_bytes()))
     out, notes = [], []
-    for code, clip, n, speed in plan:
+    for code, clip, times in plan:
         bound = None
         if sm is not None:
             try:
@@ -200,14 +209,14 @@ def resolve_clips(unit, roots, plan):
         name = bound or clip
         if anims is not None and name not in anims:
             notes.append("%s: no clip %s in combined.animations: the render shows the rest pose" % (code, name))
-        out.append((code, name, n, speed))
+        out.append((code, name, times))
     return out, notes
 
 
-def gif_durations(n, speed):
-    """Per-frame GIF delays (ms, 10 ms steps) whose running sum follows the game's frame times, so the loop lasts
-    n x 256 / (25 x speed) seconds instead of n rounded delays."""
-    edges = [round(frame_time(i, speed) * 100) * 10 for i in range(n + 1)]
+def gif_durations(times):
+    """Per-frame GIF delays (ms, 10 ms steps) whose running sum follows the frame times (the last one is the clip's
+    end), so the loop lasts the clip's length instead of n rounded delays."""
+    edges = [round(t * 100) * 10 for t in times]
     return [max(10, b - a) for a, b in zip(edges, edges[1:])]
 
 
@@ -229,13 +238,14 @@ def clips(a, render=run_all):
         print("review clips: " + m)
     size = "%dx%d" % (int(a.size * a.scale), int(a.size * a.scale))
     cmds = []
-    for _code, clip, n, speed in plan:
+    for _code, clip, times in plan:
         tmp = out / ("r_" + clip)
-        cmds += [render_cmd(a.unit, a.root, tmp, "f%02d" % i, dirs, clip, frame_time(i, speed), a.scale, size)
-                 for i in range(n)]
+        cmds += [render_cmd(a.unit, a.root, tmp, "f%02d" % i, dirs, clip, t, a.scale, size)
+                 for i, t in enumerate(times[:-1])]
     render(cmds)
     written = []
-    for _code, clip, n, speed in plan:
+    for _code, clip, times in plan:
+        n = len(times) - 1
         tmp = out / ("r_" + clip)
         ims = [[load(tmp / ("f%02d_d%02d.png" % (i, d))) for i in range(n)] for d in dirs]
         cut_off = ["f%d facing %d" % (i, d) for d, r in zip(dirs, ims) for i, im in enumerate(r) if touches_edge(im)]
@@ -253,7 +263,7 @@ def clips(a, render=run_all):
                 f.paste(cut[k][i], (w * k, 0))
             frames.append(f)
         gif = out / ("%s.gif" % clip)
-        frames[0].save(gif, save_all=True, append_images=frames[1:], duration=gif_durations(n, speed), loop=0)
+        frames[0].save(gif, save_all=True, append_images=frames[1:], duration=gif_durations(times), loop=0)
         print("clip", clip, n, "frames", g.name, gif.name)
         written += [g, gif]
     return written

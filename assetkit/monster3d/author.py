@@ -55,7 +55,8 @@ PALETTE_LAST = 224          # indices above differ per act palette
 
 
 def mode_length(m: dict) -> float:
-    return int(m["frames"]) / (25.0 * int(m["speed"]) / 256)
+    from assetkit.monster3d import clips
+    return clips.mode_length(m)
 
 
 def prefetch(donor: str):
