@@ -406,6 +406,8 @@ def cmd_reapply(a):
 
 def _lerp_frames(fr, vals, s, quat=False):
     """vals sampled at source frames fr, read at source frame s (nlerp for quaternions, one hemisphere already)."""
+    if len(fr) < 2:
+        return list(vals[0])
     j = max(0, min(len(fr) - 2, int(np.searchsorted(fr, s, side="right")) - 1))
     w = 0.0 if fr[j + 1] == fr[j] else min(max((s - fr[j]) / (fr[j + 1] - fr[j]), 0.0), 1.0)
     v = [(1 - w) * x + w * y for x, y in zip(vals[j], vals[j + 1])]
@@ -457,7 +459,7 @@ def key_secondary(rig, act, chains, length, loop, cfg):
     swing soft-clamped (clips.soft_clamp); amp and limit are the chain's tip totals, split down its depth growing
     toward the tip (clips.whip_share: the root stays with the body, the tip whips); its target sways by clips.wave_deg about body axes carried by the chain's
     parent. Loops simulate two cycles first and key the third, so the seam meets; one-shots settle on the first pose
-    first. Keys every 1/25 s over the action's frame range; the chains' own keys are replaced."""
+    first. Keys every 1/25 s over the action's frame range; the chains' own keys (native ones too) are replaced."""
     sc = bpy.context.scene
     f0, f1 = act.frame_range
     hz, key_hz = 60.0, 25.0
@@ -472,20 +474,23 @@ def key_secondary(rig, act, chains, length, loop, cfg):
     key_times = [k / key_hz for k in range(int(math.floor(length * key_hz + 1e-6)) + 1)]
     if key_times[-1] < length - 1e-6:
         key_times.append(length)
+    nxt = 0                                       # the next key time to record: exactly one sample per key
     for st in range(steps + 1):
         t = st * dt - warm
         u = (t % length) / length if loop else min(max(t, 0.0), length) / length
         fr = f0 + u * (f1 - f0)
         fi = math.floor(fr)
         sc.frame_set(int(fi), subframe=fr - fi)
-        record = t >= -1e-9 and any(abs(t - kt) < dt / 2 for kt in key_times)
+        record = nxt < len(key_times) and (t >= key_times[nxt] - dt / 2 or st == steps)
+        if record:
+            nxt += 1
         for ch in chains:
             c = ch["cfg"]
             F = {}
             for k, b in enumerate(ch["order"]):
                 pbone = rig.data.bones[b].parent
                 Pp = F[pbone.name] if pbone.name in F else rig.pose.bones[pbone.name].matrix
-                base = Pp @ rest[pbone.name].inverted() @ rest[b]
+                base = base0 = Pp @ rest[pbone.name].inverted() @ rest[b]
                 if b in ch["roots"] and ch.get("follow"):     # a root grown out of a limb rides on it, part of the way
                     fb, fw = ch["follow"]
                     on = rig.pose.bones[fb].matrix @ rest[fb].inverted() @ rest[b]
@@ -518,21 +523,21 @@ def key_secondary(rig, act, chains, length, loop, cfg):
                 sw = d0.rotation_difference(d1)
                 F[b] = Matrix.Translation(head) @ sw.to_matrix().to_4x4() @ Matrix.Translation(-head) @ T
                 if record:
-                    rec[ch["name"]][b].append((base.inverted() @ F[b]).to_quaternion())
+                    rec[ch["name"]][b].append(base0.inverted() @ F[b])     # the pose basis: playback starts from base0
     nk = len(key_times)
     frames = [f0 + (kt / length) * (f1 - f0) for kt in key_times]
     for ch in chains:
         for b in ch["bones"]:
-            qs = rec[ch["name"]][b][:nk]
-            if len(qs) < nk:
-                qs += [qs[-1]] * (nk - len(qs))
+            ms = rec[ch["name"]][b][:nk]
             if loop:
-                qs[-1] = qs[0]
+                ms[-1] = ms[0]
             pb = rig.pose.bones[b]
             pb.rotation_mode = "QUATERNION"
             for fc in [f for f in act.fcurves if f.data_path in (pb.path_from_id("rotation_quaternion"), pb.path_from_id("location"))]:
                 act.fcurves.remove(fc)
-            put_keys(act, pb, "rotation_quaternion", frames, reapply.hemisphere([list(q) for q in qs]))
+            put_keys(act, pb, "rotation_quaternion", frames, reapply.hemisphere([list(m.to_quaternion()) for m in ms]))
+            if any(m.translation.length > 1e-6 for m in ms):          # a followed root moves off its parent
+                put_keys(act, pb, "location", frames, [list(m.translation) for m in ms])
 
 
 def secondary_chains(rig, cls, spec, T):

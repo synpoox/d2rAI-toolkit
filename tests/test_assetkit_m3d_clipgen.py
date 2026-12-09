@@ -225,6 +225,8 @@ class NativeTiming(unittest.TestCase):
         self.assertEqual(p["neutral"]["donor"], "d")
         self.assertEqual(clips.native_donors(self.MON), ["d", "other"])
         with self.assertRaises(ValueError):
+            clips.native_donors({"modes": {"A1": {"from": "attack1"}}})
+        with self.assertRaises(ValueError):
             clips.native_plan({"modes": {"X": dict(self.MON["modes"]["DT"], span=[0.8, 0.2])}})
 
     def test_warp_lands_the_contact_on_the_event(self):

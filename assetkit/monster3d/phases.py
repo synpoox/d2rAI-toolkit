@@ -185,7 +185,7 @@ def clips_run(w) -> list:
             bind = w.dir / "clips" / "bind.npz"
             _blender(w.dir / "master.blend", "clips_bl.py", "bind", bind)
             _sh([sys.executable, "-m", "assetkit.monster3d", "reapply", "chains", d, src, "--onto", bind,
-                 "--classification", w.dir / "rig" / "classification.json", "--ignore", ",".join(m.get("rig_ignore", ()))])
+                 "--classification", w.dir / "rig" / "classification.json"])
         native += ["--native", "%s=%s" % (d, src)]
     if not native:                        # the Leoric and Lucion pilots both shipped stiff template clips this way
         print("clips: WARNING no mode plays a native clip (\"from\"): parametric templates only, which read as legacy"

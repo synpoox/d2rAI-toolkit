@@ -484,4 +484,7 @@ def whip_share(depth):
 
 def native_donors(monster):
     """The donors whose native clips the modes use: the monster's own donor (name-matched) and others (by chains)."""
-    return sorted({m.get("donor", monster.get("donor")) for m in monster.get("modes", {}).values() if "from" in m})
+    ds = {m.get("donor", monster.get("donor")) for m in monster.get("modes", {}).values() if "from" in m}
+    if None in ds:
+        raise ValueError("a mode plays a native clip (\"from\") but neither it nor the monster names a \"donor\"")
+    return sorted(ds)
