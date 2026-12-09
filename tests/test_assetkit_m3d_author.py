@@ -39,6 +39,19 @@ def bone(name, parent, world):
 
 
 class AuthorTest(unittest.TestCase):
+    def test_hd_states_are_bound_to_the_monsters_weapon_class(self):
+        sm = {"states": [{"modeId": 1, "_name": "Idle", "animationBindings": {"1hs": ["idle_a"]}},
+                         {"modeId": 100, "_name": "Walk", "animationBindings": {"1hs": ["walk_a", "walk_b"]}},
+                         {"modeId": 4, "_name": "Hit", "animationBindings": {"1hs": ["hit_a"]}}]}
+        modes = {"NU": {"clip": "idle"}, "WL": {"clip": "walk"}}
+        author.bind_states(sm, "hth", modes, {"idle_a": "idle", "walk_a": "walk"})
+        for st in sm["states"]:
+            self.assertIn("hth", st["animationBindings"])
+        by = {st["_name"]: st["animationBindings"] for st in sm["states"]}
+        self.assertEqual(by["Idle"], {"1hs": ["idle_a"], "hth": ["idle_a"]})
+        self.assertEqual(by["Walk"], {"1hs": ["walk_a"], "hth": ["walk_a"]})
+        self.assertEqual(by["Hit"], {"1hs": ["hit_a"], "hth": ["hit_a"]})
+
     def test_mode_length_is_classic_timing(self):
         self.assertAlmostEqual(author.mode_length({"frames": 14, "speed": 200}), 14 / (25 * 200 / 256))
         self.assertAlmostEqual(author.mode_length({"frames": 8, "speed": 256}), 0.32)

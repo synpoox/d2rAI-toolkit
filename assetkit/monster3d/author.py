@@ -171,6 +171,20 @@ def body_mesh(tree, material=None) -> str:
     return max(meshes, key=lambda me: len(me["PrimaryVertexData"]["Vertices"].obj or []))["Name"]
 
 
+def bind_states(sm, wclass, modes, host):
+    """Bind every state to the monster's weapon class, and a mode's state to its clip for every class."""
+    for st in sm["states"]:
+        # the game looks a state up by the monster's weapon class (monstats2 BaseW): a donor bound to another class
+        # (skeleton1: 1hs) leaves the monster with no animation state at all
+        b = st.get("animationBindings") or {}
+        if b and wclass not in b:
+            b[wclass] = next(iter(b.values()))
+        for mode, mm in modes.items():
+            if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
+                bound = next((h for h, c in host.items() if c == mm["clip"]), mm["clip"])
+                st["animationBindings"] = {k: [bound] for k in st["animationBindings"]}
+
+
 def set_stem(name: str, i: int) -> str:
     """Texture file stem of texture set i: the donor-named one for set 0."""
     return name if i == 0 else "%s_s%d" % (name, i)
@@ -363,11 +377,7 @@ def cmd_hd(a):
     # state machine: a mode's state plays its clip only (the donor's walk picks between walk and walk2)
     sm_path = out / folder / ("%s_state_machine.json" % name)
     sm = json.loads(sm_path.read_text(encoding="utf-8"))
-    for st in sm["states"]:
-        for mode, mm in m["modes"].items():
-            if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
-                bound = next((h for h, c in host.items() if c == mm["clip"]), mm["clip"])
-                st["animationBindings"] = {k: [bound] for k in st["animationBindings"]}
+    bind_states(sm, m.get("legacy", {}).get("wclass", "hth"), m["modes"], host)
     sm_path.write_text(json.dumps(sm, indent=1), encoding="utf-8")
 
     # unit scale: the torso entity carries the master's d2r_scale
