@@ -474,15 +474,20 @@ mode `monster.json` lists, in HD and in Legacy, that a reviewer reads without th
 5. Watch the modes (`unit_probe.py --seconds 40 --radius 10`, with `--hit` for GH) and take a `game_ctl.py shot` in
    each mode; crop around the unit (`unit_probe.aim` gives its window point, roughly: the camera moves it by tens of
    pixels). Look at each crop: the unit must be whole and readable.
-6. DT and DD: `cheat killmonster` kills *a* nearby monster, not necessarily yours; repeat it until yours is in DT,
-   then shoot DT and DD. Kill summons and minions before the next spawn.
-7. Press `g` (Legacy), go to fresh ground, repeat 4 to 6; press `g` again at the end. Stop the game and unlock.
+6. DT and DD, in their own spawn once the other modes are shot: with the labels off (step 3), spawn the unit about
+   (10, -10) from the player, so it falls clear of the player's aura, and `cheat killmonster` at once, before it walks
+   over. Shoot every ~0.35 s for 4 s: DT starts within about 0.3 s, DD follows about a second later. The debug
+   overlay's `ITEM LEVEL: 1` lines stay under the drop, below the corpse; crop above them. killmonster kills *a*
+   nearby monster: in a quiet spot that is yours, else repeat it until yours is in DT.
+7. Press `g` (Legacy), go to fresh ground or spawn on the other side, (-10, 10), repeat 4 to 6; press `g` again at the end. Stop the game and unlock.
 8. Put the crops in `<work>/game/<hd|legacy>/<MODE>.png` with a `check.json` (captured and missing modes, each crop's
    sha256, the `blz-log.txt` lines that name the unit) so `author manifest` lists them. A mode the AI never chose is
    listed as missing with the reason.
 
-[`testing/monster_check.py`](../testing/monster_check.py) is an optional helper for steps 4 to 8 (it catches each
-mode's first frame and writes the crops and `check.json`); the agent still does 1 to 3, reads every crop and decides.
+[`testing/monster_check.py`](../testing/monster_check.py) is an optional helper for steps 4, 5 and 8 in the living
+modes (pass `--modes` without DT and DD; it catches each mode's first frame and writes the crops and `check.json`).
+DT and DD come from the death spawn of steps 6 and 7, driven by hand. The agent still does 1 to 3, reads every crop
+and decides.
 
 ### Slot commands for a lane
 
