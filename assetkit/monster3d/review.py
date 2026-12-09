@@ -3,7 +3,7 @@
   python -m assetkit.monster3d review look    --work W --unit <asset json> --native <asset json> --root R [--root ...]
         [--facings 0,16,40] [--clip neutral] [--time 0] [--round N]
   python -m assetkit.monster3d review clips   --work W --unit <asset json> --monster <monster.json> --root R [--root ...]
-        [--clips walk,A1,...] [--facings 0,16,40] [--scale 2] [--round N]
+        [--clips walk,A1,...] [--facings 0,16,40] [--scale 2] [--size 320] [--round N]
   python -m assetkit.monster3d review stages  --work W <stage dir> [<stage dir> ...] [--round N]
   python -m assetkit.monster3d review stretch --work W <stage overlay> --clip walk [--time T] [--folder F] [--part-bone B]
         [--facings 0,16,40] [--round N]
@@ -12,9 +12,11 @@ Every command writes into <work>/review/<n>/: a new round n unless --round names
 
 look: the unit at game size (x1, shown x4 without smoothing) and at x4, the given facings, next to a native unit
   (`--native`, e.g. hd/character/enemy/skeleton1.json) with the same rig, light and background: look.png.
-clips: per clip (monster.json modes, by clip name or mode code; default all), every gameplay frame at the game's time
-  (frame x 256 / (25 x speed), as the game plays the mode) for each facing: <clip>_grid.png (a row per facing, cropped
-  to the figure) and <clip>.gif at game speed (the facings side by side).
+clips: per clip (monster.json modes, by clip name or mode code; default all; each mode's clip as the exported state
+  machine binds it), every gameplay frame at the game's time (frame x 256 / (25 x speed), as the game plays the mode)
+  for each facing: <clip>_grid.png (a row per facing, cropped to the figure) and <clip>.gif at game speed (the facings
+  side by side). A mode the state machine does not bind, a clip missing from the animations, and a frame that touches
+  the canvas edge are printed.
 stages: the stage-gate contact sheet: a row per stage folder (label = folder name, the loss note from its note.txt),
   a column per view (each PNG's stem, in first-seen order): stages.png.
 stretch: the clip frame with the most stretch (s5_stretch's worst sample, or --time), each vertex coloured by its
@@ -136,17 +138,62 @@ def look(a, render=run_all):
 # ---- clips --------------------------------------------------------------------------------------------------------
 
 def clip_plan(monster, wanted=None):
-    """[(clip, frames, speed)] from monster.json's modes, picked by clip name or mode code (case ignored)."""
+    """[(mode code, clip, frames, speed)] from monster.json's modes, picked by clip name or mode code (case ignored)."""
     modes = json.loads(Path(monster).read_text(encoding="utf-8"))["modes"]
     want = {w.lower() for w in wanted} if wanted else None
     plan = []
     for code, m in modes.items():
         clip = m.get("clip", code)
         if want is None or code.lower() in want or clip.lower() in want:
-            plan.append((clip, int(m["frames"]), int(m.get("speed", 256))))
+            plan.append((code, clip, int(m["frames"]), int(m.get("speed", 256))))
     if want is not None and not plan:
         raise SystemExit("no mode or clip named %s in %s" % (",".join(sorted(want)), monster))
     return plan
+
+
+def resolve_clips(unit, roots, plan):
+    """Each mode's clip as the exported unit plays it: its state machine's binding (<unit folder>/*_state_machine.json
+    under a root) when there is one, else monster.json's name. Returns (plan with resolved names, notes): a note for
+    every mode the state machine does not bind, or whose clip is not in combined.animations (the viewer would show the
+    rest pose)."""
+    from assetkit.view.player import StateMachine
+    folder = Path(unit).with_suffix("")
+    sm, anims = None, None
+    for r in roots:
+        d = Path(r.split("=", 1)[-1]) / folder
+        if sm is None and d.is_dir():
+            f = next(iter(sorted(d.glob("*_state_machine.json"))), None)
+            sm = StateMachine.from_json(f.read_text(encoding="utf-8")) if f else None
+        if anims is None and (d / "animation" / "combined.animations").is_file():
+            from assetkit.view import gr2
+            anims = set(gr2.load_clips((d / "animation" / "combined.animations").read_bytes()))
+    out, notes = [], []
+    for code, clip, n, speed in plan:
+        bound = None
+        if sm is not None:
+            try:
+                bound = sm.clip_name(code) or None
+            except KeyError:
+                notes.append("%s: the state machine has no state for this mode" % code)
+        if bound and bound != clip:
+            notes.append("%s: monster.json says %s, the exported state machine plays %s" % (code, clip, bound))
+        name = bound or clip
+        if anims is not None and name not in anims:
+            notes.append("%s: no clip %s in combined.animations: the render shows the rest pose" % (code, name))
+        out.append((code, name, n, speed))
+    return out, notes
+
+
+def gif_durations(n, speed):
+    """Per-frame GIF delays (ms, 10 ms steps) whose running sum follows the game's frame times, so the loop lasts
+    n x 256 / (25 x speed) seconds instead of n rounded delays."""
+    edges = [round(frame_time(i, speed) * 100) * 10 for i in range(n + 1)]
+    return [max(10, b - a) for a, b in zip(edges, edges[1:])]
+
+
+def touches_edge(im):
+    b = im.getchannel("A").getbbox()
+    return bool(b) and (b[0] == 0 or b[1] == 0 or b[2] == im.size[0] or b[3] == im.size[1])
 
 
 def frame_time(i, speed):
@@ -157,18 +204,23 @@ def frame_time(i, speed):
 def clips(a, render=run_all):
     out = round_dir(a.work, a.round)
     dirs = [int(x) for x in a.facings.split(",")]
-    plan = clip_plan(a.monster, a.clips.split(",") if a.clips else None)
-    size = "%dx%d" % (int(180 * a.scale), int(180 * a.scale))
+    plan, notes = resolve_clips(a.unit, a.root, clip_plan(a.monster, a.clips.split(",") if a.clips else None))
+    for m in notes:
+        print("review clips: " + m)
+    size = "%dx%d" % (int(a.size * a.scale), int(a.size * a.scale))
     cmds = []
-    for clip, n, speed in plan:
+    for _code, clip, n, speed in plan:
         tmp = out / ("r_" + clip)
         cmds += [render_cmd(a.unit, a.root, tmp, "f%02d" % i, dirs, clip, frame_time(i, speed), a.scale, size)
                  for i in range(n)]
     render(cmds)
     written = []
-    for clip, n, speed in plan:
+    for _code, clip, n, speed in plan:
         tmp = out / ("r_" + clip)
         ims = [[load(tmp / ("f%02d_d%02d.png" % (i, d))) for i in range(n)] for d in dirs]
+        cut_off = ["f%d facing %d" % (i, d) for d, r in zip(dirs, ims) for i, im in enumerate(r) if touches_edge(im)]
+        if cut_off:
+            print("review clips: %s touches the canvas edge (%s): raise --size" % (clip, ", ".join(cut_off[:6])))
         box = union_box([im for r in ims for im in r]) or (0, 0) + ims[0][0].size
         cut = [[on_ground(im.crop(box)) for im in r] for r in ims]
         g = out / ("%s_grid.png" % clip)
@@ -181,7 +233,7 @@ def clips(a, render=run_all):
                 f.paste(cut[k][i], (w * k, 0))
             frames.append(f)
         gif = out / ("%s.gif" % clip)
-        frames[0].save(gif, save_all=True, append_images=frames[1:], duration=round(1000 * 256.0 / (25.0 * speed)), loop=0)
+        frames[0].save(gif, save_all=True, append_images=frames[1:], duration=gif_durations(n, speed), loop=0)
         print("clip", clip, n, "frames", g.name, gif.name)
         written += [g, gif]
     return written
@@ -315,6 +367,7 @@ def build_parser():
     cl.add_argument("--root", action="append", default=[])
     cl.add_argument("--clips", default=None)
     cl.add_argument("--scale", type=float, default=2.0)
+    cl.add_argument("--size", type=int, default=320, help="canvas side at scale 1, px (a frame that touches it is named)")
     st = sub.add_parser("stages", help="the stage-gate contact sheet")
     common(st)
     st.add_argument("stage_dirs", nargs="+")

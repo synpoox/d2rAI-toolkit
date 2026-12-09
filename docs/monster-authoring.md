@@ -385,8 +385,9 @@ Render every step where quality can degrade, identically, and write what each on
 - Write a one-line loss note per stage ("lost: crown filigree, rib gaps") and put all stages on one contact sheet. A loss
   that is not won back by a later stage is a fix to make, not a note to keep.
 - `python -m assetkit.monster3d review stages --work <run> <stage dir>...` makes the sheet: one folder per stage
-  holding a PNG per view (same stems in every folder) and its loss note in `note.txt`. Stages 7 and 8 are the
-  renders `review look` writes.
+  holding a PNG per view (same stems in every folder) and its loss note in `note.txt`. For stages 7 and 8 copy
+  `review look`'s renders (`look_renders/unit_x4_d<facing>.png`, `unit_x1_...`) into their own two folders under the
+  view names the other stages use.
 
 ### Rig and weights
 

@@ -6,8 +6,11 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
-from PIL import Image
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError as _e:
+    raise unittest.SkipTest("assetkit.monster3d.review needs numpy and Pillow: %s" % _e)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from assetkit.monster3d import review  # noqa: E402
@@ -48,13 +51,35 @@ class ClipPlan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             m = Path(td) / "monster.json"
             m.write_text(json.dumps(MONSTER), encoding="utf-8")
-            self.assertEqual(review.clip_plan(m), [("neutral", 4, 128), ("walk", 6, 256)])
-            self.assertEqual(review.clip_plan(m, ["wl"]), [("walk", 6, 256)])
-            self.assertEqual(review.clip_plan(m, ["neutral"]), [("neutral", 4, 128)])
+            self.assertEqual(review.clip_plan(m), [("NU", "neutral", 4, 128), ("WL", "walk", 6, 256)])
+            self.assertEqual(review.clip_plan(m, ["wl"]), [("WL", "walk", 6, 256)])
+            self.assertEqual(review.clip_plan(m, ["neutral"]), [("NU", "neutral", 4, 128)])
             with self.assertRaises(SystemExit):
                 review.clip_plan(m, ["attack9"])
         self.assertAlmostEqual(review.frame_time(5, 256), 0.2)
         self.assertAlmostEqual(review.frame_time(5, 128), 0.4)
+
+
+class Resolve(unittest.TestCase):
+    def test_state_machine_binding_wins_and_unbound_is_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "hd" / "character" / "enemy" / "u"
+            d.mkdir(parents=True)
+            (d / "u_state_machine.json").write_text(json.dumps({"states": [
+                {"name": "sc", "stateId": 0, "modeId": 7, "animationBindings": {"hth": ["skill1"]}},
+                {"name": "nu", "stateId": 1, "modeId": 1, "animationBindings": {"hth": ["neutral"]}}]}))
+            plan = [("SC", "cast", 16, 256), ("NU", "neutral", 12, 128), ("WL", "walk", 18, 256)]
+            out, notes = review.resolve_clips("hd/character/enemy/u.json", ["o=" + td], plan)
+        self.assertEqual([c for _m, c, _n, _s in out], ["skill1", "neutral", "walk"])
+        self.assertTrue(any("cast" in n and "skill1" in n for n in notes))
+        self.assertTrue(any(n.startswith("WL") for n in notes))
+
+    def test_edge(self):
+        im = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
+        im.paste((255, 0, 0, 255), (5, 5, 10, 10))
+        self.assertFalse(review.touches_edge(im))
+        im.paste((255, 0, 0, 255), (0, 5, 3, 8))
+        self.assertTrue(review.touches_edge(im))
 
 
 class LookAndClips(unittest.TestCase):
@@ -81,7 +106,7 @@ class LookAndClips(unittest.TestCase):
             m = Path(td) / "monster.json"
             m.write_text(json.dumps(MONSTER), encoding="utf-8")
             a = SimpleNamespace(work=td, round=None, facings="0,16", unit="u.json", monster=str(m), root=[],
-                                clips=None, scale=1.0)
+                                clips=None, scale=1.0, size=180)
             out = review.clips(a, render=fake_render(calls))
             names = sorted(p.name for p in out)
             self.assertEqual(names, ["neutral.gif", "neutral_grid.png", "walk.gif", "walk_grid.png"])
@@ -100,6 +125,10 @@ class LookAndClips(unittest.TestCase):
             self.assertLess(h, 20 + 2 * 184)
         times = sorted(float(c[c.index("--time") + 1]) for c in calls if "walk" in c)
         self.assertAlmostEqual(times[-1], 0.2)
+        # speed 208: 49.2 ms a frame; the delays follow the game's clock instead of 20 x 40 ms
+        dur = review.gif_durations(20, 208)
+        self.assertEqual(sum(dur), 980)
+        self.assertEqual(set(dur), {40, 50})
 
 
 class Stages(unittest.TestCase):
