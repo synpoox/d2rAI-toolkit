@@ -238,7 +238,7 @@ Strike fan), 31 `0x2b0ac0` (missile on a corpse).
 |---|---|---|
 | `0x437d00` | (unit, &damage, skill, level) | skill's elemental damage (EType/EMin/EMax, synergies) into a block |
 | `0x4494b0` | (&to, &from) | copy a damage block |
-| `0x44c030` | (game, attacker, target, &damage, 0, srcDam byte) | add weapon damage (srcDam/128; 0 = 128) |
+| `0x44c030` | (game, attacker, target, &damage, 0, srcDam byte) | add weapon damage (srcDam/128; 0 = 128). QueueHit (`0x44b600`) skips it when the damage flag bit 2 is set (already filled) |
 | `0x44ce80` | (game, attacker, target, 1, &damage) | hit |
 | `0x44a9b0` | (game, attacker, target, &damage) | apply |
 
@@ -264,7 +264,7 @@ empty). Functions holding one inline its destruction (see `0x5630e0`'s epilogue)
 | `0x2391030` | **server hit table** (record +0x2e), bound 71 at `0x2391404`, dispatcher `0x464ac0` (game, missile, target or null); **61-70 empty**. Return value: the hit result. The collision `0x4639a0` deals the missile's damage only when the result has the value 0x2 (srvhit 4 `0x45ddb0` returns 3, or 1 without a missile row; srvhit 12 `0x45d5e0` returns 1 or 3), so the toolkit types the function as `int32_t` |
 | `0x2358430` | **client do table** (record +0x28), called (missile, float part-frame) from `0x1ba040` (the second argument is a float, in xmm1 on x64, not an int); 92 slots (0-91), **78-91 empty**, slot 14 unused |
 | `0x2358710` | **client hit table** (record +0x2a), bound 81 at `0x2358a64` (slots 0-80); **66-80 empty**, slots 6, 7 empty (a mod's reading also lists 8, 11, 15, 17, 20-23, 27, 35, 45, 49, 58, 59 as empty; not checked here) |
-| `0x4550e0` / `0x1b5380` | server / client do 1 (plain move) |
+| `0x4550e0` / `0x1b5380` | server / client do 1 (plain move). Client do 1 (`MissileCltDoDefault`) can free the missile: after calling it, re-find the missile by id (`ClientFindUnit(id, 3)`), not the old pointer (pd2-resurrected #3147, read from code) |
 | `0x459380` / `0x1a8880` | server do 15 / client do 19 (Frozen Orb style spawner) |
 | `0x45bc40` | server hit 1 (explosion: missile damage to units within sHitPar1 / calc1) |
 | `0x45ef10` | server hit 21 (auratargetstate + aurastats on the target) |
@@ -685,7 +685,9 @@ function (bytes in the header, checked before the patch); **D** data: a variable
 | `0x4471e0` | ModeCmdInit | (unit, mode, &cmd) | Fills the mode command AiIdle sends (cmd +0x10 the unit); ModeCmdRun runs it | H |
 | `0x4475c0` | ModeCmdRun | (game, &cmd, 1) | Runs the mode command ModeCmdInit filled, as AiIdle does | R |
 | `0x447b80` | MonsterTcDrop | (game, monster, flag, death*) -> the monster's own TC drop | its monstats TC for the difficulty and kind (champion, unique, quest), dropped by 0x441300. death +0x08 is the monster, +0x10 the killer (the quest-drop test and the quality roll's player). 1.13c's 0x6fc95680; D2R's death path 0x4479a0 passes flag 0. | R |
-| `0x44b600` | QueueHit | (game, attacker, target, hit) | Queues a melee hit on the attacker's unit +0x108 list | H |
+| `0x44b600` | QueueHit | (game, attacker, target, hit) | Queues a melee hit on the attacker's unit +0x108 list. Damage flag bit 2 = already filled, so it skips WeaponDamage (`0x44c030`). A hit landed when `(r & 1) && !(r & 0x8380)` (pd2-resurrected #3146; verified in the loader 1.4.0 dump) | H |
+| `0x56d050` / `0x56cbe0` | (vanilla D2Game `0x922a0` / `0x91e30`) | (game, unit, &dmg) | The vanilla D2Game (classic) functions at `0x922a0` / `0x91e30` are these two here (pd2-resurrected #3146; verified in the loader 1.4.0 dump) | R |
+| `0x44ece0` | PerRecipientXp | - | Per-recipient XP function. It calls the stock level-difference factor `0x44fef0` at +0x90, before the party share and the level cap (synpoox/pd2-resurrected#3152, for #2026; read from signature bytes) | R |
 | `0x44b720` | MeleeRoll | (game, unit, target, toHit, flag, 0) -> result flags (bit 0 hit) | flag = skill byte SkRollFlags & the byte at MeleeRollFlagMask | R |
 | `0x44b930` | AvoidRoll | (game, attacker, victim, 1, 0) -> 1 avoided, 2/4/0x10 block kinds | Returns 1 avoided, 2/4/0x10 block kinds | R |
 | `0x44c2b4` | WeaponCritBlock | - | WeaponDamage's (0x44c030) roll: from 0x44c2b4, right after the physical roll is stored at damage +0x18, to 0x44c3d9 it rolls the weapon mastery's crit (when a5 is 0), passive_critical_strike, then deadly strike, and doubles the physical part with result flag 0x2000. Attacker in RSI, damage block in RDI, a5 in R14D; 0x44c3d9 needs R15D 0. The 28 bytes of the block: test r14d,r14d / jnz / mov rcx,rsi / call UnitWeapon / test / jz / lea r9d,[r14+2] / xor r8d,r8d / mov rdx,rax (nothing outside jumps into them). | P |
@@ -1046,11 +1048,3 @@ See the [upstream audit](upstream-engine-research.md). Validate the current imag
 | 0x14c3b10 | Skill tree tab setter including the controller's item-skills tab | Upstream static 93847 |
 | 0x1ea9b0 | Waypoint tab fill, nine stock button entries | Upstream static and hooked in one port |
 | 0x2d6520 | Item property line formatter, descfunc switch | Upstream hooked in one port |
-
-## Loader 1.4.0 / D2R 1.4.0 findings (RVAs are 1.4.0, not build 93847)
-
-| RVA (1.4.0) | Fact | Source, confidence |
-|---|---|---|
-| `0x1b5380` | `MissileCltDoDefault` can free the missile. After calling it, re-find the missile by id (`ClientFindUnit(id, 3)`) instead of using the old pointer | pd2-resurrected #3147; read from code |
-| `0x44b600` | `QueueHit`: damage flag bit 2 = already filled, so it skips `WeaponDamage` (`0x44c030` there). A hit landed when `(r & 1) && !(r & 0x8380)`. The vanilla functions at `0x922a0` / `0x91e30` are `0x56d050` / `0x56cbe0` here, signature `(game, unit, &dmg)` | pd2-resurrected #3146; verified in the 1.4.0 dump |
-| `0x44ece0` | Per-recipient XP function. It calls the stock level-difference factor `0x44fef0` at +0x90, before the party share and the level cap | pd2-resurrected PR for #2026; read from signature bytes |
