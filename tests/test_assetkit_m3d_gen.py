@@ -38,7 +38,7 @@ class GenTests(unittest.TestCase):
             gen.octree_depth(3)
 
     def test_mesh_provenance_names_adapter_and_licence(self):
-        self.assertEqual(gen.mesh_provenance(None, {})["adapter"], "triposg")
+        self.assertEqual(gen.mesh_provenance(None, {})["adapter"], "trellis2")
         for name in gen.MESH:
             p = gen.mesh_provenance(name, {})
             self.assertEqual(p["adapter"], name)
@@ -56,7 +56,7 @@ class GenTests(unittest.TestCase):
             gen.generate_mesh(self.d / "none.png", out_glb=self.d / "o.glb", cfg={})
         with self.assertRaises(ValueError):
             gen.generate_mesh(self.d / "a.png", out_glb=self.d / "o.obj", cfg={})
-        with self.assertRaises(ValueError):   # triposg is the default adapter but not configured
+        with self.assertRaises(ValueError):   # trellis2 is the default adapter but not configured
             gen.generate_mesh(self.d / "a.png", out_glb=self.d / "o.glb", cfg={})
 
     def test_triposg_command(self):
