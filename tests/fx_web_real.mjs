@@ -13,7 +13,7 @@ const q = x => JSON.stringify(x);
 let failed = null;
 try {
   await ev(`location.href = ${JSON.stringify(base + "fx.html?open=" + encodeURIComponent(effect))}`);
-  await waitFor(`document.body.dataset.ready`, "page ready", 20000);
+  await waitFor(`document.body?.dataset.ready`, "page ready", 20000);
   await idle();
   check("page ready on the real API", await ev(`document.body.dataset.ready === "1" && document.getElementById("badge").textContent === "fx API"`), await ev(`document.getElementById("msg").textContent`));
   check("effects listed", await ev(`document.querySelectorAll("#results div").length >= 1`));

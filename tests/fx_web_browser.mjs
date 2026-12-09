@@ -10,7 +10,7 @@ try {
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
   await send("Emulation.setDeviceMetricsOverride", {width: 1560, height: 1040, deviceScaleFactor: 1, mobile: false});
   await send("Page.navigate", {url: base + "fx.html"});
-  await waitFor(`document.body.dataset.ready`, "page ready", 15000);
+  await waitFor(`document.body?.dataset.ready`, "page ready", 15000);
   check("page ready", await ev(`document.body.dataset.ready === "1"`), await ev(`document.getElementById("msg").textContent`));
   await idle();
 
