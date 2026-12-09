@@ -9,7 +9,7 @@ line, and so does a tool that fails inside a phase (STOP <phase>: ...): fix it a
 is `run(w)` (build the outputs under w.dir, return their paths relative to it), optionally `gate(w)` (None = pass, else a
 report string), and `inputs(w)`, the files it reads; refine.py and phases.py hold them.
 
-<work dir>/author.json (optional): {"max_rounds": 3, "project": "<mod project folder>"}.
+<work dir>/author.json (optional): {"max_rounds": 0, "project": "<mod project folder>"}.
 <work dir>/brief.md: lines `key: value` (name, donor, size, project, optional unit, body_material and holds).
 The concept sheets are <work dir>/concept/*; the owner's approval is <work dir>/concept.approved, holding the sha256 of
 those sheets. Every phase after `concept` refuses without a matching marker; a changed sheet invalidates it.
@@ -298,7 +298,7 @@ def _step(w: Work, p: Phase, st: dict, by_name: dict) -> str | None:
     if _fresh(w, p, ph):
         print("%s: skipped (inputs and outputs unchanged)" % p.name)
         return None
-    max_rounds, rounds, own = int(w.cfg.get("max_rounds", 3)), 0, None
+    max_rounds, rounds, own = int(w.cfg.get("max_rounds", 0)), 0, None   # a reroll is the artist's call, never the default
     names = list(by_name)
     while True:
         if rounds and own:                  # the owner and every phase after it, so p sees new inputs

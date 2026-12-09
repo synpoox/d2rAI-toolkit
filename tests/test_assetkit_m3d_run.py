@@ -70,8 +70,8 @@ class Runner(unittest.TestCase):
         run.approve(self.w)
         run.PHASES[2] = phase("two", gate=lambda w: "iou 0.4 < 0.8", owner="one")
         self.assertEqual(run.run(self.w), 1)
-        self.assertEqual(CALLS.count("two"), 4)               # first try + 3 rounds (default cap)
-        self.assertEqual(CALLS.count("one"), 4)               # once, then once per retry
+        self.assertEqual(CALLS.count("two"), 1)               # no reroll by default: the artist asks for one
+        self.assertEqual(CALLS.count("one"), 1)
         self.assertEqual(json.loads((self.w / "state.json").read_text())["two"]["gate"], "iou 0.4 < 0.8")
         CALLS.clear()
         (self.w / "author.json").write_text('{"max_rounds": 1}')
