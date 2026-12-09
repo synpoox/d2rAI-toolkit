@@ -396,6 +396,26 @@ Render every step where quality can degrade, identically, and write what each on
 - Seat the weapon's grip inside the closed fist at bind pose, and prove it with close-ups from the game facings.
 - A slab that looks one-sided or black is usually a weight fault, not a backface: on Leoric they were cloth weighted to
   the arms. Check the weights before flipping normals.
+- Measure stretch per clip, not by eye: for every edge, its posed length over its rest length, and the absolute excess
+  (posed minus 1.5 times rest). `s5_stretch` reports per clip the summed excess, the max ratio and the share of edges
+  over 1.5x and 2x; count the edges with an excess over 0.1 yourself from `s5_stretch.edge_stretch`. Colour the
+  vertices by their worst ratio and render the frame to find where it is. Group the stretched edges by their two
+  dominant bones to find which joint does it. An edge whose two ends are both mainly on one bone, yet stretches, has
+  mixed weights.
+- Smooth the weights with `fidelity weights --smooth`. It runs after the guards in the same `weights` call and leaves
+  the wrist guard's and the envelopes' vertices alone; add the head, feet and the weapon's hand with `--rigid`. On
+  Leoric, 30 passes took the walk's worst stretch from 82x to 11x.
+- Armour and bare bone on a limb move rigidly with it (`fidelity weights --envelope`). It picks vertices by distance
+  only: choose an `--envelope-radius` small enough to miss the robe beside the limb, and check the report's envelope
+  count. An envelope that reaches the robe drags the robe with the arm. On Leoric a rigid upper arm (a script in the run
+  folder) tore the shoulder, so leave the shoulder to the smoothing.
+- Long cloth panels (a tabard, a front flap) go on the rig's cloth chain, if it has one. Near the legs, blend each
+  vertex from the thigh and calf weights to the chain by its distance from the leg bones, so the panel's back stays
+  on the legs. Hang
+  the chain toward the ground after the clip's cloth springs, or the panel sticks out like a plank when he leans.
+- Edit the mesh in place only when a fault is local and cannot be weighted away. Leoric's cases were sliver faces that
+  the return to rest stretched into a flat "beak" at the elbow, and loose islands under 30 faces. Write each cut down
+  in the provenance.
 
 ### Native reference
 
@@ -425,6 +445,29 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
 - Donor keys sit at fractional frames and leak through integer re-keys: remove the donor's curves before re-keying, and
   keep consecutive quaternions in one hemisphere (flip `q` to `-q` when their dot product is negative).
 - Weapons stay rigid on the wrist.
+- In Blender 4.4 and later an action animates nothing until its slot is assigned (`animation_data.action_slot =
+  action.slots[0]`). An action no object uses is dropped on save unless it has `use_fake_user`. Check both before you
+  judge a clip that "does not move".
+- A master whose armature is set to rest (`pose_position = "REST"`) renders every clip as the rest pose. Set it to
+  `"POSE"` before you render or measure.
+- Two-handed grip: solve the main hand on the grip, then put the off hand where the main fist really is, minus the
+  hands' spacing along the blade. Check every frame (`fidelity gripframes`): the thumb angle and the off hand's
+  distance to the axis.
+- The off hand turning on the grip can wring its wrist about the forearm into a ribbon. Move the wrist's roll about
+  the forearm's axis into the forearm's own roll: the elbow does not move and the wrist keeps its world orientation.
+  That is the clip fix; try it first. `weights --envelope` on the forearm is the weight fix for what is left (on
+  Leoric, both were needed).
+- Procedural cloth springs overshoot on a sudden hit or fall: on Leoric a panel flipped 170 degrees in gethit. Measure
+  each cloth bone's angle from where its parent carries its rest direction, per frame. Clamp the spring angles softly
+  (`M * tanh(x / M)`, M about 35 degrees) so small swings stay as they are.
+- Lying poses (death, dead): a leg IK with a forward knee pole bends the knees through the floor, so the shins hide
+  under the robe and the boots float. Where a solved knee would sink below the ground, straighten the leg toward the
+  foot, blended by how far the knee sinks (a switch pops). Scale any "hang toward the ground" cloth rule by how
+  upright the torso is, or the panel goes through the floor when he lies down.
+- A bulky armoured elbow pointed at the camera reads as a cannon in the front facing. Tuck the arm's IK pole down.
+- Review every gameplay frame of every facing at full size, in one grid per clip and facing (frames in a row). Check
+  for two hands on the grip, missing limbs, floating pieces, stretch and the loop seam (the last frame against the
+  first). Keep the grids in the run folder as provenance.
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
   speed). Judge them yourself before the final export and record them in the provenance.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
