@@ -18,6 +18,7 @@ whose inputs are unchanged. A failing tool raises RuntimeError; the runner stops
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -211,7 +212,10 @@ def integrate_run(w) -> list:
         raise RuntimeError(str(e)) from e
     t = _json(table)
     t[mid] = m["unit"]
-    table.write_text(json.dumps(t, indent=4), encoding="utf-8")
+    txt = table.read_text(encoding="utf-8")                       # keep the project's layout: one changed line in its diff
+    ind, nl = re.search(r"\n([ \t]+)\"", txt), "\r\n" if "\r\n" in txt else "\n"
+    out = json.dumps(t, indent=ind.group(1) if ind else 4, ensure_ascii=False) + ("\n" if txt.endswith("\n") else "")
+    table.write_text(out.replace("\n", nl), encoding="utf-8", newline="")
     _author(w, "index", w.dir / "stage", idx)
     _author(w, "manifest", w.dir / "master.blend", w.dir / "export", w.dir / "stage", w.dir / "data",
             w.dir / "manifest.json")

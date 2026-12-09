@@ -182,7 +182,7 @@ class Integrate(unittest.TestCase):
             (data / "global/excel").mkdir(parents=True)
             (data / "hd/character").mkdir(parents=True)
             (data / "global/excel/monstats.txt").write_text("Id\tCode\nIskatu\tzz\n")
-            (data / "hd/character/monsters.json").write_text('{"Other": "x"}')
+            (data / "hd/character/monsters.json").write_text('{\n "Other": "x"\n}\n', newline="")
             (data / "hd/model_lod_desc.bin").write_bytes(b"idx")
             w = run.Work(t / "w", {"project": str(t / "proj")})
             (w.dir / "stage/overlay/hd/character/enemy/u").mkdir(parents=True)
@@ -198,7 +198,7 @@ class Integrate(unittest.TestCase):
             self.assertTrue((data / "hd/character/enemy/u/u.json").is_file())
             self.assertTrue((data / "global/monsters/zz/cof/zznuhth.cof").is_file())
             self.assertFalse((data / "legacy_iskatu.json").exists())
-            self.assertEqual(json.loads((data / "hd/character/monsters.json").read_text()), {"Other": "x", "Iskatu": "u"})
+            self.assertEqual((data / "hd/character/monsters.json").read_bytes(), b'{\n "Other": "x",\n "Iskatu": "u"\n}\n')  # layout kept
             self.assertIn(str(data / "hd" / "model_lod_desc.bin"), outs)
             self.assertIn(str(data / "hd/character/enemy/u/u.json"), outs)     # copied files are outputs (a deleted one re-runs)
             self.assertIn(str(data / "global/monsters/zz/cof/zznuhth.cof"), outs)
