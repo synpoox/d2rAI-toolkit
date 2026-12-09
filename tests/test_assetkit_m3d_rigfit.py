@@ -95,6 +95,16 @@ class Classify(unittest.TestCase):
         self.assertEqual(b["root"]["role"], "none")
         self.assertEqual(next(ch for ch in c["chains"] if ch["id"] == "arm_L")["root"], "L_Clavicle")
 
+    def test_ignore_second_rig(self):
+        spirit = [("Spirit_" + n, p and "Spirit_" + p, xyz) for n, p, xyz in BIPED_SPEC if n != "root"]
+        spirit = [(n, p if p != "Spirit_root" else "root", xyz) for n, p, xyz in spirit]
+        rig = make_rig(BIPED_SPEC + spirit)
+        self.assertIn("axial_C_1", {ch["id"] for ch in rigfit.classify(rig)["chains"]})   # two of each without it
+        rig["ignore"] = ["Spirit"]
+        c = rigfit.classify(rig)
+        self.assertEqual({ch["id"] for ch in c["chains"]}, {"axial_C", "arm_L", "arm_R", "leg_L", "leg_R"})
+        self.assertEqual((c["bones"]["Spirit_L_Calf"]["chain"], c["bones"]["Spirit_L_Calf"]["weighted"]), (None, False))
+
     def test_winged_tailed(self):
         c = rigfit.classify(WINGED)
         self.assertEqual({ch["id"] for ch in c["chains"]},

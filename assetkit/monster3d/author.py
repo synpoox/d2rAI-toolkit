@@ -121,7 +121,10 @@ def cmd_rig(a):
     m = common.need_monster()
     prefetch(m["donor"])
     bones = fit_bones(donor_skeleton(m["donor"]))
-    Path(a[0]).write_text(json.dumps({"donor": m["donor"], "scale": float(m.get("scale", 1.0)), "bones": bones}))
+    out = {"donor": m["donor"], "scale": float(m.get("scale", 1.0)), "bones": bones}
+    if m.get("rig_ignore"):
+        out["ignore"] = list(m["rig_ignore"])   # rigfit.classify leaves bones with these name words out of the fit
+    Path(a[0]).write_text(json.dumps(out))
     print("rig: %s, %d bones -> %s" % (m["donor"], len(bones), a[0]))
 
 

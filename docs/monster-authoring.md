@@ -119,6 +119,9 @@ run, kept for doing one step alone.
   needs a new approval. This is the only owner stop.
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
+- `rig_ignore` (e.g. `["spirit", "bendy", "ref"]`) lists bone-name words the rig fit leaves out: a second rig in
+  the donor's skeleton (diablo's spirit copy, which otherwise doubles every chain) or twist helpers. They stay in the
+  export, unchained and unweighted, free to carry extra parts by hand.
 - `absent` (e.g. `absent: wing`) lists the donor chain roles the monster does not have (`arm`, `leg`, `wing`, `tail`);
   it goes into `monster.json` and to the rig fit as `--absent`.
 - `refine` reads `<work dir>/refine.json` (format in `refine.py`): the generated body glb, the reference views and, per
