@@ -272,7 +272,7 @@ def put_keys(act, pb, prop, frames, vals):
             k.co = (float(f), float(v[i]))
             k.interpolation = "BEZIER"
             k.handle_left_type = k.handle_right_type = "AUTO_CLAMPED"
-        fc.update()
+        kp.handles_recalc()                     # not fc.update(): that merges keys closer than 0.01 frame too
 
 
 def cmd_reapply(a):
