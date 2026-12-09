@@ -354,6 +354,7 @@ def cmd_twohand():
     acts = opt("--actions", "").split(",") if opt("--actions") else []
     if not acts or any(x not in bpy.data.actions for x in acts):
         fail("--actions: name the clips to solve (have: %s)" % ",".join(a.name for a in bpy.data.actions))
+    pose0 = rig.data.pose_position                 # the file's own, put back before --save
     rig.data.pose_position = "REST"; bpy.context.view_layer.update()
     V = np.array([(o.matrix_world @ v.co)[:] for v in o.data.vertices])
     weapon, _ = _weapon_and_hand(o, hand, wm)
@@ -370,7 +371,10 @@ def cmd_twohand():
     ik = rig.pose.bones[fore.name].constraints.new("IK")
     ik.target, ik.pole_target, ik.chain_count = tgt, pl, 2
     ik.pole_angle = np.radians(float(opt("--pole-angle", 0)))
-    ad = rig.animation_data or rig.animation_data_create(); ad.use_nla = False
+    ad = rig.animation_data or rig.animation_data_create()
+    was = {"action": ad.action, "slot": getattr(ad, "action_slot", None), "nla": ad.use_nla, "frame": sc.frame_current,
+           "pose": pose0}                      # the file's own state, put back before --save
+    ad.use_nla = False
     rig.data.pose_position = "POSE"
     def axis_now():
         D = np.array(delta(hand)); a = D[:3, :3] @ ax0
@@ -433,6 +437,15 @@ def cmd_twohand():
            "worst": round(worst[0], 4), "worst_at": worst[1], "pass": bool(worst[0] <= tol)}
     if not rep["pass"]:
         rep["advice"] = "the off wrist misses its grip point by %.3f at %s (out of reach, or a bad pole)" % worst
+    ad.action = was["action"]
+    if was["slot"] is not None:
+        ad.action_slot = was["slot"]
+    ad.use_nla, rig.data.pose_position = was["nla"], was["pose"]
+    sc.frame_set(was["frame"])
+    for name in acts:                         # a solved clip that is no longer assigned would not be saved
+        act = bpy.data.actions[name]
+        if act.users == 0:
+            act.use_fake_user = True
     if opt("--save"):
         bpy.ops.wm.save_as_mainfile(filepath=opt("--save")); rep["saved"] = opt("--save")
     report(rep)                               # advice only: the artist reads the miss and decides

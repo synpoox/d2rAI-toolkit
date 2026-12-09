@@ -226,7 +226,10 @@ if kind == "twohand":   # both arms, a sword rigid on R_Wrist along +y; the righ
     act = bpy.data.actions.new("swing"); act.use_fake_user = True; rig.animation_data_create(); rig.animation_data.action = act
     for f, a in ((0, 0.0), (10, 0.4)):
         pb.rotation_euler = (0, 0, a); pb.keyframe_insert("rotation_euler", frame=f)
-    rig.animation_data.action = None
+    idle = bpy.data.actions.new("idle"); rig.animation_data.action = idle    # active, no fake user: only this user keeps it
+    if getattr(idle, "slots", None) is not None and not idle.slots:
+        pb.keyframe_insert("rotation_euler", frame=0)
+    rig.animation_data.use_nla = True
     bpy.ops.wm.save_as_mainfile(filepath=out); raise SystemExit(0)
 for n, h, t, p in (("root", (0, 0, 0), (0, 0, 1), None), ("chest", (0, 0, 1), (0, 0, 2), "root"),
                    ("R_UpperArm", (-0.3, 0, 1.8), (-0.8, 0, 1.8), "chest"), ("R_ForeArm", (-0.8, 0, 1.8), (-1.3, 0, 1.8), "R_UpperArm"),
@@ -297,6 +300,7 @@ o = bpy.data.objects["body"]; ev = o.evaluated_get(bpy.context.evaluated_depsgra
 V = np.array([(o.matrix_world @ v.co)[:] for v in me.vertices]); c = V.mean(0); ax = np.linalg.svd(V - c)[2][0]
 w = np.array((r.matrix_world @ p["L_Wrist"].head)[:]) - c
 print("AXIS %.4f" % np.linalg.norm(w - ax * (w @ ax)))
+print("STATE", "idle" in bpy.data.actions, r.animation_data.use_nla)
 '''
 
 
@@ -455,6 +459,7 @@ class BlenderTools(unittest.TestCase):
         # the off wrist is on the blade itself, not on a line beside it
         self.assertLess(float(out.split("AXIS ")[1].split()[0]), 0.02, out)
         self.assertLess(rep["actions"]["swing"]["off_axis_max"], 0.02)
+        self.assertIn("STATE True True", out)                             # the file's other clip and NLA setting kept
         rc, rep = self.fid(self.d / "twohand.blend", *base, "--actions", "nope")
         self.assertEqual((rc, rep["pass"]), (1, False))                  # a usage error: nothing solved
         far = [x if x != "0.15" else "9" for x in base]                  # out of reach: reported, not a failed call
