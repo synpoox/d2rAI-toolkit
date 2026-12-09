@@ -201,6 +201,19 @@ optional numbers in the monster config tune the feel: `"style": {"weight": 1, "s
   frame `e` of `n` is at `e / n` of the action.
 - Axes: D2R is y-up facing +z; Blender is z-up facing -y.
 
+### The high-to-low bake (a standard step)
+
+The game mesh is a remeshed, decimated copy of the generated surface, so the detail (cracks, filigree, ribs) has to come
+back as maps. The refine phase keeps the raw generated surface as `refine/body_high.npz` (same frame, parts placed); the
+texture phase bakes the tangent-space normal map and AO from it onto the game mesh's UVs at the export size
+(`texture_bl.py apply --high-npz`), and `author_bl.py export` carries that normal map into the HD `_nrm`. Your part:
+
+- Set `cage` and `ray` in `texture.json` (Blender units, defaults 0.06 and 0.12). Raise them where the bake has holes or
+  flat patches; lower them where one part picks up another's surface (a hand baking the thigh behind it).
+- Inspect `texture/normal.png` and `orm.png` and a lit render: seams, waviness, inverted islands, skewed detail.
+- Fix artefacts by hand (cage, ray, the mesh or UVs, a paint-over of the map) and bake again. A `high` mesh in the master
+  overrides `high_npz` when you sculpt or build the high-poly yourself.
+
 ## Classic output facts
 
 - Camera: orthographic, 30 degrees down, 11.314 classic pixels per world unit (a sub-tile is 2 units, 32 px across its

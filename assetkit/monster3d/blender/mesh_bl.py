@@ -17,7 +17,8 @@ spec.json (paths absolute):
               a part's region.origin gives it outright
   min_floor   lowest allowed z (default 0)
 
-Writes out.npz (verts, faces, uv per face corner (n, 3, 2)) and prints `GATE {json}`; exit code 1 when the gate fails.
+Writes out.npz (verts, faces, uv per face corner (n, 3, 2)), out_high.npz (verts, faces: the generated surface in the same
+frame, parts placed, before the voxel remesh and decimate: the source the texture phase bakes normals and AO from) and prints `GATE {json}`; exit code 1 when the gate fails.
 Functions take and return (verts, faces) arrays, so the runner can call them in sequence.
 """
 import importlib.util
@@ -163,10 +164,13 @@ def refine(spec):
     budget = spec["tris"]
     budget = len(np.load(budget)["tris"]) if isinstance(budget, str) else int(budget)
     nk = spec.get("neck", {})
+    global HIGH
+    HIGH = (v.copy(), f.copy())     # the bake source: the generated surface itself, before voxel and decimate
     if spec.get("parts"):
         for p in spec["parts"]:
             reg = mm.default_region(v, p.get("region"), **{k: nk[k] for k in ("lo", "hi") if k in nk})
             z = np.load(p["file"])
+            HIGH = mm.join(HIGH, (z["verts"].astype(np.float64), z["faces"]))
             v, f = graft_part(v, f, z["verts"].astype(np.float64), z["faces"], reg, voxel)
     else:
         v, f = voxel_remesh(v, f, voxel)
@@ -185,5 +189,6 @@ if __name__ == "__main__":
     bpy.ops.wm.read_factory_settings(use_empty=True)
     v, f, uv, g = refine(json.load(open(a[1])))
     np.savez(a[2], verts=v.astype(np.float32), faces=f, uv=uv)
+    np.savez(a[2][:-4] + "_high.npz", verts=HIGH[0].astype(np.float32), faces=HIGH[1])
     print("GATE", json.dumps(g))
     sys.exit(0 if g["ok"] else 1)

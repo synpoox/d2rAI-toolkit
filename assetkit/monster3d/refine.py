@@ -26,7 +26,8 @@ runner imports this without them.
   props       optional [{"chain": "arm_R", "box": [[x0, y0, z0], [x1, y1, z1]]}]: a held prop (a sword) whose vertices
               follow that chain's hand bone alone
 
-Writes <work>/mesh.npz (verts, faces: what the rig and qa phases read), refine/body.npz (verts, faces, uv), refine/part_<i>.npz (placed parts) and refine/report.json (placements and gate); all deleted first, so a failed run leaves none.
+Writes <work>/mesh.npz (verts, faces: what the rig and qa phases read), refine/body.npz (verts, faces, uv),
+refine/body_high.npz (the generated surface before remesh and decimate: the texture phase bakes normals and AO from it), refine/part_<i>.npz (placed parts) and refine/report.json (placements and gate); all deleted first, so a failed run leaves none.
 """
 from __future__ import annotations
 
@@ -110,7 +111,7 @@ def run(w) -> list:
     from assetkit.monster3d import common, meshmath as mm, place, rigfit
     s, out = _spec(w), w.dir / OUT
     out.mkdir(exist_ok=True)
-    for f in (w.dir / "mesh.npz", out / "body.npz", out / "report.json", *out.glob("part_*.npz")):   # nothing stale for the gates
+    for f in (w.dir / "mesh.npz", out / "body.npz", out / "body_high.npz", out / "report.json", *out.glob("part_*.npz")):   # nothing stale for the gates
         f.unlink(missing_ok=True)
     H, off, fwd = float(s["height"]), s.get("offset", (0, 0)), s.get("forward", "+z")
     meshes = {"body": mm.read_glb(w.dir / s["body"])}

@@ -11,7 +11,9 @@ metal, ...) come from geometry boxes and colour classes named in the spec and dr
   py -3 -m assetkit.monster3d.texproj compare <look.png> <sheet> <spec.json> [view]  (colour-match number)
 
 spec.json (paths relative to the spec's folder):
-  {"object": "<LOD0 mesh>", "high": "<HIGH mesh>",
+  {"object": "<LOD0 mesh>", "high": "<HIGH mesh>",   or "high_npz": "refine/body_high.npz" (the texture phase sets it when
+        the refine phase wrote one), "cage": 0.06, "ray": 0.12: the high-to-low bake of the tangent normal map and AO
+        (texture_bl.py apply), at the --size the maps are exported at
    "views": [{"name": "front", "file": "ref/front.webp", "dir": "front"}, ...],     dir: front|back|left|right (+ "flip")
         "yaw": 35 turns the camera that many degrees about the vertical axis (a three-quarter sheet; the sign is fitted),
         "crop": [x0, y0, x1, y1] uses that part of the sheet (a close-up; keep some background in the corners; a marks sheet for it must match the cropped size) and
@@ -439,6 +441,21 @@ def cmd_compare(look, sheet, spec_path=None, view="front", flip=False):
     return de, pair
 
 
+def bake_args(spec, base) -> list:
+    """texture_bl.py apply's high-to-low bake options from the spec: "high" (a mesh in the master) or "high_npz" (refine's
+    high-poly, relative to the spec's folder), "cage" and "ray" (cage extrusion and max ray distance, Blender units)."""
+    a = ["--high", spec["high"]] if "high" in spec else []
+    if "high" not in spec and spec.get("high_npz"):
+        p = Path(base) / spec["high_npz"]
+        if not p.is_file():
+            raise FileNotFoundError("texproj: no high-poly %s (the refine phase writes refine/body_high.npz)" % p)
+        a = ["--high-npz", str(p)]
+    for k in ("cage", "ray"):
+        if k in spec:
+            a += ["--" + k, "%g" % float(spec[k])]
+    return a
+
+
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] not in ("texture", "project", "compare"):
@@ -458,7 +475,7 @@ def main(argv=None):
     extra = ["--object", spec["object"]] if "object" in spec else []
     run(master, "-noaudio", "--python", str(bl), "--", "prep", str(Path(out) / "prep.npz"), "--size", size, *extra)
     cmd_project(str(Path(out) / "prep.npz"), spec_path, out)
-    hi = ["--high", spec["high"]] if "high" in spec else []
+    hi = bake_args(spec, Path(spec_path).parent)
     run(master, "-noaudio", "--python", str(bl), "--", "apply", out, "--size", size, *extra, *hi)
     rep = json.loads((Path(out) / "texture.json").read_text())["views"]
     dirs = ",".join("%s:%.4f:%.4f" % (r["view"], *camera(v["dir"], r["yaw"])[0][:2])

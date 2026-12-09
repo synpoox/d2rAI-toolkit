@@ -3,6 +3,7 @@ projected maps put back into it.
 
   blender -b <master.blend> -noaudio --python texture_bl.py -- prep  <prep.npz> [--size 2048] [--object NAME]
   blender -b <master.blend> -noaudio --python texture_bl.py -- apply <dir with albedo.png, roughness.png, metal.png> [--size 2048] [--object NAME] [--high NAME]
+        [--high-npz refine/body_high.npz] [--cage 0.06] [--ray 0.12]
   blender -b <master.blend> -noaudio --python texture_bl.py -- look  <look.png> [--object NAME] [--dirs front:0:1,back:0:-1,...]
   blender -b <master.blend> -noaudio --python texture_bl.py -- uv    <body.npz> [--object NAME]
 
@@ -19,7 +20,10 @@ apply  bakes the tangent normal map from the HIGH mesh (when there is one) and a
        The images are found by following the material's links, so a re-bake that made `.001` copies still lands on the right node.
 look   renders the master (EEVEE, flat light) for the colour match against the concept sheets: the front view to <look.png>,
        and with --dirs one render per `name:dx:dy` (the direction the camera looks along) to <look>_<name>.png.
-LOD0 is the mesh in collection LOD0 (or --object), HIGH the mesh in collection HIGH (or --high).
+LOD0 is the mesh in collection LOD0 (or --object), HIGH the mesh in collection HIGH (or --high), or with --high-npz the
+refine phase's high-poly (verts, faces, in LOD0's rest frame). --cage is the bake's cage extrusion and --ray its max ray
+distance (Blender units, defaults 0.06 and 0.12): raise them when the bake shows holes, lower them when a part picks up
+another's surface (a hand baking the thigh behind it).
 """
 import sys
 import time
@@ -165,6 +169,12 @@ def cmd_apply(d):
     rest_pose()
     mat = lo.data.materials[0]
     hi = mesh_of(opt("--high"), "HIGH")
+    if opt("--high-npz"):
+        z = np.load(opt("--high-npz"))
+        me = bpy.data.meshes.new("high"); me.from_pydata(z["verts"].tolist(), [], z["faces"].tolist()); me.update()
+        hi = bpy.data.objects.new("high", me); sc.collection.objects.link(hi)
+        for p in me.polygons:
+            p.use_smooth = True
     gpu(); sc.cycles.samples = 16
     bpy.ops.object.select_all(action="DESELECT")
     out = {}
@@ -172,8 +182,14 @@ def cmd_apply(d):
         hi.hide_set(False); hi.hide_render = False
         hi.select_set(True); lo.select_set(True); bpy.context.view_layer.objects.active = lo
         n = bake_target(mat, "normal_bake", True)
-        bpy.ops.object.bake(type="NORMAL", use_selected_to_active=True, cage_extrusion=0.06, max_ray_distance=0.12,
-                            margin=8, normal_space="TANGENT")
+        bpy.ops.object.bake(type="NORMAL", use_selected_to_active=True, cage_extrusion=float(opt("--cage", 0.06)),
+                            max_ray_distance=float(opt("--ray", 0.12)), margin=8, normal_space="TANGENT")
+        # generated surfaces are two-sided sheets with mixed winding: a ray that hits a sheet's back bakes the normal
+        # inverted (pointing into the surface, z < 0); a tangent normal never faces inward, so those texels are negated
+        px = np.empty(SIZE * SIZE * 4, np.float32); n.image.pixels.foreach_get(px); px = px.reshape(-1, 4)
+        nv = px[:, :3] * 2 - 1; inv = nv[:, 2] < 0
+        px[inv, :3] = (1 - nv[inv]) / 2; n.image.pixels.foreach_set(px.ravel())
+        print("BAKE normal: %.1f%% texels faced inward, negated" % (100 * inv.mean()))
         n.image.filepath_raw = str(d / "normal.png"); n.image.file_format = "PNG"; n.image.save()
         mat.node_tree.nodes.remove(n)
         out["normal"] = d / "normal.png"

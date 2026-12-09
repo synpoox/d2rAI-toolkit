@@ -192,3 +192,18 @@ class TexProj(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BakeArgs(unittest.TestCase):
+    def test_high_npz_cage_and_ray_reach_the_blender_bake(self):
+        import tempfile
+        from assetkit.monster3d import texproj
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "refine").mkdir()
+            (Path(d) / "refine" / "body_high.npz").write_bytes(b"x")
+            a = texproj.bake_args({"high_npz": "refine/body_high.npz", "cage": 0.04, "ray": 0.1}, d)
+            self.assertEqual(a, ["--high-npz", str(Path(d) / "refine" / "body_high.npz"), "--cage", "0.04", "--ray", "0.1"])
+            self.assertEqual(texproj.bake_args({"high": "HI", "high_npz": "x.npz"}, d), ["--high", "HI"])
+            self.assertEqual(texproj.bake_args({}, d), [])
+            with self.assertRaises(FileNotFoundError):
+                texproj.bake_args({"high_npz": "missing.npz"}, d)
