@@ -239,10 +239,12 @@ artist and takes the owner's plain text to a fully modelled, animated monster in
 approve the concept. Every other step, including the hand fixes, is the agent's.
 
 1. **Brief.** The agent turns the owner's text into `<work>/brief.md`: `key: value` lines (`name`, `donor`, `size`,
-   `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`) and the description, saved as
-   UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which side
-   carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into each
-   image prompt and the part list of `refine.json`.
+   `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`, `holds`) and the description,
+   saved as UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which
+   side carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into
+   each image prompt and the part list of `refine.json`. The brief also has a **hold and motion** part
+   ([the concept set](#the-concept-set)): `holds:` (the weapon and the hand or hands on it, or `nothing`), the rest
+   hold, one line per mode on how it moves, and the donor clips to start from.
 2. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
    `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
@@ -252,7 +254,10 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
    and records the switch in the image's provenance.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner
-   stop ([owner stop](#owner-stop)).
+   stop ([owner stop](#owner-stop)), so the set covers everything the owner will judge later: the design, the hold,
+   the motion and how it reads at game size ([the concept set](#the-concept-set)). `author approve` hashes every file
+   in `concept/` and refuses a folder without a `hold*` sheet (unless the brief says `holds: nothing`) or a
+   `readability*` sheet.
 4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
    phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
@@ -284,6 +289,43 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
    generated images and meshes stay out of Git.
+
+### The concept set
+
+On the King Leoric run the owner approved four turnaround views in 20 minutes, then sent about 20 corrections over the
+next 8 hours. None were about the design: they were about how the sword is held, how the attacks and the walk move, and
+how the model reads at game size. The concept set settles those before approval.
+
+| Sheet in `concept/` | What it shows |
+|---|---|
+| `front`, `side`, `back`, `threequarter` | the turnaround (front first; the others pass it as `--ref`) |
+| `hold.png` | the rest pose with the weapon held exactly as in game: which hand or hands, where the thumb points, the blade raised, hanging or dragged. Not needed when the brief says `holds: nothing` |
+| `pose_<mode>.png` | one key pose per attack (`pose_a1.png`, `pose_a2.png`, `pose_s1.png` ...): the strike at its hit frame, the whole body's part in it |
+| `readability.png` | the front view reduced to game height on a dark ground, next to a native monster of the same family at the same height |
+
+The brief's hold and motion part, for example:
+
+```
+holds: greatsword, both hands on the grip, right hand above, thumbs toward the tip
+rest: blade hanging down and back, tip near the ground
+WL: slow heel-to-toe, the blade swaying with the hips
+A1: windup over the right shoulder, whole-body overhead chop landing on the hit frame, follow-through
+A2: diagonal cleave from the left shoulder down to the right
+donor clips: skeleton1 (1hs)
+```
+
+Prompt patterns, modelled on the close-up prompts that worked on Leoric (`gen image` with the approved front view as
+`--ref`):
+
+- hold: "The same character from the reference image in its rest pose, holding the <weapon> exactly as in the game:
+  <hands, grip, thumb, blade direction from the brief>. Strict front orthographic view, whole figure in frame, same
+  design and colours as the reference, flat plain light grey background, no text."
+- key pose: "The same character from the reference image at the moment of impact of its <mode> attack: <the line from
+  the brief>. Three-quarter view from slightly above, whole figure in frame, same design and colours, flat plain light
+  grey background, no text."
+- readability: no prompt. Render a native monster of the same family with `assetkit.view render` at 1x, scale the
+  concept front to the same height in pixels (the native's height times the brief's `size`), and put both side by side
+  on the game's dark ground colour (for example `#1b1b1e`), at 1x and at 3x nearest-neighbour.
 
 ## Fidelity: from the concept to the game look
 
