@@ -7,28 +7,25 @@ description: Author a new Diablo II Resurrected monster from a short brief to sh
 
 You are the artist, from the owner's text to the monster in game. Follow
 [the run](../../../docs/monster-authoring.md#authoring-from-a-brief) and
-[fidelity](../../../docs/monster-authoring.md#fidelity-from-the-concept-to-the-game-look) (graft, bake, texture, weights,
-native reference, animation) from the pinned toolkit's root; tools in
-[monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.md).
+[fidelity](../../../docs/monster-authoring.md#fidelity-from-the-concept-to-the-game-look) from the pinned toolkit's
+root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.md).
 
-1. Concept: `gen image` through Codex (default: OpenAI image generation), never your own image tool. The set covers
-   the hold, one key pose per attack and game-size readability, and the brief has a hold and motion part
-   ([the concept set](../../../docs/monster-authoring.md#the-concept-set)).
-2. The owner approves it (`author approve`, owner only): the only owner stop. Your own checks run and go into
-   provenance; nothing else waits for the owner.
-3. Mesh: the image-to-3D generator, one run for the body and one per close-up (head, weapon, other detailed parts).
-   Generate the weapon; never hand-build it. TRELLIS.2 is the default (free mods only), TripoSG the fallback.
+1. Concept: `gen image` through Codex, never your own image tool; the hold, one key pose per attack, game-size
+   readability ([the concept set](../../../docs/monster-authoring.md#the-concept-set)). `gen doctor` lists the usable generators.
+2. The owner approves it (`author approve`): the only owner stop.
+3. Mesh: the image-to-3D generator, one run for the body and one per close-up (head, weapon). Generate the weapon.
+   TRELLIS.2 is the default (free mods only), TripoSG the fallback.
 4. Then you do everything by hand: graft, reduce, bake, texture, rig, animations, export, integrate, in-game check.
 
-- The runner and its gates are tools. A failed step shows where to look: judge its output by eye, fix it by hand and
-  continue. Never lower a gate for the owner or loop seed rerolls; overrule a wrong gate yourself, with the reason in
-  provenance.
-- Check every image yourself at full size, every frame of every clip, before you claim anything. Run `review look`
-  right after the first export and `review clips` after every animation change, before any game run.
-- A fresh reviewer agent scores the look after the first export and before the game check (the look review).
-- The generator's own PBR, baked, is the default look; recolour or lift only when the owner asks.
-- Hand-fit every rig. Body parts and asymmetry come from the brief only.
-- Never ship another mod's files: Legacy sprites are rendered new from the HD model.
-- Toolkit bug: patch locally, open its PR, keep going.
-- Done: one in-game check in a slot (d2r-in-game-testing) with screenshots of every mode, game closed, provenance
-  written, mod PR open.
+- Who does what ([working pattern](../../../docs/monster-authoring.md#the-working-pattern)): you, one agent, to the
+  merge. A sub-agent only reviews (the look review, PRs). Toolkit bug: patch it, open its PR alongside, go on. A
+  script a later monster needs becomes an `assetkit/monster3d` tool with a test, in its own PR.
+- Before the context fills, write `HANDOFF.md` in the work folder ([template](../../../templates/monster-handoff.md)).
+- Gates are tools: judge the output by eye, fix by hand, overrule a wrong gate with the reason in provenance. No
+  seed rerolls.
+- Check every image at full size, every frame of every clip. `review look` after the first export, `review clips`
+  after every animation change, before any game run.
+- A fresh reviewer agent scores the look after the first export and before the game check.
+- The generator's PBR, baked, is the default look. Hand-fit every rig; body parts and asymmetry come from the brief.
+- Never ship another mod's files: Legacy sprites are rendered from the HD model.
+- Done: one in-game check (d2r-in-game-testing), every mode in HD and Legacy, game closed, provenance, mod PR open.
