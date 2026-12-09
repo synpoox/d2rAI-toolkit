@@ -315,7 +315,8 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `<work>/game/`, with `game/check.json` (missing modes listed, the `blz-log.txt` lines that name the unit).
    `author manifest` lists the crops by hash. A reviewer reads the crops without the game.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
-   overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
+   overruled gate and its reason) is written and the mod PR has passed independent review and is merged (by the
+   orchestrator when there is one, else by the artist; [ai-workflow](ai-workflow.md)). Work folders, renders,
    generated images and meshes stay out of Git.
 
 ### The concept set

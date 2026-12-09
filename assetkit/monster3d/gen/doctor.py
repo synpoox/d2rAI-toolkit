@@ -32,7 +32,7 @@ def check(name: str, kind: str, cfg: dict, which=shutil.which) -> list:
             exe = which(str(v or "codex")) or (str(v) if v and Path(v).exists() else None)
             rows.append((k, exe or v, "" if exe else "not on PATH and not configured"))
         elif not v and k == "files_dir":
-            rows.append((k, None, ""))           # optional: gen image --files takes a direct path too
+            rows.append((k, None, ""))           # optional: gen image PATH OUT --adapter files takes a direct path
         elif not v:
             rows.append((k, None, "not set"))
         else:
