@@ -195,7 +195,8 @@ def split_sets(me, mat, n, folder, name):
         g = _clone(g0)
         g["MaterialIndex"], g["TriFirst"], g["TriCount"] = i, first, cnt
         first += cnt
-        groups.append(g)
+        if cnt:     # a LOD without triangles of set i gets no zero-triangle group (its binding stays: indices are stable)
+            groups.append(g)
         b = _clone(b0)
         b["Material"]["Name"] = "%s_set%d" % (b0["Material"]["Name"], i)
         for mp in b["Material"]["Maps"]:
@@ -618,6 +619,9 @@ def cmd_manifest(a):
            "inputs": {"monster.json": _sha(monster) if monster else None, "master.blend": _sha(master),
                       "export.json": _sha(exp / "export.json")},
            "outputs": files}
+    prov = master.parent / "image3d" / "provenance.json"     # written by the image3d phase: mesh adapter and licence
+    if prov.is_file():
+        man["mesh_generation"] = json.loads(prov.read_text(encoding="utf-8"))
     out.write_text(json.dumps(man, indent=1), encoding="utf-8")
     print("manifest: %d files, toolkit %s%s" % (len(files), (man["toolkit"]["commit"] or "?")[:10],
                                                   " (dirty)" if man["toolkit"]["dirty"] else ""))

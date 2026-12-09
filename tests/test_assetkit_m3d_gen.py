@@ -37,6 +37,14 @@ class GenTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gen.octree_depth(3)
 
+    def test_mesh_provenance_names_adapter_and_licence(self):
+        self.assertEqual(gen.mesh_provenance(None, {})["adapter"], "triposg")
+        for name in gen.MESH:
+            p = gen.mesh_provenance(name, {})
+            self.assertEqual(p["adapter"], name)
+            self.assertNotEqual(p["licence"], "unknown")
+        self.assertIn("not valid in the EU, UK or South Korea", gen.mesh_provenance(None, {"mesh": "hunyuan21"})["licence"])
+
     def test_unknown_adapter(self):
         with self.assertRaises(ValueError):
             gen.generate_image("a", out_png=self.d / "o.png", adapter="nope", cfg={})

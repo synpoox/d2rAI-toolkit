@@ -12,7 +12,7 @@ from `meshmath.gate` on the raw mesh, silhouette overlap from `qa.iou` against t
 
 | Step | Default | Alternatives |
 |---|---|---|
-| image-to-3D (`mesh`) | `triposg` | `trellis2` (sharper, slower, heavier), `hunyuan3d` and `hunyuan21` (optional, region-restricted licence) |
+| image-to-3D (`mesh`) | `triposg` | `trellis2` (sharper, slower, heavier), `hunyuan3d` and `hunyuan21` (optional; Tencent Hunyuan Community License, not valid in the EU, UK or South Korea; Hunyuan3D-2.1 is under the same licence as 2mv) |
 | concept images (`image`) | `codex` (a separate Codex worker, ChatGPT login) | `diffusers` (local FLUX.2 klein 4B), `files` (images you supply) |
 
 ## Image-to-3D
@@ -33,7 +33,7 @@ overlap is a rough number, good for ranking only. Gate columns are the raw gener
 | Gate, front: triangles / islands / open / non-manifold | 773k / 7 / 0 / 8 | 4.2M / 19 / 88.7k / 177.6k | 480k / 14 / 0 / 4 |
 | Gate, head: triangles / islands | 3.0M / 583 | 12.8M / 81 | 1.5M / 150 |
 | Head close-up (looked at, front render of the raw mesh) | sharp horns and fangs, good | sharpest: nostrils, teeth, scale plates | soft, fangs blurry |
-| Licence | MIT | MIT code and weights; DINOv3 encoder (Meta DINOv3 licence, gated); **nvdiffrast is non-commercial (research or evaluation only)** | Tencent Community: excludes EU, UK, South Korea |
+| Licence | MIT | MIT code and weights; DINOv3 encoder (Meta DINOv3 licence, gated); **nvdiffrast is non-commercial (research or evaluation only)** | Tencent Community: excludes EU, UK, South Korea (Hunyuan3D-2.1: the same Tencent Hunyuan Community License, same exclusions) |
 
 Reading: TripoSG is the default because it is closed enough to refine, fast, light, MIT, and its overlap is the best on
 the body. TRELLIS.2 gives the most detailed head and surface but its mesh is not watertight, comes out at 4 to 13 million
@@ -85,6 +85,9 @@ Every model runs in its own venv as a subprocess; paths go in `[monster3d.gen]` 
   `scikit-image`, `trimesh`, `einops`, `omegaconf`, `pygltflib`, `xatlas`, `accelerate`; check out
   github.com/Tencent-Hunyuan/Hunyuan3D-2 (pure PyTorch for the shape model, no compile). Weights download on first use.
   Read its licence first.
+- **Hunyuan3D-2.1** (`hunyuan21`, optional, never the default): shape only, same venv recipe as 2mv, checkout of
+  github.com/Tencent-Hunyuan/Hunyuan3D-2.1. Tencent Hunyuan Community License: not valid in the EU, UK or South Korea; read it
+  first. The adapter and licence are recorded in the monster's manifest.json (`mesh_generation`).
 - **FLUX.2 klein 4B** (worked): Python 3.12 venv, torch 2.10+cu128, diffusers from the main branch (the Flux2 pipelines are
   not in a release yet), `transformers`, `accelerate`, `sentencepiece`; download `black-forest-labs/FLUX.2-klein-4B`
   (about 16 GB, not gated).
