@@ -494,6 +494,15 @@ For other settings call `python -m assetkit.view render <unit json> --dir64 0,16
 ### Animation
 
 - Use native donor clips of the same family as the foundation, retargeted onto the fitted skeleton, then polish by hand.
+- Clips survive a re-bind: `clips_bl.py dump` writes a master's actions as a source, `clips_bl.py reapply` keys them
+  onto another master with the same bone names and a different rest pose (each bone turns in the world as it did, the
+  new bone lengths kept, every integer frame, one quaternion hemisphere). For the donor's own clips as the source:
+  `python -m assetkit.monster3d reapply donor <donor> src.npz [--clips walk,attack1]`. Then polish by hand.
+
+  ```
+  BL -b old.blend -noaudio --python clips_bl.py -- dump src.npz [--actions walk,attack1]
+  BL -b new.blend -noaudio --python clips_bl.py -- reapply src.npz --save out.blend [--actions walk]
+  ```
 - The monster's weapon class must match the donor's HD state binding (`animationBindings`), or the model stays in its
   A-pose in game.
 - Donor keys sit at fractional frames and leak through integer re-keys: remove the donor's curves before re-keying, and
