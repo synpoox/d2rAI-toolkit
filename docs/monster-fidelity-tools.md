@@ -1,0 +1,185 @@
+# Monster fidelity tools
+
+Checks and fixes that bring an authored monster (see the [authoring guide](monster-authoring.md)) to the look of D2R's
+own monsters after the master is assembled. They came out of a full run where each of these problems showed up in game
+views and was fixed by hand. All of them are one command:
+
+```
+python -m assetkit.monster3d fidelity <tool> ...
+```
+
+`calib`, `lumcmp`, `lift` and `headcheck` run in Python; `islands`, `weights`, `grip` and `colbake` run
+`assetkit/monster3d/blender/fidelity_bl.py` in Blender (`ASSETKIT_M3D_BLENDER`, or `blender` on PATH) and print one
+`FID <tool> {json}` line. Native references are read from the game through the configured CASC cache (`[game] dir` in
+`assetkit.toml`). None of the tools runs on its own inside `author run`: the agent runs them, reads the numbers, and
+decides.
+
+| When | Tool | Changes files? |
+|------|------|----------------|
+| After assembly, before rigging the final mesh | `islands` | only with `--save` |
+| When the mesh is skinned, or re-skinned from a posed copy | `weights` | writes `--save` |
+| After `weights`, for a monster holding a rigid weapon | `grip` | no (exit 1 on fail) |
+| When a colour map is baked from a PBR high-poly | `colbake` | writes `--out` |
+| After the texture phase (PNG maps) and after `author hd` (.texture) | `calib` | only with `--recal` |
+| After `author hd`, on the stage | `lumcmp`, `headcheck` | no |
+| Only when the owner approves a brighter albedo | `lift` | yes, keeps a base copy |
+
+## calib: material calibration against native monsters
+
+Measures one or more native monsters' HD maps (every `_alb` + `_orm` set the unit lists) and the candidate's maps,
+and prints them side by side: albedo luminance (Rec. 709 on the stored sRGB values), occlusion, roughness and metal as
+p10/p50/p90 over covered texels (albedo not black), the ORM alpha (specular level), and the native channel packing.
+
+```
+fidelity calib --ref skeleton1,mummy1 --albedo final/body_albedo.png --orm final/body_orm.png [--normal N] [--json out.json]
+```
+
+- `--ref`: native unit names (`data/hd/character/enemy/<name>.json`), comma list; the measurements are also pooled.
+  Pick monsters whose materials resemble yours (bone, cloth, armour).
+- `--albedo`, `--orm`, `--normal`: PNGs (the texture phase's maps) or `.texture` files (the stage after `author hd`).
+  With `.texture` inputs the packing is checked against the reference: format, DXT5nm normal (R 255, G y, B 0, A x),
+  ORM alpha. A PNG ORM has no alpha: the export writes monster.json `"specular"` there.
+
+**Recalibration** (`--recal`) writes a new ORM from the generator's own baked AO, roughness and metal:
+
+```
+fidelity calib --ref skeleton1,mummy1 --recal --albedo final/body_albedo.base.png \
+    --gen-ao bake/body_ao.png --gen-rough bake/body_rough.png --gen-metal bake/body_metal.png --out final/body_orm.png
+```
+
+- Metal only where the generator marks metal (smoothstep over `--metal-band`, default `0.45,0.75`) **and** the albedo
+  is light enough to read as metal (smoothstep over `--metal-lum lo,hi`, default a third to nine tenths of the reference's
+  metal-texel albedo L). A dark metal texel shows only the dim game environment, so it stays dielectric and scene light
+  reaches it.
+- Non-metals at roughness at least `--rough-floor` (default the reference's non-metal roughness p10); metal at
+  `--metal-rough` (default 0.40).
+- Occlusion lifted: `occ_floor + (1 - occ_floor) x AO`, `--occ-floor` by default putting the candidate's median on the
+  reference's. Unbaked texels (AO 0, outside every chart) count as open.
+- The ORM alpha is not in the PNG: the tool prints the native level to put in monster.json `"specular"` (1.0 = 255,
+  as every native monster ORM; knowledge/hd-graphics.md E5).
+
+Gate the metal on the **base** albedo (before any `lift`), so a later lift does not turn dark texels metallic.
+
+## lumcmp: luminance against a native monster
+
+Renders the candidate and a native reference with AssetKit (`assetkit.view render`) under identical settings: the
+same `--dir64` facings, `--scale`, `--size`, the game rig and the same `--bg`. Each is rendered twice, on the
+background and transparent; the transparent render's alpha gives the figure pixels.
+
+```
+fidelity lumcmp --ref skeleton1 --root <stage>/overlay [--asset data/hd/character/enemy/<unit>.json]
+                [--dir64 0,16,32,48] [--scale 1] [--size 300x300] [--bg #202020] [--out dir] [--json out.json]
+```
+
+Reports, per facing and averaged: mean luminance of the figure pixels only, and of the whole crop, plus the
+candidate-to-reference figure ratio. `--asset` defaults to the configured monster's unit. A figure well under the
+reference (x0.8 or less) usually means a dark albedo bake (see `colbake`) or an ORM off the native ranges (`calib`)
+before it means the albedo needs a `lift`.
+
+## lift: opt-in albedo lift
+
+A uniform multiply of every texel's RGB by one `--factor` (hue and detail kept), with the brightest channel run through
+a soft knee from `--knee` (default 0.85) so no highlight clips. It is never applied automatically: run it only when the
+owner has approved a brighter look.
+
+```
+fidelity lift final/body_albedo.png final/head_albedo.png --factor 1.25 [--knee 0.85]
+```
+
+The first run copies each file to `<stem>.base.png`; every run lifts from that base, so running it twice does not
+compound. To undo, copy the base back.
+
+## colbake: colour bake through emission
+
+Bakes the high-poly's base colour onto LOD0's UVs (one `albedo.png`, `set<i>_albedo.png` per further material) through
+Cycles' EMIT pass. **Never bake colour with the DIFFUSE colour pass:** it is base colour x (1 - metallic), so metal
+parts (armour, crowns, blades) bake up to twice too dark and fully metallic texels black. The standard texture phase
+bakes only normals and AO from the high-poly (the albedo is projected from the concept), so it has no colour bake;
+the test suite fails if any Blender script under `assetkit/monster3d/blender/` bakes `DIFFUSE`.
+
+```
+fidelity colbake master.blend --out final/ [--high NAME] [--object NAME] [--size 2048] [--cage 0.06] [--ray 0.12]
+```
+
+`--high` is the high-poly object (default the mesh in collection HIGH); its materials' Base Color (linked image or
+value) is wired into emission for the bake. `--cage` and `--ray` as in the texture phase's normal bake.
+
+## islands: loose-island cleanup
+
+After assembly (parts grafted, remeshed, decimated), small loose islands are flecks of cloth or armour that float in
+game. The tool lists the mesh's islands (faces joined through shared edges) and removes those under `--min-faces`,
+always keeping the `--keep` largest parts whatever their size.
+
+```
+fidelity islands master.blend --min-faces 200 [--keep 3] [--object NAME] [--report islands.json] [--save out.blend]
+```
+
+Without `--save` it is a dry run. The report lists each kept and removed island: faces, material, centre, diagonal and
+its main bones, so a real part (a thin strap, a finger) under the threshold is spotted before it is cut; raise `--keep`
+or lower `--min-faces` for it. Set `--keep` to the number of real parts (body, head, weapon).
+
+## weights: weighting guards
+
+Five guards, each opt-in, run in a fixed order on the mesh's vertex weights:
+
+```
+fidelity weights master.blend --save out.blend [--object NAME] [--report weights.json]
+    [--wrist R_Wrist,L_Wrist --wrist-radius R [--wrist-extend E]]
+    [--arm-reach R --cloth-bone chest [--arm-bones R_UpperArm,R_ForeArm]]
+    [--to-rest]
+    [--max-hops 2] [--cut-bridges] [--limb-words arm,hand,...]
+```
+
+1. **Wrist** (`--wrist`, `--wrist-radius`, `--wrist-extend`): every vertex within the radius of a wrist bone (its tail
+   extended by `--wrist-extend`, to reach the fingers) follows that wrist alone, so the fist stays closed on what it
+   holds.
+2. **Arm cloth** (`--arm-reach`, `--cloth-bone`): a vertex an arm bone drives from farther than the arm can reach
+   (cloth behind an arm that took the arm's weights from the nearest surface) follows `--cloth-bone` instead. Arm bones
+   are `--arm-bones`, by default every bone named `*upperarm*` or `*forearm*`; wrists and the wrist guard's vertices are
+   exempt.
+3. **Return to rest** (`--to-rest`): when the mesh data was authored in the rig's current pose (a concept pose), the
+   mesh is brought back to rest by inverse skinning (top 4 weights) and the rig reset. This always runs **after** the
+   wrist and arm-cloth guards, so they measure in the pose the mesh was made in and a vertex moved to the chest is
+   carried to rest by the chest, not left where the posed arm put it.
+4. **Far weights** (`--max-hops K`, default 2): weights on bones more than K steps (through the hierarchy) from the
+   vertex's main bone are dropped and the rest normalised; a vertex weighted to a hand and a thigh otherwise stretches
+   into a sliver between them.
+5. **Bridges** (`--cut-bridges`): faces whose corners follow bones more than K steps apart are cut: a remesh fused cloth
+   to a limb it only touched. Only limb bones count (names containing a `--limb-words` word, default arm, hand, wrist,
+   thigh, calf, leg, foot, knee, elbow, shin, toe, finger); spine, neck and head bones move together in the clips and are
+   never cut apart.
+
+Radii are in Blender units of your master: measure them on the mesh (a hand's size, an arm's reach). The report gives
+each guard's count; a large bridge count means the cut runs through a real part, so check the faces before you keep it.
+
+## grip: weapon in the closed hand
+
+For a rigid weapon modelled into the mesh (its own material, all on the hand bone): checks at bind pose that the grip
+sits inside the closed hand.
+
+```
+fidelity grip master.blend --hand R_Wrist --weapon-material sword [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H] [--report grip.json]
+```
+
+The weapon's long axis comes from its vertices; the grip centre is the axis point nearest the hand's vertices (those
+whose main bone is `--hand`, weapon excluded). Around a grip slab (`--grip-half`, default the hand's median distance
+along the axis) it counts in how many of the 8 45-degree sectors around the axis hand vertices lie (within `--reach`,
+default 4 x the grip radius), and how far the nearest hand vertex is from the grip surface (negative: the fingers
+overlap it). Pass: at least `--min-sectors` (default 7) sectors and a gap at most `--max-gap` (default half the grip
+radius). Exit code 1 on a fail, with the reason. A fail before `weights --wrist` usually means the fist follows the
+forearm; after it, move the weapon so its grip centre is the fist's centre.
+
+## headcheck: top-down head check
+
+Renders the candidate from the game camera and flags pale (light, unsaturated: bare bone) or skin-tone pixels inside
+the crown or helmet region: what the player sees of a head from above.
+
+```
+fidelity headcheck --root <stage>/overlay [--asset A] [--dir64 0,16,32,48] [--top 0.18 | --box x0,y0,x1,y1]
+                   [--max-frac 0.02] [--out dir] [--json out.json]
+```
+
+The region is the top `--top` share of the figure's height, or an explicit pixel box. It writes one overlay per facing
+(`head_flag_dNN.png`, region tinted blue, flagged pixels magenta) and flags when the worst facing's flagged share
+exceeds `--max-frac`. It is a report only: the fix (toning a skull inside a crown, painting a helmet's lining) is the
+agent's hand work on the albedo, by position on the head's texels, after which the check runs again.

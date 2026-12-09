@@ -1,0 +1,260 @@
+"""assetkit.monster3d.fidelity: material calibration, albedo lift, luminance and head-check maths, bone hops, the
+colour-bake guard; with Blender (ASSETKIT_M3D_BLENDER or `blender` on PATH) also islands, weights, grip and colbake."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from assetkit.monster3d import fidelity as F  # noqa: E402
+
+BL = ROOT / "assetkit" / "monster3d" / "blender"
+
+
+def ref_of(alb, orm):
+    return {"pooled": F.measure(alb, orm)}
+
+
+class Calibration(unittest.TestCase):
+    def test_measure_ranges(self):
+        alb = np.full((4, 4, 3), 0.5, np.float32); alb[0, 0] = 0                    # one uncovered texel
+        orm = np.dstack([np.full((4, 4), 0.8), np.full((4, 4), 0.7), np.zeros((4, 4)), np.ones((4, 4))]).astype(np.float32)
+        orm[1, :, 2] = 1.0                                                          # a metal row
+        m = F.measure(alb, orm)
+        self.assertEqual(m["texels"], 15)
+        self.assertAlmostEqual(m["albedo_L"]["p50"], 0.5, 2)
+        self.assertAlmostEqual(m["occlusion"]["p50"], 0.8, 2)
+        self.assertAlmostEqual(m["metal_share"], 4 / 15, 3)
+        self.assertAlmostEqual(m["spec_alpha"]["p50"], 255, 0)
+
+    def test_recalibrate_gates_metal_and_lifts(self):
+        # reference: occlusion median 0.8, non-metal roughness p10 0.6, metal albedo L 0.45, specular 255
+        ra = np.full((10, 10, 3), 0.3, np.float32); ra[:2] = 0.45
+        ro = np.dstack([np.full((10, 10), 0.8), np.full((10, 10), 0.6), np.zeros((10, 10)), np.ones((10, 10))]).astype(np.float32)
+        ro[:2, :, 2] = 1
+        ref = ref_of(ra, ro)
+        # candidate: left half light, right half dark; the generator marks everything metal; AO 0.5; roughness 0.2
+        alb = np.full((8, 8, 3), 0.1, np.float32); alb[:, :4] = 0.5
+        orm, used = F.recalibrate(alb, np.full((8, 8), 0.5, np.float32), np.full((8, 8), 0.2, np.float32),
+                                  np.ones((8, 8), np.float32), ref)
+        self.assertGreater(orm[0, 0, 2], 0.95)          # light + marked metal: metal
+        self.assertLess(orm[0, 7, 2], 0.01)             # dark: dielectric, whatever the generator says
+        self.assertAlmostEqual(orm[0, 7, 1], used["rough_floor"], 3)
+        self.assertAlmostEqual(used["rough_floor"], 0.6, 2)
+        self.assertAlmostEqual(float(np.median(orm[..., 0])), 0.8, 2)   # occlusion median lifted onto the reference's
+        self.assertAlmostEqual(used["specular"], 1.0, 2)
+        self.assertAlmostEqual(orm[0, 0, 1], 0.40, 3)   # metal at metal_rough
+
+    def test_unbaked_ao_is_open(self):
+        ref = ref_of(np.full((2, 2, 3), 0.3, np.float32), np.dstack([np.full((2, 2), 0.8)] * 2 + [np.zeros((2, 2))] * 2).astype(np.float32))
+        orm, _ = F.recalibrate(np.full((2, 2, 3), 0.3, np.float32), np.zeros((2, 2), np.float32), np.full((2, 2), 0.7, np.float32),
+                               np.zeros((2, 2), np.float32), ref, occ_floor=0.3)
+        self.assertTrue(np.allclose(orm[..., 0], 1.0))
+
+    def test_packing_diff(self):
+        nat = {"kind": "nrm", "format": 61, "median_rgba": [255, 128, 0, 128]}
+        self.assertEqual(F.packing_diff(dict(nat), nat), [])
+        bad = F.packing_diff({"kind": "nrm", "format": 62, "median_rgba": [128, 128, 255, 255]}, nat)
+        self.assertEqual(len(bad), 2)
+        orm = {"kind": "orm", "format": 61, "median_rgba": [200, 180, 0, 255]}
+        self.assertTrue(F.packing_diff(dict(orm, median_rgba=[200, 180, 0, 64]), orm))
+
+
+class Lift(unittest.TestCase):
+    def test_lift_caps_and_keeps_hue(self):
+        c = np.array([[[0.2, 0.1, 0.05], [0.9, 0.5, 0.2], [1.0, 1.0, 1.0]]], np.float32)
+        out = F.lift(c, 1.25)
+        self.assertTrue(np.allclose(out[0, 0], c[0, 0] * 1.25))                    # below the knee: plain multiply
+        self.assertLess(out.max(), 1.0)                                              # nothing clips
+        self.assertAlmostEqual(out[0, 1, 1] / out[0, 1, 0], 0.5 / 0.9, 5)           # hue kept above the knee too
+
+    def test_cli_keeps_base_and_does_not_compound(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "body_albedo.png"
+            Image.fromarray(np.full((4, 4, 3), 100, np.uint8)).save(p)
+            for _ in range(2):
+                F.main(["lift", str(p), "--factor", "1.25"])
+            self.assertEqual(np.asarray(Image.open(p.with_name("body_albedo.base.png")))[0, 0, 0], 100)
+            self.assertEqual(np.asarray(Image.open(p))[0, 0, 0], 125)                # once, from the base
+
+
+class RenderMaths(unittest.TestCase):
+    def test_figure_luma(self):
+        rgb = np.zeros((4, 4, 3), np.uint8); rgb[:2] = 255
+        alpha = np.zeros((4, 4), np.uint8); alpha[:2] = 255
+        r = F.figure_luma(rgb, alpha)
+        self.assertAlmostEqual(r["figure"], 1.0, 3)
+        self.assertAlmostEqual(r["crop"], 0.5, 3)
+        self.assertEqual(r["figure_px"], 8)
+
+    def test_pale_or_skin(self):
+        px = np.array([[[0.85, 0.83, 0.80], [0.85, 0.62, 0.48], [0.15, 0.12, 0.10], [0.6, 0.1, 0.1], [0.3, 0.4, 0.8]]], np.float32)
+        self.assertEqual(F.pale_or_skin(px)[0].tolist(), [True, True, False, False, False])  # bone, skin | dark, red, blue
+
+    def test_head_region_top_share(self):
+        a = np.zeros((20, 10), np.uint8); a[5:15, 3:7] = 255
+        m = F.head_region(a, top=0.2)
+        self.assertEqual(np.nonzero(m.any(1))[0].tolist(), [5, 6])
+        self.assertEqual(int(F.head_region(a, box=(0, 0, 10, 6)).sum()), 4)
+
+
+class Hops(unittest.TestCase):
+    P = {"root": None, "chest": "root", "neck": "chest", "head": "neck", "R_UpperArm": "chest", "R_ForeArm": "R_UpperArm",
+         "R_Wrist": "R_ForeArm", "L_Thigh": "root"}
+
+    def test_limbs_count_trunk_does_not(self):
+        self.assertEqual(F.hops("R_Wrist", "L_Thigh", self.P), 5)
+        self.assertEqual(F.hops("R_ForeArm", "R_Wrist", self.P), 1)
+        self.assertEqual(F.hops("root", "head", self.P), 0)               # spine to head: never cut, never trimmed
+
+
+class ColourBakeGuard(unittest.TestCase):
+    def test_no_diffuse_colour_bake(self):
+        # Cycles' DIFFUSE colour pass is base colour x (1 - metallic): metal parts bake dark. Colour bakes go through EMIT.
+        for p in BL.glob("*.py"):
+            self.assertNotIn('type="DIFFUSE"', p.read_text(encoding="utf-8"), p.name)
+            self.assertNotIn("type='DIFFUSE'", p.read_text(encoding="utf-8"), p.name)
+
+
+def blender_exe():
+    b = os.environ.get("ASSETKIT_M3D_BLENDER") or shutil.which("blender")
+    return b if b and Path(b).is_file() else None
+
+
+SETUP = r'''
+import bpy, sys, math
+from mathutils import Matrix
+a = sys.argv[sys.argv.index("--") + 1:]; out, kind = a[0], a[1]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene
+if kind == "colbake":
+    def plane(name, z, base=None):
+        bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, z)); o = bpy.context.object; o.name = name
+        m = bpy.data.materials.new(name); m.use_nodes = True; o.data.materials.append(m)
+        if base:
+            bs = m.node_tree.nodes["Principled BSDF"]; bs.inputs["Base Color"].default_value = base; bs.inputs["Metallic"].default_value = 1.0
+        return o
+    lo = plane("lo", 0.0); hi = plane("hi", 0.01, (0.5, 0.5, 0.5, 1))
+    lod = bpy.data.collections.new("LOD0"); sc.collection.children.link(lod); lod.objects.link(lo); sc.collection.objects.unlink(lo)
+    bpy.ops.wm.save_as_mainfile(filepath=out); raise SystemExit(0)
+arm = bpy.data.armatures.new("rig"); rig = bpy.data.objects.new("rig", arm); sc.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
+for n, h, t, p in (("root", (0, 0, 0), (0, 0, 1), None), ("chest", (0, 0, 1), (0, 0, 2), "root"),
+                   ("R_UpperArm", (-0.3, 0, 1.8), (-0.8, 0, 1.8), "chest"), ("R_ForeArm", (-0.8, 0, 1.8), (-1.3, 0, 1.8), "R_UpperArm"),
+                   ("R_Wrist", (-1.3, 0, 1.8), (-1.45, 0, 1.8), "R_ForeArm"), ("L_Thigh", (0.2, 0, 1), (0.2, 0, 0.5), "root")):
+    b = arm.edit_bones.new(n); b.head, b.tail = h, t
+    if p: b.parent = arm.edit_bones[p]
+bpy.ops.object.mode_set(mode="OBJECT")
+V, Fc, G, M = [], [], [], []
+def quad(ps, gs):
+    i = len(V); V.extend(ps); G.extend(gs); Fc.append((i, i + 1, i + 2, i + 3)); M.append(0)
+def tube(cx, cz, y0, y1, r, n, g, m):
+    i0 = len(V)
+    for y in (y0, y1):
+        for k in range(n):
+            t = 2 * math.pi * k / n; V.append((cx + r * math.cos(t), y, cz + r * math.sin(t))); G.append(g)
+    for k in range(n):
+        Fc.append((i0 + k, i0 + (k + 1) % n, i0 + n + (k + 1) % n, i0 + n + k)); M.append(m)
+tube(-1.5, 1.8, -0.5, 0.5, 0.03, 12, {"R_Wrist": 1}, 1)                                   # the sword, rigid on the wrist
+tube(-1.5, 1.8, -0.06, 0.06, 0.04, 16, {"R_ForeArm": 0.6, "R_Wrist": 0.4}, 0)             # the fist around its grip
+quad([(-0.2, 0.3, 1.5), (0.2, 0.3, 1.5), (0.2, 0.3, 0.5), (-0.2, 0.3, 0.5)], [{"chest": 1}] * 2 + [{"root": 1}] * 2)   # trunk
+quad([(-1.3, 0.3, 1.8), (-1.2, 0.3, 1.8), (0.25, 0.3, 0.6), (0.15, 0.3, 0.6)], [{"R_ForeArm": 1}] * 2 + [{"L_Thigh": 1}] * 2)  # bridge
+quad([(-0.6, 0.9, 1.0), (-0.5, 0.9, 1.0), (-0.5, 0.9, 0.9), (-0.6, 0.9, 0.9)], [{"R_UpperArm": 1}] * 4)   # cloth far from the arm
+quad([(-1.0, 0.05, 1.8), (-0.9, 0.05, 1.8), (-0.9, 0.05, 1.7), (-1.0, 0.05, 1.7)], [{"R_ForeArm": 0.7, "L_Thigh": 0.3}] * 4)  # sliver
+dz = 1.0 if kind == "posed" else 0.0
+me = bpy.data.meshes.new("body"); me.from_pydata([(x, y, z + dz) for x, y, z in V], [], Fc); me.update()
+o = bpy.data.objects.new("body", me)
+lod = bpy.data.collections.new("LOD0"); sc.collection.children.link(lod); lod.objects.link(o)
+for n in ("body_mat", "sword_mat"):
+    me.materials.append(bpy.data.materials.new(n))
+for p, m in zip(me.polygons, M):
+    p.material_index = m
+for i, g in enumerate(G):
+    for n, w in g.items():
+        (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w, "REPLACE")
+o.parent = rig; o.modifiers.new("Armature", "ARMATURE").object = rig
+if kind == "posed":   # the mesh authored in a pose: the whole rig lifted by 1
+    rig.pose.bones["root"].matrix = Matrix.Translation((0, 0, 1)) @ arm.bones["root"].matrix_local
+bpy.ops.wm.save_as_mainfile(filepath=out)
+'''
+
+DUMP = r'''
+import bpy, sys, json
+o = bpy.data.objects["body"]; gn = {g.index: g.name for g in o.vertex_groups}
+json.dump({"verts": [list(v.co) for v in o.data.vertices], "faces": len(o.data.polygons),
+           "groups": [{gn[g.group]: g.weight for g in v.groups} for v in o.data.vertices]}, open(sys.argv[-1], "w"))
+'''
+
+
+@unittest.skipUnless(blender_exe(), "no Blender (set ASSETKIT_M3D_BLENDER or put blender on PATH)")
+class BlenderTools(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(); cls.d = Path(cls.tmp.name)
+        (cls.d / "setup.py").write_text(SETUP); (cls.d / "dump.py").write_text(DUMP)
+        for k in ("rest", "posed", "colbake"):
+            cls.bl(None, cls.d / "setup.py", str(cls.d / (k + ".blend")), k)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    @staticmethod
+    def bl(blend, script, *args):
+        head = [blender_exe(), "-b"] + ([str(blend)] if blend else ["--factory-startup"])
+        return subprocess.run(head + ["-noaudio", "--python-exit-code", "1", "--python", str(script), "--", *map(str, args)],
+                              capture_output=True, text=True, timeout=600)
+
+    def fid(self, blend, *args):
+        r = self.bl(blend, BL / "fidelity_bl.py", *args)
+        line = next((l for l in r.stdout.splitlines() if l.startswith("FID")), None)
+        self.assertIsNotNone(line, r.stdout[-2000:] + r.stderr[-2000:])
+        return r.returncode, json.loads(line.split(" ", 2)[2])
+
+    def dump(self, blend):
+        out = self.d / (Path(blend).stem + ".json")
+        self.bl(blend, self.d / "dump.py", out)
+        return json.loads(out.read_text())
+
+    def test_islands(self):
+        rc, rep = self.fid(self.d / "rest.blend", "islands", "--min-faces", "5", "--keep", "2", "--save", self.d / "isl.blend")
+        self.assertEqual((rc, rep["islands"], len(rep["removed"]), rep["left_islands"]), (0, 6, 4, 2))
+        self.assertEqual(self.dump(self.d / "isl.blend")["faces"], 28)              # sword 12 + fist 16
+
+    def test_weights_and_grip(self):
+        rc, rep = self.fid(self.d / "rest.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")
+        self.assertEqual((rc, rep["pass"]), (1, False))                              # the fist follows the forearm: no hand
+        args = ["--wrist", "R_Wrist", "--wrist-radius", "0.12", "--wrist-extend", "0.1", "--arm-reach", "0.5",
+                "--cloth-bone", "chest", "--max-hops", "2", "--cut-bridges"]
+        rc, wrep = self.fid(self.d / "rest.blend", "weights", *args, "--save", self.d / "w.blend")
+        self.assertEqual(wrep["wrist_R_Wrist"], 32)                                  # the fist ring (the sword's ends are far)
+        self.assertEqual(wrep["arm_cloth_to_chest"], 4)
+        self.assertEqual(wrep["trimmed_vertices"], 4)
+        self.assertEqual(wrep["bridges_cut"], 1)
+        w = self.dump(self.d / "w.blend")
+        self.assertEqual(w["faces"], 12 + 16 + 4 - 1)
+        self.assertTrue(all("L_Thigh" not in g for g in w["groups"] if "R_ForeArm" in g))
+        rc, rep = self.fid(self.d / "w.blend", "grip", "--hand", "R_Wrist", "--weapon-material", "sword")
+        self.assertEqual((rc, rep["pass"], rep["sectors_45deg"]), (0, True, 8))
+        # the same mesh authored in a pose: the guards measure in that pose, then the mesh goes back to rest
+        rc, rep2 = self.fid(self.d / "posed.blend", "weights", *args, "--to-rest", "--save", self.d / "wp.blend")
+        self.assertEqual({k: rep2[k] for k in wrep if k != "saved"}, {k: wrep[k] for k in wrep if k != "saved"})
+        self.assertTrue(np.allclose(self.dump(self.d / "wp.blend")["verts"], w["verts"], atol=1e-4))
+
+    def test_colbake_keeps_metal_colour(self):
+        rc, rep = self.fid(self.d / "colbake.blend", "colbake", "--high", "hi", "--out", self.d / "cb", "--size", "64")
+        px = np.asarray(Image.open(self.d / "cb" / "albedo.png").convert("RGB"))[16:48, 16:48]
+        self.assertAlmostEqual(float(np.median(px)), 188, delta=6)                  # base 0.5 linear = sRGB 188, metal 1.0
+
+
+if __name__ == "__main__":
+    unittest.main()
