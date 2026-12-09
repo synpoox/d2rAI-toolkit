@@ -658,8 +658,12 @@ What went wrong in real test runs.
 - **A monster check needs a level, not town.** A monster spawned in town stands idle (no walk, no attack): go to a
   level first (bare `goto <level>`, where the project allows it). Spawn it a few subtiles away (`cheat monster <id> @
   <x>,<y>`); spawned without a point it stands on the player and is hidden. `cheat killmonster` kills *a* nearby
-  monster, not the one you spawned: repeat it until yours dies. A loot filter can keep every drop's label on screen, so
-  give each pass fresh ground. [`testing/monster_check.py`](../testing/monster_check.py) does all of this
+  monster, not the one you spawned: repeat it until yours dies. A loot filter can keep every drop's label on screen: left Alt
+  toggles the ground item labels (the state persists), and fresh ground per pass helps. Keep the player alive (`god 1`, bare on loader 1.4.0) and do not set `cheat mongod 1`:
+  on build 95032 spawned monsters died with it. A monster whose AI names a skill slot it has no skill for spawns in
+  the death mode (mode 0): check the skill columns first. Summons and minions pile up between spawns; kill them before
+  the next pass. Read crops in daylight on open ground: night levels and dense props hide a dark model.
+  [`testing/monster_check.py`](../testing/monster_check.py) does the spawning, watching, killing and crops
   ([monster authoring](monster-authoring.md), the game check).
 - **Do not kill other people's games.** Clean up only the game you started; the check runner stops games it started and
   leaves games and manual locks it did not.

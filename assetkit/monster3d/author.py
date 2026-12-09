@@ -635,10 +635,16 @@ def cmd_manifest(a):
     game = master.parent / "game"                           # testing/monster_check.py: a crop per mode, HD and Legacy
     if (game / "check.json").is_file():
         check = json.loads((game / "check.json").read_text(encoding="utf-8"))
-        man["game_check"] = {"check.json": _sha(game / "check.json"), "missing": {k: check[k]["missing"] for k in
-                             ("hd", "legacy") if k in check},
-                             "crops": [{"path": f.relative_to(game).as_posix(), "sha256": _sha(f)}
-                                       for f in sorted(game.rglob("*.png")) if not f.stem.endswith("_full")]}
+        passes = [k for k in ("hd", "legacy") if k in check]
+        crops = []
+        for k in passes:                                     # only this report's crops, each hash checked
+            for mode, c in check[k]["captured"].items():
+                f = game / k / c["crop"]
+                crops.append({"path": "%s/%s" % (k, c["crop"]), "mode": mode,
+                              "sha256": _sha(f) if f.is_file() else None,
+                              "matches_check": f.is_file() and _sha(f) == c.get("sha256")})
+        man["game_check"] = {"check.json": _sha(game / "check.json"),
+                             "missing": {k: check[k]["missing"] for k in passes}, "crops": crops}
     out.write_text(json.dumps(man, indent=1), encoding="utf-8")
     print("manifest: %d files, toolkit %s%s" % (len(files), (man["toolkit"]["commit"] or "?")[:10],
                                                   " (dirty)" if man["toolkit"]["dirty"] else ""))

@@ -176,7 +176,7 @@ Look facts from the King Leoric remake (2026-12), measured with AssetKit's game 
 - An HD state's clips are bound per weapon class (`animationBindings`). If the monster's weapon class is not the one the
   donor's state binds, no clip plays and the model stands in its A-pose.
 - `blz-log.txt` line `Failed to find an animation state for unit '<unit>' with weapon class (0) and mode (N)` is
-  engine noise, not a missing state (build 95032, 2026-12-09): one game logged it 122 times for vanilla units (Akara,
+  engine noise, not a missing state (observed on build 95032, loader 1.4.0, 2026-12-09; not proven by RE): one game logged it 122 times for vanilla units (Akara,
   bats, the player, item models), and for the Leoric remake in modes 0, 2, 12 and 14, all of which its state machine
   binds (`hth`, `1hs`) and which drew correctly in the same run. It seems to come once per unit, weapon class and mode
   in a process, before the unit's weapon class is set. Look for it only when a mode really does not draw.

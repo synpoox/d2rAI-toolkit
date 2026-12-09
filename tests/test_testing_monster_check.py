@@ -90,6 +90,9 @@ class Recipe(unittest.TestCase):
         self.assertIn("cheat killmonster", g.lines)
         self.assertTrue(g.clicks and g.clicks[0][2] == ("shift",))
 
+    def test_wanted_modes_are_every_listed_mode(self):
+        self.assertEqual(mc.wanted_modes({"NU": {}, "bl": {}, "DT": {}, "zz": {}, "A1": {}}), ["NU", "A1", "BL", "DT", "ZZ"])
+
     def test_crop_size(self):
         img = Image(10, 8, bytes(range(240)))
         c = mc.crop(img, (2, 1, 6, 4))

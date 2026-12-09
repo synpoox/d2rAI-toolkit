@@ -1,7 +1,7 @@
 """The game check of an authored monster: a crop of every mode, in HD and in Legacy, that a reviewer reads without the game.
 
     python testing/monster_check.py --slot N --monster <monster.json> --work <run folder> [--modes NU,WL,A1,A2,GH,DT,DD]
-        [--seconds 45] [--spawn "cheat monster <name> @ {x},{y}"] [--offset 6,-6] [--goto 3,4] [--box 640x600] [--no-legacy]
+        [--seconds 45] [--spawn "cheat monster <name> @ {x},{y}"] [--offset 6,-6] [--goto 3,4] [--alt] [--box 640x600] [--no-legacy]
 
 Needs: MODKIT_RUN set, the slot locked by it, the game running with the test character in a game (docs/testing.md,
 the d2r-in-game-testing skill). For each graphics mode (HD, then Legacy after the `g` toggle, pressed back at the end):
@@ -34,7 +34,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-MODES = ("NU", "WL", "A1", "A2", "SC", "S1", "S2", "S3", "S4", "GH", "DT", "DD")
+MODES = ("NU", "WL", "A1", "A2", "BL", "SC", "S1", "S2", "S3", "S4", "GH", "KB", "RN", "SQ", "DT", "DD")
+
+
+def wanted_modes(modes: dict) -> list:
+    """Every mode monster.json lists, in the order the check meets them (unknown codes last, as written)."""
+    up = [m.upper() for m in modes]
+    return [m for m in MODES if m in up] + [m for m in up if m not in MODES]
 
 
 def crop_box(fx, fy, size, box):
@@ -146,15 +152,21 @@ def main(argv=None) -> int:
     ap.add_argument("--offset", default="6,-6", help="spawn point from the player, subtiles")
     ap.add_argument("--goto", default=None, help="level(s) to go to before each pass (bare `goto`; HD,Legacy): in town a "
                     "monster idles, and a fresh level has no loot labels from the last pass's kills")
+    ap.add_argument("--alt", action="store_true", help="press left Alt once first: it toggles the ground item labels "
+                    "(a loot filter can leave them on, covering a death pose); the toggle persists, so check a shot")
     ap.add_argument("--box", default="640x600")
     ap.add_argument("--no-legacy", action="store_true")
     a = ap.parse_args(argv)
     m = json.loads(Path(a.monster).read_text(encoding="utf-8"))
-    wanted = a.modes.split(",") if a.modes else [x for x in MODES if x in m["modes"]] or list(MODES)
+    wanted = a.modes.split(",") if a.modes else wanted_modes(m["modes"])
     spawn = a.spawn or "cheat monster %s @ {x},{y}" % m["name"]
     off = tuple(int(v) for v in a.offset.split(","))
     box = tuple(int(v) for v in a.box.split("x"))
     cfg = tc.load()
+    import game_slots
+    why = game_slots.holds_lock(cfg, a.slot, os.environ.get("MODKIT_RUN"))
+    if why:                                           # before any console line: never drive another lane's game
+        raise SystemExit("monster_check: " + why)
     g = game_ctl.Game(cfg, a.slot)
     out = Path(a.work) / "game"
     rep = {"unit": m.get("unit"), "name": m["name"], "spawn": spawn, "slot": a.slot, "modes": wanted}
@@ -167,6 +179,8 @@ def main(argv=None) -> int:
 
     for line in ("debug_mode", "god 1"):
         g.console(line)
+    if a.alt:
+        g.key("alt")
     go(0)
     with UnitProbe.for_slot(cfg, a.slot) as probe:
         print("HD:")
