@@ -2,7 +2,8 @@
 
   image3d    gen.generate_mesh (after gen.crop.crop_rgba when a box is given) per entry of <work>/image3d.json
   rig        `author rig` (donor rig.json), author_bl.py rig, rig_bl.py on refine's mesh.npz (with monster.json `absent` as --absent) -> rig/fit.blend
-  texture    rig/fit.blend + refine's UVs (texture_bl.py uv) -> texproj texture with <work>/texture.json -> texture/master.blend
+  texture    rig/fit.blend + refine's UVs (texture_bl.py uv) -> texproj texture with <work>/texture.json -> texture/master.blend;
+             the tangent normal map and AO are baked from refine/body_high.npz (the generated surface cut and grafted like the game mesh, full resolution) onto the game mesh
   clips      texture/master.blend -> clips_bl.py clips -> <work>/master.blend (the master every later step reads)
   export     author_bl.py export and render, `author hd` and `author legacy` -> export/, stage/overlay, render/, data/
   integrate  stage/overlay and data/ copied into the project's data folder, the unit in its hd/character/monsters.json,
@@ -18,6 +19,7 @@ whose inputs are unchanged. A failing tool raises RuntimeError; the runner stops
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -85,7 +87,8 @@ def image3d_run(w) -> list:
         seeds[m["out"]] = seed
     (w.dir / "image3d").mkdir(exist_ok=True)
     (w.dir / "image3d" / "seeds.json").write_text(json.dumps(seeds, indent=1), encoding="utf-8")    # provenance
-    return [*outs, "image3d/seeds.json"]
+    (w.dir / "image3d" / "provenance.json").write_text(json.dumps(gen.mesh_provenance(), indent=1), encoding="utf-8")
+    return [*outs, "image3d/seeds.json", "image3d/provenance.json"]
 
 
 # ---- rig ----------------------------------------------------------------------------------------------------------
@@ -128,7 +131,8 @@ def rig_gate(w):
 
 def texture_inputs(w) -> list:
     views = [w.dir / v["file"] for v in _json(w.dir / "texture.json")["views"]]
-    return [w.dir / "texture.json", *views, w.dir / "rig" / "fit.blend", w.dir / "refine" / "body.npz"]
+    high = w.dir / "refine" / "body_high.npz"
+    return [w.dir / "texture.json", *views, w.dir / "rig" / "fit.blend", w.dir / "refine" / "body.npz", *([high] if high.is_file() else [])]
 
 
 def texture_run(w) -> list:
@@ -139,7 +143,13 @@ def texture_run(w) -> list:
     shutil.copyfile(w.dir / "rig" / "fit.blend", master)
     _blender(master, "texture_bl.py", "uv", w.dir / "refine" / "body.npz")
     try:
-        texproj.main(["texture", str(master), str(w.dir / "texture.json"), str(d)])
+        spec_path = w.dir / "texture.json"
+        spec = _json(spec_path)
+        if "high" not in spec and "high_npz" not in spec and (w.dir / "refine" / "body_high.npz").is_file():
+            spec = {**spec, "high_npz": str(w.dir / "refine" / "body_high.npz")}   # the standard bake: refine's raw high-poly
+            spec_path = d / "texture.spec.json"
+            spec_path.write_text(json.dumps(spec, indent=1), encoding="utf-8")
+        texproj.main(["texture", str(master), str(spec_path), str(d)])
     except subprocess.CalledProcessError as e:
         raise RuntimeError("texproj: Blender failed (exit %d)" % e.returncode) from e
     return ["texture/master.blend", "texture/albedo.png", "texture/texture.json"]
@@ -171,7 +181,8 @@ def clips_run(w) -> list:
 # ---- export -------------------------------------------------------------------------------------------------------
 
 def export_inputs(w) -> list:
-    return [w.dir / "monster.json", w.dir / "master.blend"]
+    # master.blend links its maps by path, so a repainted texture/*.png must re-run the export too
+    return [w.dir / "monster.json", w.dir / "master.blend", *sorted((w.dir / "texture").glob("*.png"))]
 
 
 def export_run(w) -> list:
@@ -211,7 +222,10 @@ def integrate_run(w) -> list:
         raise RuntimeError(str(e)) from e
     t = _json(table)
     t[mid] = m["unit"]
-    table.write_text(json.dumps(t, indent=4), encoding="utf-8")
+    txt = table.read_text(encoding="utf-8")                       # keep the project's layout: one changed line in its diff
+    ind, nl = re.search(r"\n([ \t]+)\"", txt), "\r\n" if "\r\n" in txt else "\n"
+    out = json.dumps(t, indent=ind.group(1) if ind else 4, ensure_ascii=False) + ("\n" if txt.endswith("\n") else "")
+    table.write_text(out.replace("\n", nl), encoding="utf-8", newline="")
     _author(w, "index", w.dir / "stage", idx)
     _author(w, "manifest", w.dir / "master.blend", w.dir / "export", w.dir / "stage", w.dir / "data",
             w.dir / "manifest.json")

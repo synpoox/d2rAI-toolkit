@@ -1,6 +1,12 @@
 """assetkit.monster3d.meshmath (the numpy half of the mesh refine step) on synthetic meshes: the gate numbers, islands, the
-polar ratio grid and morph, the neck landmark, normalise. No game files, no Blender."""
+polar ratio grid and morph, the neck landmark, normalise. No game files; the graft's bake source runs mesh_bl.py in Blender
+when one is found (ASSETKIT_M3D_BLENDER or `blender` on PATH)."""
+import json
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -124,6 +130,36 @@ class Landmarks(unittest.TestCase):
         self.assertLess(abs(np.median(n[np.abs(n[:, 2] - 3.1) < 0.03][:, 0])), 0.05)   # trunk centred, not the bbox
         n2 = mm.normalise(np.stack([g[:, 2], g[:, 1], -g[:, 0]], 1), 5.0, "+x")   # the same body facing glTF +x
         self.assertLess(np.abs(n2 - n).max(), 1e-6)
+
+
+def blender_exe():
+    b = os.environ.get("ASSETKIT_M3D_BLENDER") or shutil.which("blender")
+    return b if b and Path(b).is_file() else None
+
+
+@unittest.skipUnless(blender_exe(), "no Blender (set ASSETKIT_M3D_BLENDER or put blender on PATH)")
+class GraftHigh(unittest.TestCase):
+    def test_high_poly_is_cut_like_the_game_mesh(self):
+        # a column (radius 0.25, top at 2) with a small head (radius 0.15, z 1.6..1.9) grafted at z 1.6: the body above
+        # the cut (z 1.59) must be gone from the bake source too, or the old body overlaps the new head
+        body = column(lambda z: 0.25, np.linspace(0, 2, 201))
+        head = column(lambda z: max(0.02, 0.15 * np.sqrt(max(0.0, 1 - ((z - 1.75) / 0.15) ** 2))), np.linspace(1.6, 1.9, 31))
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            np.savez(d / "body.npz", verts=body[0], faces=body[1]); np.savez(d / "head.npz", verts=head[0], faces=head[1])
+            spec = {"height": 2.0, "body": str(d / "body.npz"), "tris": 4000, "voxel": 0.01,
+                    "parts": [{"file": str(d / "head.npz"), "region": {"origin": [0, 0, 1.6]}}]}
+            (d / "spec.json").write_text(json.dumps(spec))
+            script = ROOT / "assetkit" / "monster3d" / "blender" / "mesh_bl.py"
+            r = subprocess.run([blender_exe(), "-b", "--factory-startup", "-noaudio", "--python", str(script), "--", "refine",
+                                str(d / "spec.json"), str(d / "out.npz")], capture_output=True, text=True, timeout=300)
+            self.assertTrue((d / "out_high.npz").is_file(), r.stdout[-2000:] + r.stderr[-2000:])
+            hv, gv = np.load(d / "out_high.npz")["verts"], np.load(d / "out.npz")["verts"]
+        self.assertGreater(len(hv), len(gv))                                   # same shape, only denser
+        rad = np.hypot(hv[:, 0], hv[:, 1])
+        self.assertFalse(((hv[:, 2] > 1.70) & (rad > 0.2)).any())             # no old body beside the new head
+        self.assertLess(hv[:, 2].max(), 1.91)                                  # the body's top cap is cut away
+        self.assertGreater(hv[:, 2].max(), 1.85)                               # the head is there
 
 
 if __name__ == "__main__":

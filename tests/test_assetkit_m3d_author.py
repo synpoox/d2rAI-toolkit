@@ -52,7 +52,6 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(by["Walk"], {"1hs": ["walk_a"], "hth": ["walk_a"]})
         self.assertEqual(by["Hit"], {"1hs": ["hit_a"], "hth": ["hit_a"]})
 
-
     def test_mode_length_is_classic_timing(self):
         self.assertAlmostEqual(author.mode_length({"frames": 14, "speed": 200}), 14 / (25 * 200 / 256))
         self.assertAlmostEqual(author.mode_length({"frames": 8, "speed": 256}), 0.32)
@@ -148,6 +147,28 @@ class AuthorTest(unittest.TestCase):
                 self.assertTrue(np.allclose(np.linalg.svd(K1, compute_uv=False),
                                             np.linalg.svd(K0 @ np.linalg.inv(P), compute_uv=False), atol=1e-4))
 
+    def test_split_sets_gives_each_material_its_triangles_and_textures(self):
+        O = lambda **f: dm.Obj(None, f)  # noqa: E731
+        maps = [O(Usage="AlbedoTexture", Map=O(Texture=O(FromFileName="donor_alb"))), O(Usage="ThresholdTexture", Map=O())]
+        me = O(PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=5)]),
+               MaterialBindings=[O(Material=O(Name="body", Maps=maps))])
+        author.split_sets(me, np.array([0, 0, 0, 1, 2]), 3, "hd/x", "boss")
+        self.assertEqual([(g["MaterialIndex"], g["TriFirst"], g["TriCount"]) for g in me["PrimaryTopology"]["Groups"]],
+                         [(0, 0, 3), (1, 3, 1), (2, 4, 1)])
+        alb = [b["Material"]["Maps"][0]["Map"]["Texture"]["FromFileName"] for b in me["MaterialBindings"]]
+        self.assertEqual(alb, ["data/hd/x/boss_alb.texture", "data/hd/x/boss_s1_alb.texture", "data/hd/x/boss_s2_alb.texture"])
+        self.assertEqual(maps[0]["Map"]["Texture"]["FromFileName"], "donor_alb")       # copies, the donor's stays
+        with self.assertRaises(SystemExit):
+            author.split_sets(me, np.array([1, 0, 0, 1, 2]), 3, "hd/x", "boss")
+
+    def test_split_sets_skips_empty_groups(self):
+        O = lambda **f: dm.Obj(None, f)  # noqa: E731
+        me = O(PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=3)]),
+               MaterialBindings=[O(Material=O(Name="body", Maps=[]))])
+        author.split_sets(me, np.array([0, 0, 2]), 3, "hd/x", "boss")
+        self.assertEqual([g["MaterialIndex"] for g in me["PrimaryTopology"]["Groups"]], [0, 2])
+        self.assertEqual(len(me["MaterialBindings"]), 3)
+
     def test_quantise_cuts_alpha_and_keeps_shared_indices(self):
         pal = np.zeros((256, 3), np.uint8)
         pal[1:225] = np.linspace(0, 255, 224)[:, None].astype(np.uint8)
@@ -170,6 +191,8 @@ class AuthorTest(unittest.TestCase):
                               ("stage/overlay/hd/a.model", b"model"), ("data/global/x.dcc", b"dcc")):
                 (t / rel).parent.mkdir(parents=True, exist_ok=True)
                 (t / rel).write_bytes(body)
+            (t / "image3d").mkdir()
+            (t / "image3d" / "provenance.json").write_text('{"adapter": "hunyuan21", "licence": "Tencent"}')
             out = t / "data" / "manifest.json"
             cfg = dict(common.MONSTER, name="t", donor="megademon1")
             with mock.patch.object(common, "MONSTER_FILE", str(t / "m.json")), mock.patch.object(common, "MONSTER", cfg):
@@ -182,6 +205,7 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual([(f["root"], f["path"], f["sha256"]) for f in man["outputs"]],
                          [("overlay", "hd/a.model", sha(b"model")), ("data", "global/x.dcc", sha(b"dcc"))])
         self.assertIn("commit", man["toolkit"])
+        self.assertEqual(man["mesh_generation"], {"adapter": "hunyuan21", "licence": "Tencent"})
 
     def test_legacy_writes_cof_and_dcc_that_check_out(self):
         modes = {"NU": {"clip": "neutral", "frames": 3, "speed": 128},
