@@ -39,7 +39,9 @@ const ev = async (expr) => {
   if (r.exceptionDetails) throw new Error("evaluate: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text) + " in " + expr.slice(0, 120));
   return r.result.value;
 };
-const waitFor = async (expr, what, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(40); } throw new Error("timeout waiting for " + what); };
+// WAIT_SCALE stretches every wait (a slow CI runner): the waits return as soon as the condition holds
+const WAIT_SCALE = Number(process.env.HDFX_WAIT_SCALE || 3);
+const waitFor = async (expr, what, ms = 8000) => { ms *= WAIT_SCALE; const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(40); } throw new Error("timeout waiting for " + what + " (" + ms + " ms)"); };
 const idle = () => waitFor(`!fxEditor.Qu.running && fxEditor.Qu.tasks.length === 0 && !fxEditor.refresher.running && !document.getElementById("msg").textContent.startsWith("opening")`, "edits to settle");
 async function shot(name) {
   const r = await send("Page.captureScreenshot", {format: "png"});

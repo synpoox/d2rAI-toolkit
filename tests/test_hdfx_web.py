@@ -437,7 +437,7 @@ class Browser(unittest.TestCase):
         self.s = Serving()
         self.s.start(fxmock.make_server(Path(self.tmp.name) / "out", 0))
         j = run_browser("fx_web_browser.mjs", self.s.url, self.shots / "mock")
-        self.assertGreaterEqual(len(j["checks"]), 30)
+        self.assertGreaterEqual(len(j["checks"]), 30, json.dumps(j)[:3000])   # a short list: the script stopped; why is in it
         self.verdict(j)
 
     @unittest.skipIf(api is None, "assetkit.fx.api is not present")
@@ -446,7 +446,7 @@ class Browser(unittest.TestCase):
             self.s = Serving()
             self.s.start(webserve.make_server(None, 0, None, True, True, Path(self.tmp.name) / "out", ["synth=" + str(FIXTURES)]))
             j = run_browser("fx_web_real.mjs", self.s.url, self.shots / "real", RealEndpoints.SYNTH)
-            self.assertGreaterEqual(len(j["checks"]), 8)
+            self.assertGreaterEqual(len(j["checks"]), 8, json.dumps(j)[:3000])
             self.verdict(j)
 
 
