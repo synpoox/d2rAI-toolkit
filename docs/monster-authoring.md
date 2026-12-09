@@ -235,6 +235,27 @@ set i > 0 reads `set<i>_roughness.png` / `set<i>_metal.png` when present, else t
   whole. A direction whose streams pass the format's 20-bit size limit fails with an error: use fewer or smaller frames.
 - Click-targeting uses the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
 
+## The working pattern
+
+How the King Leoric run worked once it ran this way (its last two hours, rig to merge, needed no owner input):
+
+- **One artist agent from concept to merge.** The same agent writes the brief, makes the concept, models, textures,
+  rigs, animates, integrates, checks in game and opens the mod PR. The owner approves the concept and nothing else.
+  Recolour or lift the look only when the owner asks.
+- **Toolkit bugs are patched in place.** Fix it in the toolkit worktree the run uses, open the toolkit PR alongside
+  and keep going; the run does not wait for it. Toolkit PRs merge before the mod PR.
+- **Sub-agents only review.** A fresh agent gives the independent look review ([the look review](#the-look-review))
+  and reviews PRs. It is never handed part of the art.
+- **The tool rule.** Before writing a script, look for a tool (`docs/monster-fidelity-tools.md`) or a script in the
+  reference run ([`examples/monster_author/leoric`](../examples/monster_author/leoric/README.md)). A script a later
+  monster would need again becomes a tool in `assetkit/monster3d`, with a test and a line in
+  monster-fidelity-tools.md, in its own PR, during the run. Tuning for the one monster stays in its `src/` folder.
+- **A handoff before the context fills.** Write `<work>/HANDOFF.md` from
+  [templates/monster-handoff.md](../templates/monster-handoff.md): state, the owner's rules in force (quoted), known
+  issues, next steps. A fresh agent continues from that file and the prompt.
+- **Generators.** `python -m assetkit.monster3d gen doctor` lists each image and mesh adapter and whether its
+  interpreter, repository and weights are present, and which one `[monster3d.gen]` selects.
+
 ## Authoring from a brief
 
 The [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill is an agent-driven run: the agent is the
@@ -250,12 +271,13 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    hold, one line per mode on how it moves, and the donor clips to start from.
 2. **Images.** Concept, views (front first; side, back and three-quarter pass the front as `--ref`), close-ups (head,
    hands, feet, weapon) and revisions (the current image as `--init`, the judge's notes in the prompt) come from
-   `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`, which writes
-   `<out.png>.json` provenance. `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
-   with OpenAI image generation) or `files` (owner-supplied pictures). A local diffusers adapter is a slot in
-   `gen/__init__.py`, not built yet. The agent handles a Codex blocker (no `codex`, no ChatGPT login,
-   `image_generation` off, no image) itself: it retries, fixes the cause, or switches to the next configured provider
-   and records the switch in the image's provenance.
+   `python -m assetkit.monster3d gen image "<prompt>" <out.png> [--ref ...] [--init ...]`; the codex adapter writes
+   `<out.png>.json` provenance (the others write only the image). `[monster3d.gen] image` picks the adapter: `codex` (default, a separate Codex worker
+   with OpenAI image generation), `files` (owner-supplied pictures) or `diffusers` (a local FLUX.2). `gen doctor` lists which
+   adapters are usable on this machine (interpreter, repository and weights present). A Codex blocker (no `codex`, no
+   ChatGPT login, `image_generation` off, no image) is never a silent switch: the agent retries or fixes the cause;
+   to use another adapter it sets `[monster3d.gen] image` explicitly and writes the image's
+   `<out.png>.json` itself: `{"adapter": ..., "reason": ...}`.
 3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner
    stop ([owner stop](#owner-stop)), so the set covers everything the owner will judge later: the design, the hold,
    the motion and how it reads at game size ([the concept set](#the-concept-set)). `author approve` hashes every file
@@ -293,7 +315,8 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `<work>/game/`, with `game/check.json` (missing modes listed, the `blz-log.txt` lines that name the unit).
    `author manifest` lists the crops by hash. A reviewer reads the crops without the game.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
-   overruled gate and its reason) is written and the mod PR is open for independent review. Work folders, renders,
+   overruled gate and its reason) is written and the mod PR has passed independent review and is merged (by the
+   orchestrator when there is one, else by the artist; [ai-workflow](ai-workflow.md)). Work folders, renders,
    generated images and meshes stay out of Git.
 
 ### The concept set

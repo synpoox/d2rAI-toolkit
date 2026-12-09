@@ -3,6 +3,7 @@
   gen mesh  IMAGE_RGBA OUT.glb [--seed N] [--quality low|medium|high|6..10] [--adapter NAME]
   gen image PROMPT OUT.png [--seed N] [--size N] [--init IMAGE] [--ref IMAGE ...] [--adapter NAME]
   gen crop  SRC OUT.png X0 Y0 X1 Y1 [--thr T] [--blue-glow]
+  gen doctor                      which image and mesh providers are usable here (interpreter, repository, weights)
 """
 from __future__ import annotations
 
@@ -34,7 +35,11 @@ def main(argv=None) -> int:
     c.add_argument("box", type=int, nargs=4)
     c.add_argument("--thr", type=float, default=28.0)
     c.add_argument("--blue-glow", action="store_true")
+    sub.add_parser("doctor")
     a = ap.parse_args(argv)
+    if a.cmd == "doctor":
+        from assetkit.monster3d.gen import doctor
+        return doctor.main()
     from assetkit.monster3d import gen
     try:
         if a.cmd == "mesh":
