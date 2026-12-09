@@ -22,6 +22,7 @@ native reference, animation) from the pinned toolkit's root; tools in
   continue. Never lower a gate for the owner or loop seed rerolls; overrule a wrong gate yourself, with the reason in
   provenance.
 - Check every image yourself at full size, every frame of every clip, before you claim anything.
+- A fresh reviewer agent scores the look after the first export and before the game check (the look review).
 - The generator's own PBR, baked, is the default look; recolour or lift only when the owner asks.
 - Hand-fit every rig. Body parts and asymmetry come from the brief only.
 - Never ship another mod's files: Legacy sprites are rendered new from the HD model.

@@ -34,10 +34,12 @@ RUBRIC = {  # item -> (question, owner phase)
     "speckle": ("Free of stray dots and noise on the surface?", "texture"),
     "floating_islands": ("Free of detached floating pieces and holes?", "refine"),
     "pose_readability": ("Do the clips read clearly (attack, walk, hit, death)?", "clips")}
-AWAIT = "judge: scores missing"
+AWAIT = "judge: not judged"
+SCORERS = ("reviewer", "author")   # judge.json `scored_by`: an independent reviewer agent, or the authoring agent
 
 
 _warned = []   # the iou_min warning prints once per run
+_advised = []  # rounds whose author-scored advice was printed
 
 
 def cfg(w) -> dict:
@@ -250,13 +252,36 @@ def run(w) -> list:
                 "round": int(r.name), "scale": "1 (bad) .. 5 (matches the concept)",
                 "sheets": {n: (r / (n + ".png")).relative_to(w.dir).as_posix() for n in SHEETS},
                 "sha256": _sheet_hashes(r),           # the sheets these scores are for; the rubric items and `min` come from qa.py / config
+                "scored_by": None,                    # "reviewer" (a fresh agent, docs/monster-authoring.md) or "author"
+                "notes": "",
                 "rubric": {k: {"question": q, "score": None} for k, (q, o) in RUBRIC.items()}}, indent=1))
     return [p.relative_to(w.dir).as_posix() for p in sorted(r.rglob("*.png")) + [r / "result.json"]]
 
 
 def _ask(r: Path, why: str) -> tuple:
-    return "%s (%s): open %s, look at the sheets in it, fill every `score` (1..5), then run again" % (
+    return "%s (%s): open %s, look at the sheets in it, fill every `score` (1..5) and `scored_by` (a fresh reviewer agent: \"reviewer\"), then run again" % (
         AWAIT, why, (r / "judge.json").as_posix()), None
+
+
+def judged_by(j) -> str:
+    """"reviewer" only when the form says so; anything else counts as the author's own scores."""
+    return "reviewer" if j.get("scored_by") == "reviewer" else "author"
+
+
+def judge_status(w) -> str:
+    """The latest round's form: "no round", "not judged" (a score missing or invalid, or no form), "author" or
+    "reviewer" (who filled every score)."""
+    old = rounds(w)
+    if not old:
+        return "no round"
+    try:
+        j = json.loads((old[-1] / "judge.json").read_text())
+        s = [(j["rubric"].get(k) or {}).get("score") for k in RUBRIC]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "not judged"
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 5 for v in s):
+        return "not judged"
+    return judged_by(j)
 
 
 def evaluate(w) -> tuple:
@@ -278,6 +303,10 @@ def evaluate(w) -> tuple:
     s = {k: (rub.get(k) or {}).get("score") for k in RUBRIC}        # the items and the threshold are ours, not the file's
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 5 for v in s.values()):
         return _ask(r, "scores missing")
+    if judged_by(j) != "reviewer" and r.name not in _advised:     # advice only: the artist decides; nothing is blocked
+        _advised.append(r.name)
+        print("qa advice: round %s was judged by the author, not reviewed: start a fresh reviewer agent with the "
+              "concept, the sheets and the rubric (docs/monster-authoring.md, the look review)" % r.name)
     low = {k: v for k, v in s.items() if v < cfg(w)["judge_min"]}
     if not low:
         return None, None

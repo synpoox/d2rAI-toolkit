@@ -122,6 +122,30 @@ class Rounds(unittest.TestCase):
         (self.r / "judge.json").write_text("{not json")
         self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
 
+    def test_status_names_unscored_author_and_reviewer_forms(self):
+        import contextlib
+        import io
+        self.result()
+        self.assertEqual(qa.judge_status(self.w), "not judged")      # no form
+        self.judge({})
+        self.assertEqual(qa.judge_status(self.w), "not judged")      # every score still null: never a pass
+        self.assertTrue(qa.gate(self.w).startswith(qa.AWAIT))
+        self.assertIn("not judged", qa.gate(self.w))
+        self.judge(self.all_(4))
+        self.assertEqual(qa.judge_status(self.w), "author")          # no scored_by: the author's own scores
+        qa._advised.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(qa.evaluate(self.w), (None, None))      # advice, not a stop
+        self.assertIn("judged by the author", out.getvalue())
+        self.judge(self.all_(4), scored_by="reviewer")
+        self.assertEqual(qa.judge_status(self.w), "reviewer")
+        qa._advised.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(qa.evaluate(self.w), (None, None))
+        self.assertNotIn("judged by the author", out.getvalue())
+
     def test_scores_pass_or_route_to_worst_items_owner(self):
         self.result()
         self.judge(self.all_(4))

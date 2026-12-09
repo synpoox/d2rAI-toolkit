@@ -158,9 +158,12 @@ run, kept for doing one step alone.
   pre-check (silhouette overlap per concept view, `texproj.overlap` at `overlap_tol` 0.01 and `overlap_min` 0.85 as in the texture phase, strict IoU reported alongside, with texproj.sheet_mask, speckle and island counts, `texproj.colour_match`
   against the concept, HD vs Legacy silhouette match; thresholds under `"qa"` in `author.json`, defaults untuned until
   checked on a known-good monster) and, only if that passes, writes `judge.json`: the round, the sha256 of the sheets
-  and the rubric with `score: null`. The running agent fills each score 1 to 5, then runs again. The rubric items and
-  `judge_min` come from qa.py and the config, never from the file; a file for another round or other sheets, or
-  missing, stops the run asking for scores (not a pass). A low score retries the item's owner phase.
+  and the rubric with `score: null`, `scored_by` and `notes`. A reviewer agent (see [the look review](#the-look-review))
+  or the running agent fills each score 1 to 5 and `scored_by` (`reviewer` or `author`), then the run goes on. The
+  rubric items and `judge_min` come from qa.py and the config, never from the file; a file for another round or other
+  sheets, missing, or with any score unset stops the run as "not judged" (never a pass). A form the author scored
+  passes with a printed advice that no reviewer looked; `qa.judge_status` names the state (not judged, author,
+  reviewer). A low score retries the item's owner phase.
 - A failing gate re-runs its owner phase and every phase after it up to the failing one, within `max_rounds`; an
   owner may be a function of the work dir (it must name an earlier phase). `qa` starts a new round when the stage
   and data files, the concept sheets or the `"qa"` config changed. `export` also runs `author check`; `refine` runs
@@ -274,8 +277,9 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    (`manifest.json` and the run notes) and continues. The owner is never asked to lower a gate.
 7. **Toolkit bugs.** Patch the toolkit locally to keep the run going and open a toolkit PR with the fix alongside; do not
    wait for its review or merge.
-8. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
-   against the concept, then run again; a low score's notes go into the fix or the revision prompt.
+8. **Judge.** A fresh reviewer agent scores every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`,
+   `anim.png` and `hdleg.png` against the concept ([the look review](#the-look-review)), then run again; a low score's
+   notes go into the fix or the revision prompt.
 9. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
    (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the `integrate` phase). The agent
    checks every mode in game in HD and Legacy in a game slot ([testing](testing.md#who-runs-the-check), the
@@ -438,6 +442,24 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
 - From the top-down game camera the top of the skull or head can show through a crown or helmet. Check it at 4x and 1x
   and fix the mesh or texture.
 - The tools for these checks are in [monster-fidelity-tools.md](monster-fidelity-tools.md).
+
+### The look review
+
+Someone other than the author looks at the model before the owner or the game does. Twice: after the first
+`review look`, and before the in-game check. Start a fresh agent (no part of this conversation) and give it only:
+
+- the approved concept sheets (`concept/`),
+- the look sheet (`review/<n>/look.png`: the model at x1 and x4 next to the native unit) and, before the game check,
+  the clip grids and GIFs (`review clips`) or the qa round's sheets,
+- the rubric: the questions in `qa/<round>/judge.json` (or qa.py's `RUBRIC`), each scored 1 (bad) to 5 (matches the
+  concept).
+
+Brief: "You review a game monster against its approved concept. You did not make it. Look at every sheet at full size.
+Score each rubric item 1 to 5 and write one note per item on what differs from the concept or the native monster
+(blur, scale, colour, silhouette, missing parts). Change no files except the form: set `scored_by` to `reviewer`."
+
+The review advises. The artist decides what to fix, writes the decision and the reason into the provenance, and goes
+on; nothing waits on the review. A form the author filled is reported as such, never as a review.
 
 ### Animation
 
