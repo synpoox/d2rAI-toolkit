@@ -371,8 +371,8 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   head.
 - Trim the close-up too: remove what the body already has (pauldron bits, a second collar).
 - Seat the part on its own collar (the concept's collar, neck cloth, medallions) so it rests on the body with no gap.
-  Place it by ICP against the body's version first, then adjust by hand (a head often sits lower than ICP puts it)
-  (Leoric: [`icp_head.py`](../examples/monster_author/leoric/remake/icp_head.py)).
+  Place it by ICP against the body's version first (`fidelity place`), then adjust by hand (a head often sits lower
+  than ICP puts it) (Leoric: [`icp_head.py`](../examples/monster_author/leoric/remake/icp_head.py)).
 - Check the join from 4 angles (front, side, three-quarter, back), raw and textured.
 - Weapons are rigid on the wrist bone (one weight, no blending). A generated hand that grips the weapon is rigid on the
   wrist as well.
@@ -387,10 +387,11 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
 - Reduction alone only loses detail (filigree, rib gaps, teeth, hair strands). Always bake the high-poly onto the game
   mesh ([the high-to-low bake](#the-high-to-low-bake-a-standard-step)): the texture phase bakes normal and AO per texture
   set from `refine/body_high.npz`, with `texture.json` `cage` and `ray`.
-- Roughness and metal are not baked by the toolkit: they are packed into each set's ORM from the set's images
-  (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, transfer its colour,
-  roughness and metal onto the game mesh's UVs by hand in Blender (selected-to-active) and save them as those images
-  (Leoric: [`colbake_bl.py`](../examples/monster_author/leoric/remake/colbake_bl.py), [`rmbake_bl.py`](../examples/monster_author/leoric/remake/rmbake_bl.py)).
+- Roughness and metal are packed into each set's ORM from the set's images
+  (`set<i>_roughness.png`, `set<i>_metal.png`, else the material's own). To keep the generator's PBR, bake its colour,
+  roughness and metal onto the game mesh's UVs with `fidelity pbrbake` and apply them with `texture_bl.py apply` (not
+  the projection, which writes its own) (Leoric: [`colbake_bl.py`](../examples/monster_author/leoric/remake/colbake_bl.py),
+  [`rmbake_bl.py`](../examples/monster_author/leoric/remake/rmbake_bl.py)).
   Bake colour through `EMIT`, never `DIFFUSE`: a diffuse colour bake multiplies by (1 - metal).
 - Watch for near-black AO (a two-sided high-poly sheet: the ray leaving its back hits the body; lower `ray` or fix the
   sheet), inverted normals on two-sided sheets, and inside-out faces after the voxel skin. Look at every baked map and a
@@ -495,7 +496,7 @@ python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --size 900x
 - A master whose armature is set to rest (`pose_position = "REST"`) renders every clip as the rest pose. Set it to
   `"POSE"` before you render or measure.
 - Two-handed grip: solve the main hand on the grip, then put the off hand where the main fist really is, minus the
-  hands' spacing along the blade. Check every frame (`fidelity gripframes`): the thumb angle and the off hand's
+  hands' spacing along the blade (`fidelity grip --two-hand`). Check every frame (`fidelity gripframes`): the thumb angle and the off hand's
   distance to the axis.
 - The off hand turning on the grip can wring its wrist about the forearm into a ribbon. Move the wrist's roll about
   the forearm's axis into the forearm's own roll: the elbow does not move and the wrist keeps its world orientation.

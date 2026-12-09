@@ -7,9 +7,12 @@
         [--envelope b1,b2 --envelope-radius R [--envelope-blend 0.15]] [--smooth N [--smooth-alpha 0.5] [--rigid b1,b2]] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- grip --hand R_Wrist --weapon-material sword [--object NAME]
         [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H] [--seat [--save out.blend]] [--report r.json]
+  blender -b <master.blend> -noaudio --python fidelity_bl.py -- grip --two-hand --hand R_Wrist --off-hand L_Wrist --weapon-material sword
+        --spacing D --toward x,y,z --actions a,b [--pole dx,dy,dz] [--pole-angle deg] [--tol 0.02] [--save out.blend]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- gripframes --hand R_Wrist --weapon-material sword --thumb x,y,z
         [--tip x,y,z] [--max-angle 30] [--off-hand L_Wrist --off-centre x,y,z [--off-tol 0.1]] [--actions a,b] [--step 1] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- colbake --out dir [--high NAME] [--object NAME] [--size 2048] [--cage 0.06] [--ray 0.12]
+  blender -b <master.blend> -noaudio --python fidelity_bl.py -- pbrbake --out dir [--kinds albedo,roughness,metal] [--high NAME] [--object NAME] [--size 2048] [--cage 0.06] [--ray 0.12]
 
 The mesh is --object, else the mesh in collection LOD0, else the object named "body"; the rig is its armature (or "rig").
 Every line meant for the caller starts with FID. grip and gripframes exit 1 when the check fails.
@@ -325,7 +328,119 @@ def _wrap(F, G, ax, half, rg, reach):
     return int((near < rg + reach).sum()), float(near.max()), float(r[q].min() - rg)
 
 
+def cmd_twohand():
+    """The off hand on the main hand's grip, in every frame of the chosen clips: its wrist head is put on the posed weapon
+    axis, --spacing along it (positive toward --toward) from the main grip point (the main wrist head projected onto the
+    axis), by a 2-bone IK on the off arm with a pole; the arm's rotations are keyed on every integer frame and every
+    frame the clip already has a key on. The report gives each clip's worst miss and the off wrist's worst distance
+    from the axis; it never fails the call. The artist picks spacing, pole and clips and checks the result with
+    gripframes."""
+    o = target(); rig = rig_of(o)
+    hand, off, wm = need("--hand"), need("--off-hand"), need("--weapon-material")
+    spacing = float(need("--spacing")); toward = _vec("--toward")
+    pole = _vec("--pole") if opt("--pole") else np.array([0.0, 1.0, 0.0])       # from the off shoulder; default behind
+    tol = float(opt("--tol", 0.02))
+    def fail(why):            # a usage error: nothing was solved
+        report({"hand": hand, "off_hand": off, "pass": False, "why": why}); sys.exit(1)
+    if not rig:
+        fail("the mesh has no armature")
+    for b in (hand, off):
+        if b not in rig.data.bones:
+            fail("no bone %r in the rig" % b)
+    fore = rig.data.bones[off].parent; upper = fore.parent if fore else None
+    if not fore or not upper:
+        fail("%s needs a forearm and an upper arm above it" % off)
+    chain = [upper.name, fore.name]
+    acts = opt("--actions", "").split(",") if opt("--actions") else []
+    if not acts or any(x not in bpy.data.actions for x in acts):
+        fail("--actions: name the clips to solve (have: %s)" % ",".join(a.name for a in bpy.data.actions))
+    rig.data.pose_position = "REST"; bpy.context.view_layer.update()
+    V = np.array([(o.matrix_world @ v.co)[:] for v in o.data.vertices])
+    weapon, _ = _weapon_and_hand(o, hand, wm)
+    if weapon.sum() < 3:
+        fail("no weapon vertices (material %r)" % wm)
+    S = V[weapon]; c = S.mean(0); ax0 = np.linalg.svd(S - c, full_matrices=False)[2][0]
+    if (toward - c) @ ax0 < 0:
+        ax0 = -ax0
+    rw = rig.matrix_world
+    delta = lambda n: rw @ rig.pose.bones[n].matrix @ rig.data.bones[n].matrix_local.inverted() @ rw.inverted()
+    sc = bpy.context.scene
+    tgt = bpy.data.objects.new("twohand_target", None); pl = bpy.data.objects.new("twohand_pole", None)
+    sc.collection.objects.link(tgt); sc.collection.objects.link(pl)
+    ik = rig.pose.bones[fore.name].constraints.new("IK")
+    ik.target, ik.pole_target, ik.chain_count = tgt, pl, 2
+    ik.pole_angle = np.radians(float(opt("--pole-angle", 0)))
+    ad = rig.animation_data or rig.animation_data_create(); ad.use_nla = False
+    rig.data.pose_position = "POSE"
+    def axis_now():
+        D = np.array(delta(hand)); a = D[:3, :3] @ ax0
+        return (D @ np.append(c, 1.0))[:3], a / np.linalg.norm(a)
+
+    def setf(f):
+        fi = int(np.floor(f)); sc.frame_set(fi, subframe=float(f - fi))
+
+    def aim(f):
+        setf(f)
+        cP, aP = axis_now(); head = np.array(rw @ rig.pose.bones[hand].head)
+        T = cP + aP * ((head - cP) @ aP) + aP * spacing
+        tgt.location = Vector(T.tolist())
+        pl.location = (rw @ rig.pose.bones[upper.name].head) + Vector(pole.tolist())
+        bpy.context.view_layer.update()
+        return T
+    solved, per = {}, {}
+    for name in acts:
+        act = bpy.data.actions[name]; ad.action = act
+        if getattr(act, "slots", None):
+            ad.action_slot = act.slots[0]
+        f0, f1 = act.frame_range
+        keyed = {round(kp.co[0], 4) for fc in act.fcurves for kp in fc.keyframe_points if f0 <= kp.co[0] <= f1}
+        solved[name] = []
+        for f in sorted(set(range(int(np.ceil(f0)), int(np.floor(f1)) + 1)) | keyed):
+            T = aim(f)
+            solved[name].append((f, T, [rig.pose.bones[n].matrix.copy() for n in chain]))
+    rig.pose.bones[fore.name].constraints.remove(ik)
+    bpy.data.objects.remove(tgt); bpy.data.objects.remove(pl)
+    worst = (0.0, None)
+    for name in acts:
+        act = bpy.data.actions[name]; ad.action = act
+        if getattr(act, "slots", None):
+            ad.action_slot = act.slots[0]
+        prev = {}
+        for f, T, mats in solved[name]:
+            setf(f)
+            for n, m in zip(chain, mats):
+                pb = rig.pose.bones[n]; pb.matrix = m; bpy.context.view_layer.update()
+                if pb.rotation_mode == "QUATERNION":
+                    q = pb.rotation_quaternion.copy()
+                    if n in prev and q.dot(prev[n]) < 0:
+                        q.negate(); pb.rotation_quaternion = q    # one hemisphere: no flip between keys
+                    prev[n] = q.copy(); pb.keyframe_insert("rotation_quaternion", frame=f)
+                else:
+                    pb.keyframe_insert("rotation_euler", frame=f)
+                if not rig.data.bones[n].use_connect:
+                    pb.keyframe_insert("location", frame=f)
+        mx = ax_mx = 0.0
+        for f, T, _ in solved[name]:                      # read back what was keyed
+            setf(f)
+            w = np.array(rw @ rig.pose.bones[off].head)
+            d = float(np.linalg.norm(w - T)); mx = max(mx, d)
+            cP, aP = axis_now(); r = w - cP
+            ax_mx = max(ax_mx, float(np.linalg.norm(r - aP * (r @ aP))))
+            if d > worst[0]:
+                worst = (d, "%s:%g" % (name, f))
+        per[name] = {"frames": len(solved[name]), "off_wrist_max": round(mx, 4), "off_axis_max": round(ax_mx, 4)}
+    rep = {"hand": hand, "off_hand": off, "chain": chain, "spacing": spacing, "tol": tol, "actions": per,
+           "worst": round(worst[0], 4), "worst_at": worst[1], "pass": bool(worst[0] <= tol)}
+    if not rep["pass"]:
+        rep["advice"] = "the off wrist misses its grip point by %.3f at %s (out of reach, or a bad pole)" % worst
+    if opt("--save"):
+        bpy.ops.wm.save_as_mainfile(filepath=opt("--save")); rep["saved"] = opt("--save")
+    report(rep)                               # advice only: the artist reads the miss and decides
+
+
 def cmd_grip():
+    if "--two-hand" in A:
+        return cmd_twohand()
     o = target(); rig = rig_of(o)
     hand, wm = need("--hand"), need("--weapon-material")
     if opt("--save") and "--seat" not in A:
@@ -484,45 +599,74 @@ def cmd_gripframes():
 
 
 # ---------------------------------------------------------------- colour bake through emission
-def cmd_colbake():
-    """Base colour of the high-poly onto LOD0's UVs through EMIT: Cycles' DIFFUSE colour pass is base colour x (1 - metallic),
-    which bakes metal parts too dark (fully metallic texels black); emission returns the base colour as it is."""
+CHANNELS = {"albedo": ("Base Color", "sRGB"), "roughness": ("Roughness", "Non-Color"), "metal": ("Metallic", "Non-Color")}
+
+
+def _emit_bake(kinds):
+    """Each kind's Principled input of the high-poly onto LOD0's UVs through EMIT (Cycles' DIFFUSE colour pass is base
+    colour x (1 - metallic), which bakes metal parts too dark; emission returns the input as it is), one image per
+    texture set, saved as <kind>.png (set i>0: set<i>_<kind>.png), the names the texture phase reads."""
     lo = target()
     hc = bpy.data.collections.get("HIGH")
     hi = bpy.data.objects[opt("--high")] if opt("--high") else next((x for x in hc.objects if x.type == "MESH"), None) if hc else None
     if hi is None:
-        raise SystemExit("colbake needs --high NAME or a mesh in collection HIGH")
+        raise SystemExit("%s needs --high NAME or a mesh in collection HIGH" % CMD)
     out = Path(need("--out")); out.mkdir(parents=True, exist_ok=True)
     size = int(opt("--size", 2048))
     sc = bpy.context.scene; sc.render.engine = "CYCLES"; sc.cycles.samples = 4
+    emit = []
     for m in hi.data.materials:
         nt = m.node_tree
         bs = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
         dst = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
-        em = nt.nodes.new("ShaderNodeEmission"); bc = bs.inputs["Base Color"]
-        if bc.links:
-            nt.links.new(bc.links[0].from_socket, em.inputs["Color"])
-        else:
-            em.inputs["Color"].default_value = bc.default_value
-        nt.links.new(em.outputs[0], dst.inputs["Surface"])
+        em = nt.nodes.new("ShaderNodeEmission"); nt.links.new(em.outputs[0], dst.inputs["Surface"])
+        sv = nt.nodes.new("ShaderNodeMath"); sv.operation = "ADD"; sv.inputs[1].default_value = 0.0
+        emit.append((nt, bs, em, sv))
     hi.hide_set(False); hi.hide_render = False
     mats = [m for m in lo.data.materials if m]
-    nodes = []
-    for i, m in enumerate(mats):
-        im = bpy.data.images.new("colbake_%d" % i, size, size, alpha=False); im.colorspace_settings.name = "sRGB"
-        n = m.node_tree.nodes.new("ShaderNodeTexImage"); n.image = im
-        for x in m.node_tree.nodes:
-            x.select = False
-        n.select = True; m.node_tree.nodes.active = n; nodes.append(n)
-    bpy.ops.object.select_all(action="DESELECT")
-    hi.select_set(True); lo.select_set(True); bpy.context.view_layer.objects.active = lo
-    bpy.ops.object.bake(type="EMIT", use_selected_to_active=True, cage_extrusion=float(opt("--cage", 0.06)),
-                        max_ray_distance=float(opt("--ray", 0.12)), margin=8)
     files = []
-    for i, n in enumerate(nodes):
-        p = out / (("set%d_" % i if i else "") + "albedo.png")
-        n.image.filepath_raw = str(p); n.image.file_format = "PNG"; n.image.save(); files.append(str(p))
-    report({"high": hi.name, "sets": len(mats), "files": files})
+    for kind in kinds:
+        socket, space = CHANNELS[kind]
+        for nt, bs, em, sv in emit:
+            for l in list(em.inputs["Color"].links) + list(sv.inputs[0].links):
+                nt.links.remove(l)
+            src = bs.inputs[socket]
+            if src.links and kind != "albedo":       # a scalar input: through a float socket, so a colour link is
+                nt.links.new(src.links[0].from_socket, sv.inputs[0])   # converted as the Principled input converts it
+                nt.links.new(sv.outputs[0], em.inputs["Color"])
+            elif src.links:
+                nt.links.new(src.links[0].from_socket, em.inputs["Color"])
+            else:
+                v = src.default_value
+                em.inputs["Color"].default_value = tuple(v) if hasattr(v, "__len__") else (v, v, v, 1.0)
+        nodes = []
+        for i, m in enumerate(mats):
+            im = bpy.data.images.new("%s_%d" % (kind, i), size, size, alpha=False); im.colorspace_settings.name = space
+            n = m.node_tree.nodes.new("ShaderNodeTexImage"); n.image = im
+            for x in m.node_tree.nodes:
+                x.select = False
+            n.select = True; m.node_tree.nodes.active = n; nodes.append(n)
+        bpy.ops.object.select_all(action="DESELECT")
+        hi.select_set(True); lo.select_set(True); bpy.context.view_layer.objects.active = lo
+        bpy.ops.object.bake(type="EMIT", use_selected_to_active=True, cage_extrusion=float(opt("--cage", 0.06)),
+                            max_ray_distance=float(opt("--ray", 0.12)), margin=8)
+        for i, (m, n) in enumerate(zip(mats, nodes)):
+            p = out / (("set%d_" % i if i else "") + kind + ".png")
+            n.image.filepath_raw = str(p); n.image.file_format = "PNG"; n.image.save(); files.append(str(p))
+            m.node_tree.nodes.remove(n)
+    report({"high": hi.name, "sets": len(mats), "kinds": list(kinds), "files": files})
 
 
-{"islands": cmd_islands, "weights": cmd_weights, "grip": cmd_grip, "gripframes": cmd_gripframes, "colbake": cmd_colbake}[CMD]()
+def cmd_colbake():
+    _emit_bake(["albedo"])
+
+
+def cmd_pbrbake():
+    """The generator's PBR (base colour, roughness, metal) onto the game mesh's UVs: the texture phase's input images."""
+    kinds = opt("--kinds", "albedo,roughness,metal").split(",")
+    if set(kinds) - set(CHANNELS):
+        raise SystemExit("pbrbake --kinds: %s" % ",".join(sorted(CHANNELS)))
+    _emit_bake(kinds)
+
+
+{"islands": cmd_islands, "weights": cmd_weights, "grip": cmd_grip, "gripframes": cmd_gripframes, "colbake": cmd_colbake, "pbrbake": cmd_pbrbake}[CMD]()
