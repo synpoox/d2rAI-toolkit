@@ -30,6 +30,7 @@ import math
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -61,19 +62,28 @@ def render_cmd(asset, roots, out, name, dirs, clip=None, t=0.0, scale=1.0, size=
 
 
 def run_all(cmds, jobs=4):
-    """Run the render commands, `jobs` at a time; stop at the first failure with its error."""
-    live = []
-
-    def wait(p):
-        err = p.communicate()[1]
-        if p.returncode:
-            raise SystemExit("render failed: %s" % err.decode(errors="replace")[-800:])
-    for c in cmds:
-        live.append(subprocess.Popen(c, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE))
-        if len(live) >= jobs:
-            wait(live.pop(0))
-    for p in live:
-        wait(p)
+    """Run the `assetkit.view render` commands in `jobs` processes, each loading its unit once (`view batch`); stop at
+    the first failure with its error."""
+    if not cmds:
+        return
+    n = -(-len(cmds) // jobs)
+    with tempfile.TemporaryDirectory() as tmp:
+        live = []
+        try:
+            for i in range(0, len(cmds), n):
+                f = Path(tmp) / ("batch%d.json" % i)
+                f.write_text(json.dumps([c[3:] for c in cmds[i:i + n]]), encoding="utf-8")   # drop python -m assetkit.view
+                live.append(subprocess.Popen([sys.executable, "-m", "assetkit.view", "batch", str(f)],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE))
+            for p in live:
+                err = p.communicate()[1]
+                if p.returncode:
+                    raise SystemExit("render failed: %s" % err.decode(errors="replace")[-800:])
+        finally:
+            for p in live:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
 
 
 def load(path) -> Image.Image:

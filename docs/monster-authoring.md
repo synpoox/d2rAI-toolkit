@@ -268,7 +268,7 @@ Each starts from `<work>/brief.md` and `HANDOFF.md` (the concept session from th
 | Phase | Done when |
 |-|-|
 | Concept | [the concept set](#the-concept-set) is in `concept/` and the owner approved it |
-| Model + texture | mesh, graft, bake and texture done; a first export and `review look` sheet (a first rig fit is enough) |
+| Model + texture | mesh, graft, bake and texture done; tails, wings and limbs [separate](#parts); a first export and `review look` sheet (a first rig fit is enough) |
 | Rig + clips | the hand-fit rig and every mode's clip, with `review clips` grids and GIFs read |
 | Integrate + game check | exported and in the mod; after the review, every mode seen in HD and Legacy in a slot, game closed, mod PR open |
 
@@ -281,6 +281,8 @@ Each starts from `<work>/brief.md` and `HANDOFF.md` (the concept session from th
   not) and only then goes on. If that author has ended, a new one for the same phase takes the notes.
 - The owner sees a round only after that (the concept set has no look review). Concept approval is still the only [owner stop](#owner-stop): later rounds
   are shown, not waited on. The orchestrator runs `author approve` on the owner's explicit yes.
+- Two fix attempts per defect. After the second, record it open in `provenance.md` with what was tried, go on, and the
+  orchestrator shows it to the owner (shown, not waited on).
 - No gates and no automated pass/fail: reviews advise and the run is driven by eye.
 
 ### Owner messages
@@ -450,6 +452,9 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   crop of the approved concept (`gen image` with the crop as `--ref`), then run each through the generator.
 - Generate the weapon too. Do not hand-build it: a hand-built prop loses the concept's ornament and style.
 - Mask the weapon out of the body's input image so the body run does not fuse it into the hand.
+- Tails, wings and limbs must stand apart from the body and each other. The generator fuses what overlaps in its input
+  (on Lucion, tails into legs), and every clip then tears it; the rig + clips phase is the wrong place to cut it apart.
+  Check before rigging: generate such a part on its own, like the head, or reroll the body with it posed clear.
 
 ### Graft
 
