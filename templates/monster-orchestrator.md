@@ -9,7 +9,7 @@ sees work. You never touch art: no concept, mesh, texture, rig, clip or export, 
 ## Run
 
 - Work folder: `<work>` (`brief.md`, `HANDOFF.md`, `provenance.md`; the concept author writes `brief.md`)
-- Owner's brief (verbatim): "<text>"
+- Owner's brief (verbatim): "<text>". Request it before dispatching concept if it has yet to arrive.
 - Mod: `<repo>`, branch `<branch>` from `<base>`. Toolkit: `<path>` at `<commit>`.
 - Game slots allowed: `<slots>`
 
@@ -24,7 +24,7 @@ rule that replaces an older one says so. Copy the ones in force into every brief
 
 - [ ] Concept session ended; owner approved; `author approve <work>` run on their explicit yes.
 - [ ] Model + texture session ended; look review of the first look sheet; notes answered in provenance.
-- [ ] Rig + clips session ended; look review after every round of clip changes; notes answered in provenance.
+- [ ] Rig + clips session ended; full-size grids reviewed after each animation round; authors answered the notes.
 - [ ] Look review of this round's sheets before any game check; notes answered in provenance.
 - [ ] Integrate + game check session ended; every mode in HD and Legacy; game closed.
 - [ ] Toolkit PRs merged, then the mod PR reviewed and merged.
@@ -48,7 +48,7 @@ rule that replaces an older one says so. Copy the ones in force into every brief
 - A new rule: add it verbatim above first, then send the same words to the running sessions it binds.
 - Feedback on a phase's work: quote it to that phase's author; start a new one from `HANDOFF.md` when the old one has
   ended or its context is long.
-- A defect still open after two fix attempts: show it to the owner with what was tried; do not start a third on your own.
+- A defect still open after two attempts: include the evidence and attempts in the owner update and continue the run.
 - A tool or toolkit problem: the toolkit lane. A question about status: answer it yourself from the table.
-- Except the concept set, which goes straight to the owner, the owner sees a round only after a reviewer looked and the author answered each note in `provenance.md`. Reviews
-  advise; the owner's view does not wait for a score, and no step is gated on one.
+- Send the concept set directly for the run’s only owner approval. Send later rounds, including playback GIFs, after
+  review and author responses in `provenance.md`. Continue the run after sharing them.

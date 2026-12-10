@@ -10,9 +10,8 @@ file but your own form and notes.
 
 - Approved concept and its hold and motion lines: `<work>/concept/` and <excerpt from `<work>/brief.md`>
 - <look sheet: `<work>/review/<n>/look.png` (the model at x1 and x4 next to the native unit)>
-- <clips: `<work>/review/<n>/<clip>_grid.png` (a row per facing, every frame) and `<clip>.gif` (game speed), for these
-  clips: <list>>
-- <before the game check: the latest look sheet, every clip's grid and GIF, the qa round's sheets>
+- <clips: `<work>/review/<n>/<clip>_grid.png` (a row per facing, every sampled frame), for these clips: <list>>
+- <before the game check: the latest look sheet, the complete set of current clip grids, the qa round's sheets>
 
 ## Report
 
@@ -20,7 +19,7 @@ file but your own form and notes.
   on what differs from the concept or the native monster (blur, scale, colour, silhouette, missing parts).
 - First look sheet: do tails, wings and limbs stand apart from the body and each other at every facing? Name any fused or
   webbed part: it should be fixed before rigging.
-- Clips: read every frame of every supplied facing in the grids. Use the GIFs to judge pacing. Compare the performance
+- Clips: read each supplied row at full size, using every frame in the grid. GIFs go to the owner for playback. Compare the performance
   with the approved motion: weight transfer and foot plants, anticipation/contact/recovery, silhouette, loop seam,
   and how wings, tails or cloth lag and settle. Check grip, rest pose, missing parts, stretch and floating pieces.
   Give a readability judgment even for a clean clip. Name the clip, facing and frame or time of each issue in

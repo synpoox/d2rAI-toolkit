@@ -15,8 +15,9 @@ route that rebuilds a monster from its classic sprite, see [monster-sprite-to-3d
 - The monster's runtime contract from its tables: `monstats` (code, AI, skills and their modes), `monstats2` (base
   weapon class, directions, modes used) and its COF timing (frames, speed, events per mode). Keep the frame counts and
   speeds: then `animdata.d2` and every gameplay timing stay as they are.
-- A donor: a vanilla HD monster whose skeleton suits the body (`megademon1` for a winged demon biped). The donor's clip
-  slots and state machine are reused; its art is not.
+- A native HD base donor. Use the [donor advisor](monster-donor-advisor.md) to compare HD state bindings, clip slots,
+  rig proportions, spare chains and LODs. Use `monstats2` for the target’s gameplay modes and weapon class. Choose the
+  base and any secondary motion sources by inspecting their fit to the brief.
 
 ## The monster config
 
@@ -114,7 +115,7 @@ run, kept for doing one step alone.
   `extra_data` is optional: `;`-separated read-only data folders (each laid out like a `data` folder, with `global/monsters/...`),
   for COFs held in neither, such as a classic mod's extracted archive. Nothing from them is copied into outputs. A mode with no COF or no clip slot
   fails the spec; nothing is invented.
-- `concept` waits until the owner has looked at `concept/*` and run `author approve <work dir>`, which writes
+- `concept` waits until the owner approves the sheets in `concept/*` and the orchestrator runs `author approve <work dir>`, which writes
   `concept.approved` (the sha256 of the sheets). Every later phase refuses without a matching marker, so a changed sheet
   needs a new approval. This is the only owner stop.
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
@@ -135,8 +136,8 @@ run, kept for doing one step alone.
   it is missing. The gate fails a part stretched more than `max_stretch` (largest over smallest axis scale, default
   1.25): its generated proportions differ from its crop's, so re-generate it rather than distort it. The 1.25 default
   rests on two samples only: a head at 1.05 and the body's own hand at 1.07, with a deliberately enlarged claw failing at
-  1.34. The King Leoric run will test it. The body and every part glb must be closed: one with open edges stops refine
-  before Blender (a cut of an open mesh can hang). Blender gets `blender_timeout` seconds (default 1800; the pilot
+  1.34. The body and each part GLB must be closed. Open edges stop this phase before Blender because the cut can hang.
+  For open TRELLIS.2 output, follow [open-mesh repair](#open-mesh-repair). Blender gets `blender_timeout` seconds (default 1800; the pilot
   grafts took 8 to 9 minutes). The run first deletes the previous `mesh.npz`, `refine/body.npz`, part files and
   report, so a failed run leaves nothing stale for the gates.
   A mesh glb from a provider must be plain (float positions, no Draco or quantization): `read_glb` raises otherwise.
@@ -151,7 +152,9 @@ run, kept for doing one step alone.
   fitted overlap stays under `min_overlap` fails the gate.
 - `clips` copies the textured master to `<work dir>/master.blend` and runs `clips_bl.py clips` with the rig's
   classification and landmarks (report in `clips/report.json`).
-- `export` clears and rebuilds `export/`, `stage/`, `render/` and `data/` (steps 4, 5, 7 and 8 above).
+- `export` clears and rebuilds `export/`, `stage/`, `render/` and `data/` (steps 4, 5, 7 and 8 above). Use the
+  [scratch preview export](assetkit.md#preview-an-authored-monster) for iteration on one clip or mode. The final export
+  still builds the full set.
 - `integrate` copies `stage/overlay` and the folders of `data/` into the project's data folder, maps the monstats Id
   to the unit in its `hd/character/monsters.json`, runs `author index` on its `hd/model_lod_desc.bin` (both must exist:
   build the mod once first), writes `manifest.json` and gates on `author check`.
@@ -269,20 +272,20 @@ Each starts from `<work>/brief.md` and `HANDOFF.md` (the concept session from th
 |-|-|
 | Concept | [the concept set](#the-concept-set) is in `concept/` and the owner approved it |
 | Model + texture | mesh, graft, bake and texture done; tails, wings and limbs [separate](#parts); a first export and `review look` sheet (a first rig fit is enough) |
-| Rig + clips | the hand-fit rig and every mode's clip, with `review clips` grids and GIFs read |
+| Rig + clips | the hand-fit rig and every mode's clip, with game-size previews and the current grids reviewed |
 | Integrate + game check | exported and in the mod; after the review, every mode seen in HD and Legacy in a slot, game closed, mod PR open |
 
 ### Reviews and the owner
 
-- A reviewer looks at: the first look sheet; the clip grids and GIFs after every round of clip changes; the latest
-  sheets before the game check.
+- A reviewer examines the first look sheet, the grids after each animation round, and the latest sheets before the
+  game check. An image-only agent may see only a GIF’s first frame. Use grids for frame coverage and GIFs for owner playback.
 - At each of these points the author reports the round and stops. The orchestrator starts the reviewer (an author never
   starts its own) and sends its report back to that author, who answers each note in `provenance.md` (changed, or why
   not) and only then goes on. If that author has ended, a new one for the same phase takes the notes.
 - The owner sees a round only after that (the concept set has no look review). Concept approval is still the only [owner stop](#owner-stop): later rounds
   are shown, not waited on. The orchestrator runs `author approve` on the owner's explicit yes.
-- Two fix attempts per defect. After the second, record it open in `provenance.md` with what was tried, go on, and the
-  orchestrator shows it to the owner (shown, not waited on).
+- After two targeted attempts, carry the open defect, evidence and attempted fixes in `provenance.md` and `HANDOFF.md`.
+  Keep the next phase moving and include the open item in the orchestrator’s next owner update.
 - No gates and no automated pass/fail: reviews advise and the run is driven by eye.
 
 ### Owner messages
@@ -322,7 +325,8 @@ artist and takes the owner's plain text to a fully modelled, animated monster in
 approve the concept. Every other step, including the hand fixes, is the agent's. "The agent" below is whichever author
 session holds the phase in [the orchestrated run](#the-orchestrated-run).
 
-1. **Brief.** The agent turns the owner's text into `<work>/brief.md`: `key: value` lines (`name`, `donor`, `size`,
+1. **Brief.** Ask the owner for a plain-text brief if they have yet to give one. Start concept work once it arrives.
+   The agent turns that text into `<work>/brief.md`: `key: value` lines (`name`, `donor`, `size`,
    `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`, `holds`) and the description,
    saved as UTF-8 (a byte-order mark is fine). The body comes only from the text: which parts exist, how many, and which
    side carries what (one horn, one claw arm). Nothing assumes anatomy or mirror symmetry; every asymmetry goes into
@@ -338,7 +342,7 @@ session holds the phase in [the orchestrated run](#the-orchestrated-run).
    ChatGPT login, `image_generation` off, no image) is never a silent switch: the agent retries or fixes the cause;
    to use another adapter it sets `[monster3d.gen] image` explicitly and writes the image's
    `<out.png>.json` itself: `{"adapter": ..., "reason": ...}`.
-3. **Concept approval.** The owner looks at `concept/` and runs `author approve <work>`. This is the only owner
+3. **Concept approval.** The owner reviews `concept/`. The orchestrator runs `author approve <work>` on their explicit yes. This is the only owner
    stop ([owner stop](#owner-stop)), so the set covers everything the owner will judge later: the design, the hold,
    the motion and how it reads at game size ([the concept set](#the-concept-set)). `author approve` hashes every file
    in `concept/` and refuses a folder without a `hold*` sheet (unless the brief says `holds: nothing`) or a
@@ -349,8 +353,8 @@ session holds the phase in [the orchestrated run](#the-orchestrated-run).
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
    tools. A complete run to copy from, every script in order: [the King Leoric reference run](../examples/monster_author/leoric/README.md). It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
    [the runner](#the-runner) phase by phase,
-   opening each phase's images (`refine/`, `rig/overlay.png`, `texture/`, the clip sheet, `qa/<round>/`) and judging
-   them by eye, gate green or not.
+   where the runner fits the source. Use the [manual mesh route](#open-mesh-repair) for open generated meshes.
+   Look at the stage images and judge the output by eye.
 6. **Hand fixes.** A failed step or gate shows where to look; the agent opens the output, sees what is wrong and fixes
    it by hand, then continues:
    - pose, joints and held props: `refine.json` `joints` and `props` ([hand-fitting a chain](#the-steps));
@@ -374,6 +378,7 @@ session holds the phase in [the orchestrated run](#the-orchestrated-run).
    [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill), following
    [Check a monster's modes](testing.md#check-a-monsters-modes): a crop of every mode in HD and again in Legacy in
    `<work>/game/`, with `game/check.json` (missing modes listed, the `blz-log.txt` lines that name the unit).
+   [Trigger and prove special modes](testing.md#trigger-and-prove-special-monster-modes) when the normal pass misses a sequence.
    `author manifest` lists the crops by hash. A reviewer reads the crops without the game.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR has passed independent review and is merged (by the
@@ -516,9 +521,9 @@ rule. Use the evidence and artist judgment to decide whether to regenerate, graf
 
 ### Reduction and bake
 
-- Refine makes the mesh game-ready: game scale, one closed mesh per texture set for weighting (voxel skin), stray pieces
-  removed, the triangle budget met, and under 65,535 vertices per mesh. For the Leoric remake: 40,000 triangles (body
-  28,000, head 10,500, sword 1,500).
+- Bring the game mesh to game scale, close each independently skinned texture-set mesh, remove stray pieces, and
+  stay within the triangle budget and 65,535 vertices per mesh. The Leoric remake used 40,000 triangles across body,
+  head and sword.
 - After assembly, remove loose mesh islands below a size threshold (generator crumbs, floating shards) and list what
   was removed, with sizes, in the run notes.
 - Reduction alone only loses detail (filigree, rib gaps, teeth, hair strands). Always bake the high-poly onto the game
@@ -535,6 +540,19 @@ rule. Use the evidence and artist judgment to decide whether to regenerate, graf
   lit render before moving on.
 - Rebuild LOD1 to LOD4 from the new LOD0 (`author_bl.py export` decimates them when the master's LOD collections are
   empty). Never keep LODs of an older mesh.
+
+#### Open-mesh repair
+
+TRELLIS.2 can produce open sheets. Keep the original textured high-poly GLBs for the bake. For a small local hole,
+repair a copy in Blender: merge duplicate boundary vertices where they belong together, bridge or fill the hole,
+recalculate normals, inspect the seam and check for remaining open edges before passing a plain GLB to `refine`.
+
+For widespread openings, assemble the visible high-poly parts by hand, then duplicate each texture set for the
+game mesh. Solidify thin sheets and voxel remesh the duplicates, using enough resolution to retain teeth, fingers
+and gaps between moving parts. Weld, remove loose fragments, decimate and unwrap the lows. Inspect the silhouette
+and seams from the game facings. Bake from the preserved textured highs to those lows, then continue with the
+manual [master, rig and export steps](#the-steps). The Leoric [Blender build script](../examples/monster_author/leoric/remake/build1_bl.py)
+shows the solidify and voxel sequence. Fit the thickness and voxel size to the current mesh.
 
 ### Texture
 
@@ -621,6 +639,19 @@ It renders both at game size (shown x4, nearest-neighbour) and at x4, facings 0,
 background, into `<run>/review/<n>/look.png`. Run it straight after the first export and after every look change.
 For other settings call `python -m assetkit.view render <unit json> --dir64 0,16,40 --scale 4 --rig game ...` directly.
 
+**Diablo in the offline viewer.** A build 95032 extract reproduced the red and white blotches in both the lit and
+albedo passes. Diablo's unit includes four auxiliary models on `visibleLayers: 1073741824`, and the viewer can
+draw them over the torso. For a body-colour comparison, render the native unit with the rest of your matching options
+and the following exclusions. Render the candidate separately with the same camera, time, lighting and size.
+
+```text
+python -m assetkit.view render hd/character/enemy/diablo.json --root <game data> --rig game --dir64 0,16,40 --size 420x420 --passes lit,albedo --hide part:entity_right_hand --hide part:entity_left_hand --hide part:entity_VFXShell --hide part:entity_spirit --out <compare dir>
+```
+
+In that reproduction, the default lit facing 0 averaged 55.54 luma versus 18.17 with those models hidden. Use the
+filtered preview for comparison before changing the authored model's colours. Automatic native visibility remains
+unresolved. A viewer-wide default needs verified layer behavior across states and effect previews.
+
 - **Material calibration.** Read the native monster's own maps and bring each texture set into its ranges: albedo median
   luminance, roughness, occlusion and metal. Metal only on light metal parts; cloth and bone stay dielectric. ORM alpha
   (specular) as the native maps have it. Check the channel packing against the native maps
@@ -640,10 +671,10 @@ after every round of clip changes, and before the in-game check. Start a fresh a
 
 - the approved concept sheets (`concept/`) and the approved hold and motion lines from `brief.md`,
 - the look sheet (`review/<n>/look.png`, the model at x1 and x4 next to the native unit),
-- after a clip change and before the game check, the clip grids and GIFs (`review clips`) and the qa round's sheets,
+- after a clip change and before the game check, the full-size clip grids (`review clips`) and the qa round's sheets,
 - its form: `review/<n>/look.json`, which `review look` writes next to `look.png`. It holds the rubric items a still
   can answer (head and face, colour and materials, seams, speckle, floating pieces), each scored 1 (bad) to 5 (matches
-  the concept), and `notes`. With clip grids and GIFs, it also writes a line on clip readability in `notes` (or in
+  the concept), and `notes`. For clips, the reviewer writes a line on readability in `notes` (or in
   `review/<n>/review.md` when the folder has no `look.json`).
 
 Brief: "You review a game monster against its approved concept. You did not make it. Look at every sheet at full size.
@@ -764,7 +795,7 @@ and the source names through the phase handoff. Render Legacy from that authored
   first). Keep the grids in the run folder as provenance (Leoric: grids by [`review.py`](../examples/monster_author/leoric/review/review.py), GIFs by
   [`frames.py`](../examples/monster_author/leoric/review/frames.py)).
 - Preview with AssetKit GIFs: 2 to 3 facings (for example 0, 16, 40), rendered at every gameplay frame (25 fps, real game
-  speed). Judge them yourself before the final export and record them in the provenance.
+  speed). Share them with the owner after independent review. Record the grids and playback previews in provenance.
 - `python -m assetkit.monster3d review clips --work <run> --unit <unit json> --monster <monster.json> --root <stage
   overlay> [--clips walk,A1]` writes both per clip into `<run>/review/<n>/`: `<clip>_grid.png` (a row per facing) and
   `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at its classic frame count
@@ -860,7 +891,8 @@ found both. The sheets exist so the agent finds these first, by eye. Rules:
 - No gates: the run is driven by eye. The Lucion agent, caught missing a defect, added a stretch threshold and spent
   its next steps tuning the threshold instead of looking; it was removed. A number is a lead for where to look
   (`review stretch --clip <clip>`), never a pass.
-- After a fix, re-render only the clips it touches (`--clips`): a full set is about 15 minutes on the CPU.
+- After a fix, select the clips it touches with `--clips`. For local extracted roots, `--incremental` can reuse
+  cached frames across rounds. See [scratch exports and cached clip review](assetkit.md#preview-an-authored-monster).
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 

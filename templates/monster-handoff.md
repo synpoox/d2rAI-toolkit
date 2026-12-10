@@ -1,7 +1,7 @@
 # <Monster> (<mod>#<issue>): handoff for <next phase>
 
-Written into the work folder before the context fills, so a fresh agent can pick the run up from this file and the
-prompt alone. Toolkit main is `<commit>`. Replace every `<...>`; delete what does not apply.
+Write this in the work folder at each phase handoff and before context fills. The next session reads it with the brief
+and provenance. Toolkit main is `<commit>`. Replace every `<...>`; delete what does not apply.
 
 ## State
 
@@ -19,17 +19,18 @@ What is finished and what the owner approved (concept approval is the only owner
 | Build scripts for this monster | `<work>/src/` |
 | Provenance | `<work>/provenance.md` (read it first: every decision and its reason) |
 | Latest review renders | `<work>/review/<n>/` (look.png and look.json, clip grids and GIFs) |
-| Export and stage | `<work>/export/`, `<work>/stage/overlay` |
+| Export and stage | Final `<work>/export/`, `<work>/stage/overlay`; scratch preview `<work>/preview-export/<n>/` when used |
 | Mod worktree and branch | `<path>`, branch `<branch>` from `<base>`, <committed / uncommitted> |
 
 ## Process steps owed
 
 Carry these across every context summary: a summary keeps the task list and drops the process (the Lucion run lost
 them and repeated the Leoric misses). Tick what is done for the current round, by date.
-- [ ] Every line `review clips` printed read; every frame of every facing of every touched clip read by eye.
+- [ ] Author read the clip resolver output and inspected the frames targeted by this round.
 - [ ] Look review by a fresh agent after the first `review look` ([the look review](../docs/monster-authoring.md#the-look-review)).
-- [ ] Look review by a fresh agent on this round's grids and GIFs before any game check; its notes answered in provenance.
-- [ ] Owner preview (GIFs) only after both of the above.
+- [ ] Fresh reviewer read each supplied grid at full size after clip changes and checked current evidence before the
+  game check. Author answered the notes in provenance.
+- [ ] Owner received the GIF preview after the corresponding review and response, if shown this round.
 - No gates: numbers only say where to look.
 
 ## Owner rules in force
@@ -41,7 +42,7 @@ target, slots allowed for game runs, what not to run again). Quote them, do not 
 ## Known issues
 
 For each open issue, name the clip, facing, frame or time, and evidence path. Record which fix attempts were used,
-what each changed, and what remains to inspect.
+what each changed, and what remains open after the two-attempt limit.
 
 ## Next steps
 

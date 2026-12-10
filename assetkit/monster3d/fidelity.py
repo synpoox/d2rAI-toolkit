@@ -785,7 +785,7 @@ def abs_paths(extra: list) -> list:
     for x in it:
         k, eq, v = x.partition("=")
         if k in PATH_OPTS and eq:
-            out.append("%s=%s" % (k, Path(v).resolve()))
+            out += [k, str(Path(v).resolve())]  # fidelity_bl.py reads separate option and value tokens
         elif x in PATH_OPTS:
             out += [x, str(Path(next(it)).resolve())]
         else:

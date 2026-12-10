@@ -5,29 +5,22 @@ description: Author a new Diablo II Resurrected monster from a short brief to sh
 
 # Authoring a monster from a brief
 
-The owner's text becomes a monster in game. Started from a phase or reviewer brief, you are that role only. Else follow
-[the run](../../../docs/monster-authoring.md#authoring-from-a-brief) and
-[fidelity](../../../docs/monster-authoring.md#fidelity-from-the-concept-to-the-game-look) from the pinned toolkit's
-root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.md).
+Follow [the authoring guide](../../../docs/monster-authoring.md#the-orchestrated-run) from the pinned toolkit.
+If you received a phase or reviewer brief, do that role. Otherwise, orchestrate the run and leave the art to
+fresh authors. Ask the owner for a plain-text brief before dispatching concept if it has yet to arrive.
 
-- [Orchestrated run](../../../docs/monster-authoring.md#the-orchestrated-run): you are the
-  [orchestrator](../../../templates/monster-orchestrator.md); never edit art. Fresh authors and look reviewers do the
-  rest; the steps below are theirs.
+1. Concept: use `gen image` through the configured adapter (Codex by default). Show the design, hold, game-size
+   readability and per-mode motion intent. Run `author approve` on the owner's explicit yes, the only owner approval.
+2. Mesh and texture: generate the body and separate close-ups, including the weapon. Use TRELLIS.2 for free
+   non-commercial mods or TripoSG as the fallback. [Repair open meshes](../../../docs/monster-authoring.md#open-mesh-repair)
+   and bake the generator's PBR onto the game mesh. Fit the body and asymmetry to the brief.
+3. Rig and animate: compare the [native donors](../../../docs/monster-donor-advisor.md) and fit the rig by hand.
+   Start with native D2R HD motion or native-informed hand keys. Skip Legacy templates and stand-ins. Hand-tune
+   [each mode](../../../docs/monster-authoring.md#direct-each-mode) within gameplay timing.
+4. Export and integrate. Render Legacy from the authored HD. Use the in-game-testing skill to check every mode
+   in HD and Legacy, close the game, record provenance and get the mod PR reviewed and merged.
 
-1. Concept: `gen image` through the configured adapter (Codex default; record a switch in provenance), never your own image tool; the hold, one key pose per attack, game-size
-   readability and per-mode motion intent ([the concept set](../../../docs/monster-authoring.md#the-concept-set)). `gen doctor` lists the usable generators.
-2. The owner approves it (`author approve`): the only owner stop.
-3. Mesh: the image-to-3D generator, one run for the body and one per close-up (head, weapon). Generate the weapon.
-   TRELLIS.2 is the default (free mods only), TripoSG the fallback.
-4. Then you do everything by hand: graft, reduce, bake, texture, rig, animations, export, integrate, in-game check.
-
-- End a session by writing [`HANDOFF.md`](../../../templates/monster-handoff.md).
-- Gates are tools: judge the output by eye, fix by hand, overrule a wrong gate with the reason in provenance. No
-  seed rerolls.
-- Start with native D2R HD motion. Skip Legacy templates and stand-ins. Hand-tune [each mode](../../../docs/monster-authoring.md#direct-each-mode)
-  from the approved brief within gameplay timing.
-- Run `review clips` after each change. Send the grids for independent review before any owner preview or game check.
-- The generator's PBR, baked, is the default look. Hand-fit every rig; body parts and asymmetry come from the brief.
-- Never ship another mod's files: Legacy sprites are rendered from the HD model.
-- Done: one in-game check (d2r-in-game-testing), every mode in HD and Legacy, game closed, provenance, mod PR
-  reviewed and merged.
+- Keep [`HANDOFF.md`](../../../templates/monster-handoff.md) current at each phase transition. Judge by eye and hand-fix.
+  After two targeted attempts, record the remaining defect and evidence and continue.
+- For each animation round run `review clips`. Give fresh reviewers full-size grids. Send GIFs to the owner for
+  playback after addressing the review. Use [fidelity tools](../../../docs/monster-fidelity-tools.md) for diagnosis.
