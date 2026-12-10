@@ -68,14 +68,24 @@ class AuthorTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             author.bind_states(sm, "hth", {}, {}, {str(k): {"clips": ["x"]} for k in range(10)})
 
-    def test_isolate_secondary_drops_limb_weights_on_tail_vertices(self):
-        I = np.array([[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]])
-        W = np.array([[0.4, 0.6, 0, 0], [0.1, 0.9, 0, 0], [0.5, 0, 0.5, 0]])   # bone 0 tail, 1 knee, 2 spine
-        out, n = author.isolate_secondary(I, W, {0}, {1})
-        self.assertEqual(n, 2)                                     # the third has no limb weight: untouched
-        np.testing.assert_allclose(out[0], [1, 0, 0, 0])           # mostly tail: the knee lets go
-        np.testing.assert_allclose(out[1], [0, 1, 0, 0])           # mostly knee: the tail lets go
-        np.testing.assert_allclose(out[2], W[2])
+    def test_split_secondary_cuts_a_tail_from_the_leg_it_grew_into(self):
+        # #570: Lucion's side tail fused into his leg; bone 0 tail, 1 knee, 2 spine
+        I = np.array([[0, 1, 2, 0]] * 4)
+        W = np.array([[0.7, 0.3, 0, 0], [0.8, 0.2, 0, 0], [0.2, 0.8, 0, 0], [0, 0, 1.0, 0]])
+        lod = {"pos": np.arange(12.0).reshape(4, 3), "nrm": np.zeros((4, 3)), "uv": np.zeros((4, 2)),
+               "tris": np.array([[0, 1, 2], [2, 3, 0]]), "bone_idx": I, "weights": W}
+        new, n_cut, n_iso = author.split_secondary(lod, {0}, {1})
+        self.assertEqual(n_iso, 3)
+        np.testing.assert_allclose(new["weights"][:3, :2], [[1, 0], [1, 0], [0, 1]])
+        # tri 0 is tail (2 of 3): vertex 2 (knee) is copied for it with tail weights; tri 1 is the leg's: 0 copied
+        self.assertEqual(n_cut, 2)
+        self.assertEqual(len(new["pos"]), 6)
+        t0, t1 = new["tris"]
+        self.assertEqual(list(t0[:2]), [0, 1])
+        self.assertEqual(new["weights"][t0[2]][0], 1.0)
+        np.testing.assert_allclose(new["pos"][t0[2]], lod["pos"][2])
+        self.assertEqual(new["weights"][t1[2]][1], 1.0)
+        self.assertEqual(list(t1[:2]), [2, 3])
 
     def test_add_bones_brings_skinned_bones_and_their_ancestors(self):
         O = lambda n, p: dm.Obj(None, {"Name": n, "ParentIndex": p})  # noqa: E731

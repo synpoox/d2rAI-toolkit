@@ -710,6 +710,21 @@ is reported as such (advice), never as a review.
 - Read the GIFs: break each one into its frames (the grid is that), look at every frame, and judge quality, not only
   defects. Ask of every clip: does the weight shift, do the feet stay planted, is there a wind-up and recovery, do the
   wings and tails lag and settle on their own. A clip with no defect can still be stiff.
+
+#### Read the review before anyone else does
+
+The Lucion run (#570) sent the owner sheets its agent had not read: a dash clip rendered in the rest pose (the review
+had printed so in its first line), and a tail fused into a leg stretched into a sheet across every walk frame. The owner
+found both. The sheets exist so the agent finds these first, by eye. Rules:
+
+- Read every line `review clips` prints, then every frame of every facing of every grid, full size, before sending a
+  GIF, asking for a look or starting a game check. Cropping a few frames is not reading them.
+- Judge the mesh you see, not bone numbers: a wing bone that turns 60 degrees proves nothing when the mesh is skinned
+  elsewhere (Lucion's wings rode the root).
+- No gates: the run is driven by eye. The Lucion agent, caught missing a defect, added a stretch threshold and spent
+  its next steps tuning the threshold instead of looking; it was removed. A number is a lead for where to look
+  (`review stretch --clip <clip>`), never a pass.
+- After a fix, re-render only the clips it touches (`--clips`): a full set is about 15 minutes on the CPU.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 

@@ -131,19 +131,56 @@ def cmd_rig(a):
 
 # --- hd --------------------------------------------------------------------------------------------------------------
 
-def isolate_secondary(I, W, own, limb, share=0.25):
-    """Weights (copy) with secondary chains (`own`: tails, wings) and limb chains (`limb`: legs, arms) apart: a vertex
-    whose secondary share is >= `share` keeps none on limb bones, any other keeps none on secondary bones; the rest
-    renormalized. Automatic weights bleed a leg onto a tail hanging beside it: Lucion's side tails rode his knees and
-    hips (#570). Returns (W, vertices changed)."""
-    W = np.array(W, float)
+def split_secondary(lod, own, limb):
+    """The LOD (dict of pos, nrm, uv, tris, bone_idx, weights, ...) with secondary chains (`own`: tails, wings) cut
+    from the limb chains (`limb`: legs, arms) they grew into. Each vertex goes to the side holding more of its weight
+    and keeps only that side's weights; a vertex a triangle of the other side also uses is copied for that side, its
+    weights the other side's vertices' of that triangle. A generated master fuses a side tail into the leg it hangs
+    beside: shared weights dragged the tail with the knee, split weights tore a sheet between them (#570).
+    Returns (new lod dict, vertices copied, vertices whose weights changed)."""
+    I, W, T = np.asarray(lod["bone_idx"]), np.array(lod["weights"], float), np.asarray(lod["tris"])
     o, li = np.isin(I, list(own)), np.isin(I, list(limb))
-    so = (W * o).sum(1)
-    mixed = ((W * o) > 0).any(1) & ((W * li) > 0).any(1)
-    W[mixed & (so >= share)] *= ~li[mixed & (so >= share)]
-    W[mixed & (so < share)] *= ~o[mixed & (so < share)]
-    W[mixed] /= np.maximum(W[mixed].sum(1, keepdims=True), 1e-9)
-    return W, int(mixed.sum())
+    so, sl = (W * o).sum(1), (W * li).sum(1)
+    side = np.where(so + sl <= 0, -1, (so > sl).astype(int))      # 1 secondary, 0 limb, -1 neither
+
+    def keep(w, i, s):
+        w = w * ~(np.isin(i, list(limb)) if s == 1 else np.isin(i, list(own)))
+        t = w.sum()
+        return w / t if t > 0 else None
+    out_w, changed = W.copy(), 0
+    for v in np.nonzero(side >= 0)[0]:
+        w = keep(W[v], I[v], side[v])
+        if w is not None and not np.allclose(w, W[v]):
+            out_w[v], changed = w, changed + 1
+    ts = side[T]
+    tside = np.where((ts == 1).sum(1) > (ts == 0).sum(1), 1, 0)
+    copies, extra_i, extra_w, src = {}, [], [], []
+    T2 = T.copy()
+    for f in np.nonzero(((ts == 1).any(1)) & ((ts == 0).any(1)))[0]:
+        s = tside[f]
+        mates = [v for v in T[f] if side[v] == s]
+        for c, v in enumerate(T[f]):
+            if side[v] in (-1, s):
+                continue
+            if (v, s) not in copies:
+                w = keep(W[v], I[v], s)
+                if w is None:                         # nothing of this side on it: its triangle-mates' weights
+                    i, w = I[mates[0]], out_w[mates[0]]
+                else:
+                    i = I[v]
+                copies[(v, s)] = len(W) + len(src)
+                src.append(v)
+                extra_i.append(i)
+                extra_w.append(w)
+            T2[f, c] = copies[(v, s)]
+    new = dict(lod)
+    if src:
+        for key in ("pos", "nrm", "uv"):
+            new[key] = np.concatenate([np.asarray(lod[key]), np.asarray(lod[key])[src]])
+        new["bone_idx"] = np.concatenate([I, np.array(extra_i, I.dtype)])
+        out_w = np.concatenate([out_w, np.array(extra_w)])
+    new["weights"], new["tris"] = out_w.astype(np.asarray(lod["weights"]).dtype), T2
+    return new, len(src), changed
 
 
 def add_bones(bones, full, want) -> list:
@@ -423,11 +460,11 @@ def cmd_hd(a):
         lod = np.load(exp / ("lod%d.npz" % k))
         path = out / folder / ("torso_lod%d.model" % k)
         g, tree = d2r_mesh.load_model(path)
-        I, Wt = lod["bone_idx"].copy(), lod["weights"]
+        lod = dict(lod)
         if own:
-            Wt, n_iso = isolate_secondary(I, Wt, own, limb)
-            if n_iso:
-                print("lod %d: %d secondary-chain vertices lose their limb weights" % (k, n_iso))
+            lod, n_cut, n_iso = split_secondary(lod, own, limb)
+            print("lod %d: secondary chains cut from the limbs: %d vertices copied, %d reweighted" % (k, n_cut, n_iso))
+        I, Wt = lod["bone_idx"].copy(), lod["weights"]
         used = sorted(set(I[Wt > 0].ravel().tolist()))
         added = add_bones(tree["Skeletons"][0]["Bones"], full, [names[b] for b in used])
         if added:

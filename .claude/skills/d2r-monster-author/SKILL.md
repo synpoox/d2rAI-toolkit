@@ -24,7 +24,8 @@ root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.
 - End a session by writing [`HANDOFF.md`](../../../templates/monster-handoff.md).
 - Gates are tools: judge the output by eye, fix by hand, overrule a wrong gate with the reason in provenance. No
   seed rerolls.
-- Check every image at full size, every frame of every clip. `review clips` after every animation change.
+- Check every image at full size, every frame of every clip. `review clips` after every animation change: read every
+  note it prints and every frame at every facing, by eye, before anyone sees a GIF or a game check starts. No gates. Sending sheets you did not read is the failure ([why](../../../docs/monster-authoring.md#read-the-review-before-anyone-else-does)).
 - The generator's PBR, baked, is the default look. Hand-fit every rig; body parts and asymmetry come from the brief.
 - Never ship another mod's files: Legacy sprites are rendered from the HD model.
 - Done: one in-game check (d2r-in-game-testing), every mode in HD and Legacy, game closed, provenance, mod PR
