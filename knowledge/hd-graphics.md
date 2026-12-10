@@ -236,7 +236,7 @@ asserts, and a survey of all 770 stock enemy LOD0 models). The guide
 
 | # | Rule |
 |-|-|
-| E1 | **The root bone's translation is ignored.** Move the whole body with `cog` |
+| E1 | **The root bone's translation is ignored.** Move the whole body with `cog`, or key the move on the root's direct children. A death-grounding lift of 1.7 units keyed on `root` looked right in Blender and drew the corpse 1.7 units under the floor in `assetkit.view` (which applies this rule) on build 95032 (3.4) data; the same lift on the root's children grounded it. Not yet re-checked in game on 95032. `author hd` moves every parentless bone's translation onto its children at export (`root_to_children`; a loose prop root too) |
 | E2 | **Object-effect glow ends when the unit becomes a corpse**, whatever its fade, kill and render switches. A model-tracking layer in a `VfxDefinitionComponent` crashes at load (`BC_ASSERT m_modelPath.Data() != nullptr`). Put a corpse's light into its albedo |
 | E3 | **Normal maps are DXT5nm**: format 61 (BC3 read linear), R 255, G = y pointing **up** the texture, B 0, A = x, 128 = 0. Plain RGB normals are read as tangents, and the light then follows the UV charts |
 | E4 | **The floor hides everything below y = 0.** Fit and cull corpses against it |

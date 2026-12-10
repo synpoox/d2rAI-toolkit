@@ -29,6 +29,7 @@ hd      runs s0_base for the donor, then puts the master's export in: every LOD'
         scale. Writes <stage>/overlay like the other stage scripts. A master with several materials (export.json "sets")
         gets one texture set per material: one triangle group each, the first named like the donor's maps
         (<name>_alb.texture), set i > 0 as <name>_s<i>_alb.texture, each bound to a copy of the donor's material.
+        A root bone's clip translation (a death-grounding lift) moves onto its children: the game ignores it (E1).
 index   adds the unit's torso.model to a model_lod_desc.bin with its own records (a new path that is not there loads and is
         never drawn).
 legacy  turns author_bl.py render's frames into <data>/global/monsters/<token>/<comp>/<token><comp><style><mode><wclass>.dcc,
@@ -109,6 +110,33 @@ def clip_scale_fix(donor_world, bind_world):
     scale (fit_bones dropped it), so the donor clip's scale relative to the bind is kept; None when nothing to fix."""
     F = np.linalg.inv(stretch(donor_world)) @ stretch(bind_world)
     return None if np.abs(F - np.eye(3)).max() < 1e-4 else F
+
+
+def root_to_children(quat, pos, parent, rest):
+    """D2R ignores the root bone's translation (knowledge/hd-graphics.md E1): a death lift or bob keyed on a parentless
+    bone shows in Blender and is lost in game. Each parentless bone goes back to its rest translation `rest[i]` and its
+    direct children carry the difference in its frame (child += R^T (t - rest)), so every other bone's world pose is
+    unchanged. quat (T, n, 4) xyzw and pos (T, n, 3) are local per bone (clip_<name>.npz); parent (n,) with -1 for a root.
+    Returns (pos, {root index: (largest move, number of children)}); a root without children keeps the move it loses.
+    Every parentless bone counts as a root (a loose prop root as well): the game drops each one's translation."""
+    Q, P = np.asarray(quat, float), np.array(pos, float)
+    moved = {}
+    for r in [i for i, p in enumerate(parent) if p < 0]:
+        d = P[:, r] - np.asarray(rest[r], float)
+        m = float(np.abs(d).max()) if len(d) else 0.0
+        if m < 1e-6:
+            continue
+        kids = [i for i, p in enumerate(parent) if p == r]
+        x, y, z, w = Q[:, r].T
+        R = np.stack([np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], -1),
+                      np.stack([2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], -1),
+                      np.stack([2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], -1)], 1)
+        local = np.einsum("tji,tj->ti", R, d)
+        for c in kids:
+            P[:, c] += local
+        P[:, r] = rest[r]
+        moved[r] = (m, len(kids))
+    return P, moved
 
 
 def fit_bones(bones):
@@ -565,6 +593,7 @@ def cmd_hd(a):
     tree = dm.parse_tree(g)
     cw = ClipWriter(tree)
     from assetkit.monster3d.clips import hd_modes, reserved_slots
+    rest = [worlds[n][:3, 3] for n in names]
     length = {mm["clip"]: mode_length(mm) for mm in hd_modes(m).values()}
     aliases = m.get("aliases", {})
     clips = {p.stem[5:]: p for p in exp.glob("clip_*.npz")}
@@ -588,6 +617,7 @@ def cmd_hd(a):
         c = np.load(clips["neutral" if held else src])
         L = length.get(slot) or length.get(src) or float(an["Duration"])
         ts, Q, P = (c["times"][:1], c["quat"][:1], c["pos"][:1]) if held else (c["times"] * L, c["quat"], c["pos"])
+        P, moved = root_to_children(Q, P, parent, rest)
         for tg in an["TrackGroups"]:
             for tr in tg["TransformTracks"]:
                 i = idx.get(tr["Name"])
@@ -597,6 +627,10 @@ def cmd_hd(a):
                     cw.scale_track(tr, fix[tr["Name"]])
         an["Duration"] = float(L)
         report["clips"][slot] = {"from": "neutral (held)" if held else src, "length": round(L, 4), "samples": len(ts)}
+        for r, (mv, kids) in moved.items():
+            report["clips"][slot].setdefault("root_moved", {})[names[r]] = round(mv, 4)
+            print("hd: clip %s: %s's translation (up to %.3f) moved onto its %d children (E1: the game ignores it)%s"
+                  % (slot, names[r], mv, kids, "" if kids else ": NONE, the move is lost"), flush=True)
     d2r_mesh.write_model(g, tree, anim)
 
     # state machine: a mode's state plays its clip only (the donor's walk picks between walk and walk2)

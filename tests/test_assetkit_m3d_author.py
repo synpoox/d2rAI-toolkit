@@ -361,3 +361,40 @@ class DonorLods(unittest.TestCase):
             self.assertEqual(s0_base.lod_template(d, "torso", 4).name, "torso_lod3.model")
             with self.assertRaises(FileNotFoundError):
                 s0_base.lod_template(d, "base_body", 0)
+
+
+class RootTranslation(unittest.TestCase):
+    """author.root_to_children: the game drops the root bone's translation (knowledge/hd-graphics.md E1)."""
+
+    @staticmethod
+    def world(q, p):
+        x, y, z, w = q
+        M = np.eye(4)
+        M[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+        M[:3, 3] = p
+        return M
+
+    def test_lift_moves_to_children(self):
+        s = np.sqrt(0.5)
+        Q = np.array([[[0, s, 0, s], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]]] * 2, float)   # root turned 90 deg about y
+        P = np.array([[[0, 0, 0], [0.2, 1, 0], [-0.2, 1, 0], [0, 0.5, 0]],
+                      [[0, 1.7, 0.3], [0.2, 1, 0], [-0.2, 1, 0], [0, 0.5, 0]]], float)    # frame 1: a lift on the root
+        parent, rest = [-1, 0, 0, 1], [np.zeros(3)] * 4
+        before = [[self.world(Q[t, 0], P[t, 0]) @ self.world(Q[t, c], P[t, c]) for c in (1, 2)] for t in range(2)]
+        P2, moved = author.root_to_children(Q, P, parent, rest)
+        np.testing.assert_allclose(P2[:, 0], 0, atol=1e-12)                    # the root at rest in every frame
+        self.assertEqual(moved, {0: (1.7, 2)})
+        for t in range(2):                                                     # the children (and all below) unchanged
+            for k, c in enumerate((1, 2)):
+                np.testing.assert_allclose(self.world(Q[t, 0], P2[t, 0]) @ self.world(Q[t, c], P2[t, c]), before[t][k],
+                                           atol=1e-9)
+        np.testing.assert_allclose(P2[:, 3], P[:, 3])                          # a grandchild is not touched
+
+    def test_still_root(self):
+        Q = np.tile([0, 0, 0, 1.0], (3, 2, 1))
+        P = np.tile([[0, 0.1, 0], [0, 1, 0]], (3, 1, 1)).astype(float)
+        P2, moved = author.root_to_children(Q, P, [-1, 0], [np.array([0, 0.1, 0]), None])
+        self.assertEqual(moved, {})
+        np.testing.assert_allclose(P2, P)
