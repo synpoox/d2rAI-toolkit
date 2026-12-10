@@ -220,6 +220,34 @@ class AuthorTest(unittest.TestCase):
                 self.assertTrue(np.allclose(np.linalg.svd(K1, compute_uv=False),
                                             np.linalg.svd(K0 @ np.linalg.inv(P), compute_uv=False), atol=1e-4))
 
+    def test_rewritten_track_skips_the_bind_scale_fix(self):
+        # a scale-bound bone: a track the master rewrites stays unit scale; one left on the donor's clip gets the fix
+        from assetkit.monster3d.s5_death import ClipWriter
+        from assetkit.view import gr2
+
+        def curve(kind, controls, knots=None):
+            f = {"CurveDataHeader_" + kind: dm.Obj(None, {"Format": 0, "Degree": 1 if knots else 0}), "Padding": 0,
+                 "Controls": [dm.Obj(None, {"Real32": float(x)}) for x in controls]}
+            if knots:
+                f["Knots"] = [dm.Obj(None, {"Real32": float(t)}) for t in knots]
+            return {"CurveData": dm.Variant(None, dm.Obj(None, f))}
+
+        P = np.diag([4.9, 4.9, 4.9])
+        donor = trans(1, 2, 0)
+        donor[:3, :3] = P
+        F = author.clip_scale_fix(donor, author.rigid(donor))
+        tracks = [{"Name": n, "OrientationCurve": curve("D4Constant32f", [0, 0, 0, 1]),
+                   "PositionCurve": curve("DaK32fC32f", [0, 0, 0, 1, 1, 1], [0, 1]),
+                   "ScaleShearCurve": curve("DaConstant32f", np.ravel(P))} for n in ("rewritten", "donor")]
+        tracks[1]["PositionCurve"] = curve("D3Constant32f", [0, 0, 0])
+        cw = ClipWriter({"Animations": [{"TrackGroups": [{"TransformTracks": tracks}]}]})
+        author.write_track(cw, tracks[0], ([[0, 0, 0, 1]], [[0, 0, 0]], [0.0]), F)
+        author.write_track(cw, tracks[1], None, F)
+        scale = {tr["Name"]: gr2.sample_curve(tr["ScaleShearCurve"]["CurveData"], 0.0, 9).reshape(3, 3) for tr in tracks}
+        np.testing.assert_allclose(scale["rewritten"], np.eye(3), atol=1e-6)     # not I @ F (the bind's inverse scale)
+        np.testing.assert_allclose(scale["donor"], P @ F, atol=1e-5)
+        np.testing.assert_allclose(np.linalg.svd(scale["donor"], compute_uv=False), [1, 1, 1], atol=1e-5)
+
     def test_split_sets_gives_each_material_its_triangles_and_textures(self):
         O = lambda **f: dm.Obj(None, f)  # noqa: E731
         maps = [O(Usage="AlbedoTexture", Map=O(Texture=O(FromFileName="donor_alb"))), O(Usage="ThresholdTexture", Map=O())]
