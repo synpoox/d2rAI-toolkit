@@ -6,7 +6,7 @@
 Every clip of the stage's combined.animations is sampled every --step seconds with assetkit.view's own pose and skin code
 (what the viewer and the web bundle draw), on LOD0. Per sample: each triangle edge's posed length over its length
 after skinning the skeleton's rest pose. Use --reference-clip (for example neutral) to skin frame 0 of that clip instead.
-The results are advisory and depend on the reference pose.
+The results are advisory and depend on the reference pose. Reference edges of length 1e-5 or less are excluded.
 A limb smear (one leg pulled into a long streak) shows as edges stretched far beyond 1. Reported
 per clip, for the sample with the most excess length (sum over body edges of max(0, posed - 1.5 x reference), model units:
 many tiny edges stretched a little count little, a long smear counts a lot): that excess, the p99.9 and max ratio, and
@@ -24,6 +24,8 @@ import numpy as np
 from assetkit.monster3d import common
 from assetkit.view import gr2
 
+
+NO_USABLE_EDGES = "no usable stretch edges in the reference pose"
 
 def unit_dir(overlay, folder=None) -> Path:
     folder = folder or (common.FOLDER if common.MONSTER["name"] else "")
@@ -45,15 +47,28 @@ def edges(tris):
     return np.unique(e, axis=0)
 
 
-def edge_stretch(bind, posed, tris, body=None, limit=1.5):
-    """Per body edge: posed / reference length (reference edges over 1e-5), and max(0, posed - limit x reference)."""
-    E = edges(np.asarray(tris))
+def body_vertices(mesh, part_bone):
+    if part_bone in mesh.bones:
+        pb = mesh.bones.index(part_bone)
+        return ~((mesh.joints[:, 0] == pb) & (mesh.weights[:, 0] > 0.99))
+    return None
+
+
+def edge_lengths(reference, posed, pairs, body=None):
+    """Reference and posed lengths, with a mask for body edges whose reference length supports a ratio."""
+    reference_lengths = np.linalg.norm(reference[pairs[..., 0]] - reference[pairs[..., 1]], axis=-1)
+    posed_lengths = np.linalg.norm(posed[pairs[..., 0]] - posed[pairs[..., 1]], axis=-1)
+    usable = reference_lengths > 1e-5
     if body is not None:
-        E = E[body[E[:, 0]] & body[E[:, 1]]]
-    lb = np.linalg.norm(bind[E[:, 0]] - bind[E[:, 1]], axis=1)
-    lp = np.linalg.norm(posed[E[:, 0]] - posed[E[:, 1]], axis=1)
-    ok = lb > 1e-5
-    return lp[ok] / lb[ok], np.maximum(lp - limit * lb, 0)
+        usable &= body[pairs].all(axis=-1)
+    return reference_lengths, posed_lengths, usable
+
+
+def edge_stretch(bind, posed, tris, body=None, limit=1.5):
+    """Per usable body edge: posed / reference length and max(0, posed - limit x reference)."""
+    lb, lp, usable = edge_lengths(bind, posed, edges(np.asarray(tris)), body)
+    lb, lp = lb[usable], lp[usable]
+    return lp / lb, np.maximum(lp - limit * lb, 0)
 
 
 def reference_pose(sk, clips, reference_clip=None):
@@ -73,9 +88,7 @@ def check_loaded(meshes, sk, clips, names=None, step=0.05, part_bone="", *, refe
     for m in meshes:
         if m.joints is None:
             continue
-        pb = m.bones.index(part_bone) if part_bone in m.bones else -1
-        body = ~((m.joints[:, 0] == pb) & (m.weights[:, 0] > 0.99)) if pb >= 0 else None
-        references.append((m, gr2.skin(m, sk, ref_pose)[0], body))
+        references.append((m, gr2.skin(m, sk, ref_pose)[0], body_vertices(m, part_bone)))
     out = {}
     for name, clip in clips.items():
         if names and name not in names:
@@ -89,6 +102,8 @@ def check_loaded(meshes, sk, clips, names=None, step=0.05, part_bone="", *, refe
                 r_, ex_ = edge_stretch(reference, P, m.tris, body)
                 ratios.append(r_)
                 excess.append(ex_)
+            if not ratios or not any(r.size for r in ratios):
+                raise SystemExit(NO_USABLE_EDGES)
             r = np.concatenate(ratios)
             ex = float(np.concatenate(excess).sum())
             row = {"excess": round(ex, 2), "t": round(float(t), 3), "p999": round(float(np.percentile(r, 99.9)), 3), "max": round(float(r.max()), 2),
@@ -101,7 +116,15 @@ def check_loaded(meshes, sk, clips, names=None, step=0.05, part_bone="", *, refe
 
 def main():
     a = sys.argv[1:]
-    opt = lambda n, d: a[a.index(n) + 1] if n in a else d  # noqa: E731
+
+    def opt(name, default):
+        if name not in a:
+            return default
+        index = a.index(name) + 1
+        if index >= len(a) or a[index].startswith("--"):
+            raise SystemExit("%s requires a value" % name)
+        return a[index]
+
     names = opt("--clips", None)
     res = check(a[0], names.split(",") if names else None, float(opt("--step", "0.05")),
                 opt("--part-bone", common.MONSTER.get("part_bone") or ""), opt("--folder", None),

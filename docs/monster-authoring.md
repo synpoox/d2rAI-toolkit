@@ -544,8 +544,9 @@ Render every step where quality can degrade, identically, and write what each on
   reference. `s5_stretch` reports each clip's summed excess, max ratio and share of edges over 1.5x and 2x. Use
   `s5_stretch.edge_stretch` to count edges with excess over 0.1. To locate them, run
   `python -m assetkit.monster3d review stretch --work <run> <stage overlay> --clip <clip>`. The tool shows the worst
-  frame from three facings and colours each face by its highest edge ratio (blue 1, yellow 1.5, red 2 and up). Group the
-  stretched edges by their two dominant bones to find the joint. If an edge stretches and both ends mainly follow the
+  frame from three facings and colours each face by its highest edge ratio (blue 1, yellow 1.5, red 2 and up). The
+  tools exclude collapsed reference edges and edges touching the rigid part. Faces with no usable edges appear gray.
+  Group the stretched edges by their two dominant bones to find the joint. If an edge stretches and both ends mainly follow the
   same bone, the edge has mixed weights.
 - Smooth the weights with `fidelity weights --smooth`. It runs after the guards in the same `weights` call and leaves
   the wrist guard's and the envelopes' vertices alone; add the head, feet and the weapon's hand with `--rigid`. On

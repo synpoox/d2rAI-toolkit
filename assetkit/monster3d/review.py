@@ -20,7 +20,8 @@ clips: per clip (monster.json modes, by clip name or mode code; default all; eac
 stages: the stage-gate contact sheet: a row per stage folder (label = folder name, the loss note from its note.txt),
   a column per view (each PNG's stem, in first-seen order): stages.png.
 stretch: the clip frame with the most stretch (s5_stretch's worst sample, or --time), each triangle coloured by its
-  largest posed / reference edge length ratio (blue 1.0, yellow 1.5, red 2.0 and up): stretch_<clip>.png.
+  largest posed / reference edge length ratio (blue 1.0, yellow 1.5, red 2.0 and up, gray with no usable edges):
+  stretch_<clip>.png.
 
 Renders go through `python -m assetkit.view render --rig game`; nothing here judges the result.
 """
@@ -334,31 +335,28 @@ def heat(r):
     return np.where(x < 0.5, lo + (mid - lo) * (x * 2), mid + (hi - mid) * (x * 2 - 1)).astype(np.uint8)
 
 
-def tri_stretch(bind, posed, tris):
-    """Per triangle: the largest posed / reference edge length ratio."""
-    T = np.asarray(tris)
-    r = []
-    for i, j in ((0, 1), (1, 2), (2, 0)):
-        lb = np.linalg.norm(bind[T[:, i]] - bind[T[:, j]], axis=1)
-        lp = np.linalg.norm(posed[T[:, i]] - posed[T[:, j]], axis=1)
-        r.append(np.where(lb > 1e-5, lp / np.maximum(lb, 1e-5), 1.0))
-    return np.max(r, 0)
+def tri_stretch(bind, posed, tris, body=None):
+    """Per triangle: the largest usable posed / reference edge length ratio, or -inf."""
+    from assetkit.monster3d import s5_stretch
+    pairs = np.asarray(tris)[:, [[0, 1], [1, 2], [2, 0]]]
+    lb, lp, usable = s5_stretch.edge_lengths(bind, posed, pairs, body)
+    return np.divide(lp, lb, out=np.full_like(lb, -np.inf), where=usable).max(axis=1)
 
 
 def heat_view(meshes, dir64, size=420):
-    """meshes: [(reference verts, posed verts, tris)]. Orthographic game-camera view of the unit at facing dir64,
-    triangles far to near, each coloured by its own largest edge ratio."""
+    """Orthographic game-camera view with (reference verts, posed verts, tris[, body mask]) per mesh."""
     from assetkit.view import camera
     R = camera.rot_y(camera.facing_yaw(dir64))
     r, u, w = camera.basis(camera.GAME_AZ, camera.EL_MAPS)
     tri_xy, tri_z, tri_c = [], [], []
-    for B, P, T in meshes:
+    for B, P, T, *body in meshes:
         Q = np.asarray(P) @ R.T
         xy = np.stack([Q @ r, -(Q @ u)], 1)
         T = np.asarray(T)
         tri_xy.append(xy[T])
         tri_z.append((Q @ w)[T].mean(1))
-        tri_c.append(heat(tri_stretch(np.asarray(B), np.asarray(P), T)))
+        ratios = tri_stretch(np.asarray(B), np.asarray(P), T, *body)
+        tri_c.append(np.where(np.isfinite(ratios)[:, None], heat(ratios), (128, 128, 128)))
     xy, z, c = np.concatenate(tri_xy), np.concatenate(tri_z), np.concatenate(tri_c)
     lo, hi = xy.reshape(-1, 2).min(0), xy.reshape(-1, 2).max(0)
     k = (size - 20) / max(float((hi - lo).max()), 1e-6)
@@ -384,14 +382,18 @@ def stretch(a):
         t = report[a.clip]["worst"]["t"]
     ref_pose = s5_stretch.reference_pose(sk, clip_set, a.reference_clip)
     pose = gr2.pose_at(sk, clip_set[a.clip], float(t))
-    parts, worst = [], 1.0
+    parts, worst = [], -np.inf
     for m in meshes:
         if m.joints is None:
             continue
         P, _n, _t = gr2.skin(m, sk, pose)
         reference, _n, _t = gr2.skin(m, sk, ref_pose)
-        worst = max(worst, float(tri_stretch(reference, P, m.tris).max()))
-        parts.append((reference, P, m.tris))
+        body = s5_stretch.body_vertices(m, a.part_bone)
+        ratios = tri_stretch(reference, P, m.tris, body)
+        worst = max(worst, float(ratios.max(initial=-np.inf)))
+        parts.append((reference, P, m.tris, body))
+    if not np.isfinite(worst):
+        raise SystemExit(s5_stretch.NO_USABLE_EDGES)
     dirs = [int(x) for x in a.facings.split(",")]
     views = [heat_view(parts, d) for d in dirs]
     o = grid([views], ["%s\nt %.3f\nmax %.2f" % (a.clip, t, worst)], ["facing %d" % d for d in dirs], left=110)

@@ -174,6 +174,8 @@ class Stages(unittest.TestCase):
 
 class Stretch(unittest.TestCase):
     def test_stretch_uses_the_skinned_reference_in_report_and_heatmap(self):
+        from dataclasses import replace
+
         from assetkit.monster3d import s5_stretch
         from assetkit.view import gr2
         from assetkit.view.curves import Curve
@@ -221,6 +223,35 @@ class Stretch(unittest.TestCase):
                                  "unused-overlay", "--clip", name, *reference])
                     with Image.open(Path(work) / "review" / "1" / f"stretch_{name}.png") as image:
                         self.assertTrue(np.all(np.asarray(image.convert("RGB")) == colour, axis=-1).any())
+
+            # Every edge of this face has zero length in the chosen reference, even though the clip opens it.
+            collapsed = replace(mesh, tris=np.array([[0, 1, 1]]))
+            clips["collapsed"] = clip_at("collapsed", 0.99)
+            for time_option in ([], ["--time", "1"]):
+                with self.subTest(time_option=time_option), mock.patch.object(
+                    s5_stretch, "load", return_value=([collapsed], sk, clips)
+                ), self.assertRaisesRegex(SystemExit, "no usable stretch edges"):
+                    review.main(["stretch", "--work", work, "unused-overlay", "--clip", "smear",
+                                 "--reference-clip", "collapsed", *time_option])
+
+    def test_collapsed_edge_is_excluded_from_ratio_and_excess_when_it_reopens(self):
+        from assetkit.monster3d import s5_stretch
+
+        reference = np.array([[0, 0, 0], [0, 0, 0], [100, 0, 0]], float)
+        posed = reference.copy()
+        posed[1, 1] = 1
+        tris = np.array([[0, 1, 2]])
+        ratios, excess = s5_stretch.edge_stretch(reference, posed, tris)
+        self.assertEqual(len(ratios), 2)
+        self.assertEqual(float(excess.sum()), 0.0)
+        self.assertEqual(review.tri_stretch(reference, posed, tris)[0], ratios.max())
+
+    def test_reference_clip_requires_a_value(self):
+        from assetkit.monster3d import s5_stretch
+
+        with mock.patch.object(sys, "argv", ["s5_stretch", "overlay", "--reference-clip"]):
+            with self.assertRaisesRegex(SystemExit, "--reference-clip requires a value"):
+                s5_stretch.main()
 
     def test_triangle_ratio_and_heat(self):
         bind = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], float)
