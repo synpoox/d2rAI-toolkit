@@ -697,8 +697,12 @@ is reported as such (advice), never as a review.
 - `split_secondary` returns an island to the side around it: a patch only the other side borders, with no vertex wholly
   on its own side (13 of Lucion's knee vertices just over half on a tail flew off the shin as grey slivers).
 - A body lying in death carries a chain's rest curve up into arches. A role's `"drape"` ({clip: factor or [start,
-  end]}, in `clip_templates.json` or monster.json `secondary.roles`) turns each bone toward the ground; tails drape in
-  death and dead by default.
+  end]}, in `clip_templates.json` or monster.json `secondary.roles`) drops each bone to the floor (the rig's feet at
+  rest) and lays it along it; tails drape in death and dead by default.
+- A chain donor's clip can sweep a chain where it reads wrong on this body (Venom Lord's run carries the wings far
+  behind him; on Lucion's dash, from the game camera, they hung above the shoulders as if cut off). `"native":
+  {"chain_pose": {clip: f}}` keeps f of the donor's mean pose, the rest turned back to the master's rest; the beat
+  about it stays (scale it with `"calm"`).
 - Idle and death calm the wings and tails (`clips.CALM`, `"calm"` per clip in monster.json: [donor motion, springs]):
   an idle keeps the donor's wing posture at 0.3 of its beat, death ramps the springs to still, dead holds still.
 - A donor's model skeleton holds only the bones its own mesh uses (Diablo's torso has no spirit wings). `author hd`
