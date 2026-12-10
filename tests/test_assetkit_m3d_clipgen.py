@@ -226,6 +226,30 @@ class HdClips(unittest.TestCase):
             clips.hd_modes({"hd_clips": {"dash": {"from": "run"}}})
 
 
+class ChainDonorClips(unittest.TestCase):
+    def test_override_applies_to_one_action_and_one_selector(self):
+        monster = {"native": {"chains": {"wing": "donor", "tail_L": "donor"},
+                              "chain_clips": {"wing": {"dash": "attack1"}, "tail_L": {"dash": "neutral"}}}}
+        available = {"run", "walk", "attack1", "neutral"}
+        self.assertEqual(clips.chain_donor_for_role(monster, "wing", "dash", available), "attack1")
+        self.assertEqual(clips.chain_donor_for_role(monster, "tail_L", "dash", available), "neutral")
+        self.assertEqual(clips.chain_donor_for_role(monster, "wing", "walk", available), "walk")
+        self.assertEqual(clips.chain_donor_for_role({}, "wing", "dash", available), "run")
+
+    def test_override_can_inherit_from_an_alias_source(self):
+        monster = {"aliases": {"charge": "dash", "rush": "dash"},
+                   "native": {"chains": {"wing": "donor"},
+                              "chain_clips": {"wing": {"dash": "attack1", "rush": "neutral"}}}}
+        available = {"run", "attack1", "neutral"}
+        self.assertEqual(clips.chain_donor_for_role(monster, "wing", "charge", available), "attack1")
+        self.assertEqual(clips.chain_donor_for_role(monster, "wing", "rush", available), "neutral")
+
+    def test_missing_override_names_the_selector_action_and_donor(self):
+        monster = {"native": {"chains": {"wing": "donor"}, "chain_clips": {"wing": {"dash": "attack1"}}}}
+        with self.assertRaisesRegex(ValueError, "wing clip dash requests 'attack1', which donor donor lacks"):
+            clips.chain_donor_for_role(monster, "wing", "dash", {"neutral", "run"})
+
+
 class Calm(unittest.TestCase):
     def test_idle_calms_death_settles_dead_holds(self):
         m = {"aliases": {"fidget": "neutral"}}
