@@ -148,6 +148,28 @@ class Runs(unittest.TestCase):
         self.assertIn("STOP image3d: RuntimeError: triposg failed", err.getvalue())
 
 
+    def test_clip_failure_keeps_subprocess_diagnostic(self):
+        run.PHASES[:] = self.saved
+        (self.w / "texture").mkdir()
+        (self.w / "texture/master.blend").touch()
+        (self.w / "clips").mkdir()
+        (self.w / "clips/donor_src.npz").touch()
+        (self.w / "monster.json").write_text(json.dumps({"donor": "donor", "native": {
+            "chains": {"wing": "donor"}, "chain_clips": {"wing": {"dash": "missing"}}}}))
+        progress = "clip progress\n" * 200
+        diagnostic = "native.chain_clips: wing clip dash requests 'missing', which donor donor lacks"
+
+        for stdout, stderr, expected in ((progress, diagnostic, diagnostic), (progress + "tool failed", "", "tool failed")):
+            with self.subTest(expected=expected):
+                result = mock.Mock(returncode=1, stdout=stdout, stderr=stderr)
+                log = io.StringIO()
+                with mock.patch.object(phases.subprocess, "run", return_value=result), \
+                        contextlib.redirect_stderr(log), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(run.run(self.w, only="clips"), 1)
+                self.assertIn("STOP clips: RuntimeError:", log.getvalue())
+                self.assertIn(expected, log.getvalue())
+
+
 class Gates(unittest.TestCase):
     def test_rig_and_texture_gates_read_the_tool_reports(self):
         with tempfile.TemporaryDirectory() as t:
