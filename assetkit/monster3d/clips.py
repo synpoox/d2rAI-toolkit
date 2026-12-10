@@ -418,10 +418,28 @@ def native_plan(monster):
             f = min(int(k) for k in m["events"])
             anchor = (float(m["from_event"]), f / int(m["frames"]))
         p = {"from": m["from"], "span": span, "anchor": anchor, "donor": m.get("donor", monster.get("donor"))}
+        if "hd_length" not in m:        # a one-shot the classic timing sets: never fast-forward the native motion
+            p["fit"] = (mode_length(m), float(m.get("max_rate", monster.get("native", {}).get("max_rate", MAX_RATE))))
         if plan.get(m["clip"], p) != p:
             raise ValueError("modes playing clip %s disagree on its native source" % m["clip"])
         plan[m["clip"]] = p
     return plan
+
+
+MAX_RATE = 1.25     # vanilla's own: diablo's 0.77 s attack1 clip on its 0.64 s A1 mode
+
+
+def fit_span(span, anchor, native_len, length, max_rate=MAX_RATE):
+    """The span narrowed around the contact so no part of a native clip of native_len seconds plays faster than
+    max_rate in `length` seconds: before the contact (or the span's middle without an anchor) the clip shows at most
+    max_rate x its time of the native lead-in, after it the same of the follow-through; the slow wind-up start and the
+    settle are what is dropped. A span that already fits is kept."""
+    a, b = span
+    if native_len <= 0 or length <= 0:
+        return [a, b]
+    c, e = (anchor if anchor and a < anchor[0] < b and 0 < anchor[1] < 1 else ((a + b) / 2, 0.5))
+    r = max_rate * length / native_len          # native fraction allowed per clip fraction
+    return [max(a, c - r * e), min(b, c + r * (1 - e))]
 
 
 def warp(u, span, anchor=None):
@@ -482,9 +500,23 @@ def whip_share(depth):
     return {b: (d + 1) / total for b, d in depth.items()}
 
 
+def chain_donor_clip(clip, have):
+    """The donor clip that drives a chain role (native.chains) in `clip`: the same name, else by kind (fidget and idle
+    -> neutral, block -> gethit, attack/run attack -> attack1, cast/skill -> skill1, else attack1), else neutral."""
+    if clip in have:
+        return clip
+    c = clip.lower()
+    want = (["neutral"] if c.startswith(("fidget", "neutral")) else ["gethit"] if c in ("block", "knockback")
+            else ["dead", "death"] if c == "dead" else ["skill1", "attack1"] if c.startswith(("skill", "cast"))
+            else ["attack1", "skill1"] if "attack" in c else [])
+    return next((w for w in want + ["neutral"] if w in have), sorted(have)[0])
+
+
 def native_donors(monster):
-    """The donors whose native clips the modes use: the monster's own donor (name-matched) and others (by chains)."""
+    """The donors whose native clips the modes use: the monster's own donor (name-matched) and others (by chains),
+    and the donors that drive whole chain roles (native.chains, such as {"wing": "megademon1"})."""
     ds = {m.get("donor", monster.get("donor")) for m in monster.get("modes", {}).values() if "from" in m}
+    ds |= set(monster.get("native", {}).get("chains", {}).values())
     if None in ds:
         raise ValueError("a mode plays a native clip (\"from\") but neither it nor the monster names a \"donor\"")
     return sorted(ds)

@@ -229,6 +229,16 @@ class NativeTiming(unittest.TestCase):
         with self.assertRaises(ValueError):
             clips.native_plan({"modes": {"X": dict(self.MON["modes"]["DT"], span=[0.8, 0.2])}})
 
+    def test_fit_span_caps_the_rate_around_the_contact(self):
+        # diablo's 0.77 s attack1, contact at 0.5625, on a 0.4 s mode with its event at 0.4
+        a, b = clips.fit_span([0.0, 1.0], (0.5625, 0.4), 0.77, 0.4, 1.25)
+        self.assertAlmostEqual((0.5625 - a) * 0.77 / (0.4 * 0.4), 1.25)            # lead-in at the cap
+        self.assertAlmostEqual((b - 0.5625) * 0.77 / (0.6 * 0.4), 1.25)            # follow-through too
+        self.assertEqual(clips.fit_span([0.0, 1.0], (0.5, 0.5), 0.5, 0.64), [0.0, 1.0])   # slow enough: kept
+        p = clips.native_plan(self.MON)
+        self.assertAlmostEqual(p["attack1"]["fit"][0], 0.4)
+        self.assertNotIn("fit", p["neutral"])                                        # hd_length: the author's choice
+
     def test_warp_lands_the_contact_on_the_event(self):
         span, anchor = (0.0, 1.0), (0.6, 0.4)
         self.assertAlmostEqual(clips.warp(0.4, span, anchor), 0.6)

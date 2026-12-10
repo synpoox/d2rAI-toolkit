@@ -169,10 +169,28 @@ def cmd_clips(a):
         act.use_frame_range = True
         report["clips"][name] = {"kind": clips.clip_kind(T, name), "keys": [round(k[0], 4) for k in keys]}
         print("clip", name, report["clips"][name], flush=True)
+    role_donors = mc.get("native", {}).get("chains", {})
+    if role_donors:
+        missing = sorted(set(role_donors.values()) - set(srcs))
+        if missing:
+            raise SystemExit("clips: no --native source for chain donor %s" % ", ".join(missing))
+        if not plan:
+            bones, offs = d2r_bones(rig)
+        for role, donor in role_donors.items():
+            cb = {b for c in cls["chains"] if role in (c["role"], "%s_%s" % (c["role"], c["side"])) for b in c["bones"]
+                  if b in rig.data.bones}
+            if not cb:
+                raise SystemExit("clips: native.chains names role %s, which the rig has no chain of" % role)
+            for name in names:
+                loop = bool(T["clips"][clips.clip_kind(T, name) or "neutral"].get("loop"))
+                d = key_chain_donor(rig, bones, offs, srcs[donor], bpy.data.actions[name], cb, clips.clip_length(mc, name), loop)
+                print("chains", role, name, "<-", donor, d, flush=True)
+        report["native_chains"] = role_donors
     for n in report["moved_events"]:
         print("EVENT MOVED clip %(clip)s: frame %(frame)d of %(frames)d is t=%(wanted)s, key placed at %(key)s" % n, flush=True)
     if mc.get("secondary", {}).get("chains"):
-        chains = secondary_chains(rig, cls, mc["secondary"], T)
+        chains = secondary_chains(rig, cls, mc["secondary"], T,
+                                  set(mc.get("rig_ignore", ())) | set(mc.get("native", {}).get("skip", ())))
         mods = [(md, md.show_viewport) for o in bpy.data.objects if o.type == "MESH" for md in o.modifiers]
         for md, _ in mods:                       # the springs read bones only: no mesh evaluation per step
             md.show_viewport = False
@@ -423,9 +441,15 @@ def key_native(rig, bones, offs, src, name, plan, skip, posture):
     keeps the monster's own carriage)."""
     fr, chans = retarget(rig, bones, offs, src, plan["from"], skip)
     fr = np.array(fr, float)
-    n = max(31, int(round((plan["span"][1] - plan["span"][0]) * (len(fr) - 1) * 2)) + 1)
+    span = plan["span"]
+    if plan.get("fit"):
+        span = clips.fit_span(span, plan["anchor"], (fr[-1] - fr[0]) / 25.0, *plan["fit"])
+        if span != plan["span"]:
+            print("clips: %s plays %s [%.3f, %.3f] of the native clip (no faster than %.2fx)"
+                  % (name, plan["from"], span[0], span[1], plan["fit"][1]))
+    n = max(31, int(round((span[1] - span[0]) * (len(fr) - 1) * 2)) + 1)
     us = [j / (n - 1) for j in range(n)]
-    sf = [fr[0] + clips.warp(u, plan["span"], plan["anchor"]) * (fr[-1] - fr[0]) for u in us]
+    sf = [fr[0] + clips.warp(u, span, plan["anchor"]) * (fr[-1] - fr[0]) for u in us]
     out = {}
     for b, (qs, ls, ss) in chans.items():
         Q = [_lerp_frames(fr, qs, s, True) for s in sf]
@@ -445,6 +469,34 @@ def key_native(rig, bones, offs, src, name, plan, skip, posture):
     return act
 
 
+def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop):
+    """Re-key `chain_bones` of action `act` from the donor clip clips.chain_donor_clip picks, retargeted: a loop plays
+    whole donor cycles (the seam meets), a one-shot the donor clip no faster than clips.MAX_RATE around its middle
+    (clips.fit_span). The rest of the action is kept. Returns the donor clip's name."""
+    names, _par, _bind, src_clips = src
+    dclip = clips.chain_donor_clip(act.name, set(src_clips))
+    fr, chans = retarget(rig, bones, offs, src, dclip, {b.name for b in bones} - set(chain_bones))
+    fr = np.array(fr, float)
+    dur = (fr[-1] - fr[0]) / 25.0
+    n = max(31, int(round(length * 25 * 2)) + 1)
+    us = [j / (n - 1) for j in range(n)]
+    if loop:
+        cyc = max(1, round(length / dur)) if dur > 0 else 1
+        sf = [fr[0] + ((u * cyc) % 1.0 if u < 1 else 1.0) * (fr[-1] - fr[0]) for u in us]
+    else:
+        span = clips.fit_span([0.0, 1.0], None, dur, length)
+        sf = [fr[0] + clips.warp(u, span) * (fr[-1] - fr[0]) for u in us]
+    out = {b: (reapply.hemisphere([_lerp_frames(fr, qs, x, True) for x in sf]), [_lerp_frames(fr, ls, x) for x in sf],
+               [_lerp_frames(fr, ss, x) for x in sf]) for b, (qs, ls, ss) in chans.items()}
+    paths = {rig.pose.bones[b].path_from_id(p) for b in out for p in ("rotation_quaternion", "location", "scale")}
+    for fc in [f for f in act.fcurves if f.data_path in paths]:
+        act.fcurves.remove(fc)
+    f0, f1 = act.frame_range
+    use_action(rig, act)
+    key_channels(act, rig, [f0 + u * (f1 - f0) for u in us], out)
+    return dclip
+
+
 def _chain_order(rig, bones):
     inside = set(bones)
     depth = {b: len(rig.data.bones[b].parent_recursive) for b in bones}
@@ -459,7 +511,8 @@ def key_secondary(rig, act, chains, length, loop, cfg):
     swing soft-clamped (clips.soft_clamp); amp and limit are the chain's tip totals, split down its depth growing
     toward the tip (clips.whip_share: the root stays with the body, the tip whips); its target sways by clips.wave_deg about body axes carried by the chain's
     parent. Loops simulate two cycles first and key the third, so the seam meets; one-shots settle on the first pose
-    first. Keys every 1/25 s over the action's frame range; the chains' own keys (native ones too) are replaced."""
+    first. Keys every 1/25 s over the action's frame range: the chains' own keys (native wing beats) are the base the
+    springs and waves ride on, written back with them."""
     sc = bpy.context.scene
     f0, f1 = act.frame_range
     hz, key_hz = 60.0, 25.0
@@ -490,10 +543,12 @@ def key_secondary(rig, act, chains, length, loop, cfg):
             for k, b in enumerate(ch["order"]):
                 pbone = rig.data.bones[b].parent
                 Pp = F[pbone.name] if pbone.name in F else rig.pose.bones[pbone.name].matrix
-                base = base0 = Pp @ rest[pbone.name].inverted() @ rest[b]
+                base0 = Pp @ rest[pbone.name].inverted() @ rest[b]
+                basis = rig.pose.bones[b].matrix_basis.copy()   # the clip's own keys (native wing beats): springs ride them
+                base = base0 @ basis
                 if b in ch["roots"] and ch.get("follow"):     # a root grown out of a limb rides on it, part of the way
                     fb, fw = ch["follow"]
-                    on = rig.pose.bones[fb].matrix @ rest[fb].inverted() @ rest[b]
+                    on = rig.pose.bones[fb].matrix @ rest[fb].inverted() @ rest[b] @ basis
                     q = base.to_quaternion().slerp(on.to_quaternion(), fw)
                     base = Matrix.Translation(base.translation.lerp(on.translation, fw)) @ q.to_matrix().to_4x4()
                 body = (Pp @ rest[pbone.name].inverted()).to_quaternion()
@@ -540,11 +595,13 @@ def key_secondary(rig, act, chains, length, loop, cfg):
                 put_keys(act, pb, "location", frames, [list(m.translation) for m in ms])
 
 
-def secondary_chains(rig, cls, spec, T):
+def secondary_chains(rig, cls, spec, T, ignore=()):
     """The chains named in the monster's "secondary": {"chains": ["wing_L", "tail_R", ...]} (role_side), each with its
     role's settings from clip_templates.json "secondary" (overridden per role by spec["roles"]). "follow":
     {"tail_L": {"bone": <limb bone>, "weight": w}} carries a chain's root w of the way as if fixed to a limb it grows out of (side
     tails rooted on the thighs), so the skin between them does not stretch into a sheet when the limb swings."""
+    from assetkit.monster3d import rigfit
+    ignore = {w.lower() for w in ignore}
     roles = dict(T.get("secondary", {}).get("roles", {}))
     for r, v in spec.get("roles", {}).items():
         roles[r] = {**roles.get(r, {}), **v}
@@ -561,6 +618,15 @@ def secondary_chains(rig, cls, spec, T):
         tip = max(bones, key=lambda b: (rig.matrix_world @ rig.data.bones[b].tail_local).length)
         mirror = 1 if (rig.data.bones[tip].tail_local.x >= 0) else -1
         fol = spec.get("follow", {}).get(key)
+        if fol is None and ignore:      # a root hung on a skipped bone (diablo's spirit spine) stays up when the body falls
+            par = rig.data.bones[roots[0]].parent
+            if par is not None and set(rigfit.words(par.name)) & ignore:
+                body = [x for cc in cls["chains"] if cc["role"] in ("axial", "leg") for x in cc["bones"]
+                        if x in rig.data.bones and not set(rigfit.words(x)) & ignore]
+                if body:
+                    h = rig.data.bones[roots[0]].head_local
+                    fol = {"bone": min(body, key=lambda x: (rig.data.bones[x].head_local - h).length), "weight": 1.0}
+                    print("secondary: %s follows %s (its root's parent %s is skipped)" % (key, fol["bone"], par.name))
         if fol and fol["bone"] not in rig.data.bones:
             raise SystemExit("secondary: %s follows %s, which the rig lacks" % (key, fol["bone"]))
         out.append({"name": key, "bones": bones, "order": order, "roots": set(roots), "depth": depth, "cfg": roles[c["role"]],

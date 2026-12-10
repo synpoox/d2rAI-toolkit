@@ -224,6 +224,10 @@ def split_sets(me, mat, n, folder, name):
     if first != len(mat) or np.any(np.diff(mat) < 0):
         raise SystemExit("hd: the triangles are not sorted by texture set")
     topo["Groups"], me["MaterialBindings"] = groups, binds
+    from assetkit.view.gr2 import is_material_set
+    if len(groups) > 1 and is_material_set(me.get("Name", "")):
+        # the game draws only the first group of a materialset_ mesh (alternative sets): ours are parts of the body
+        me["Name"] = me["Name"][len("materialset"):].lstrip("_") or "body"
 
 
 def write_set(folder_dir, stem, exp, maps, size, specular, usages, report):

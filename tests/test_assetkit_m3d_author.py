@@ -161,6 +161,19 @@ class AuthorTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             author.split_sets(me, np.array([1, 0, 0, 1, 2]), 3, "hd/x", "boss")
 
+    def test_split_sets_drops_the_material_set_name(self):
+        # the game draws one group of a materialset_ mesh (alternative sets): split parts must not keep the name (#570)
+        O = lambda **f: dm.Obj(None, f)  # noqa: E731
+        mk = lambda: O(Name="materialset_Diablo_Body_burnedShape",  # noqa: E731
+                       PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=3)]),
+                       MaterialBindings=[O(Material=O(Name="body", Maps=[]))])
+        me = mk()
+        author.split_sets(me, np.array([0, 0, 1]), 2, "hd/x", "boss")
+        self.assertEqual(me["Name"], "Diablo_Body_burnedShape")
+        me = mk()
+        author.split_sets(me, np.array([0, 0, 0]), 2, "hd/x", "boss")      # one group drawn: the name may stay
+        self.assertEqual(me["Name"], "materialset_Diablo_Body_burnedShape")
+
     def test_split_sets_skips_empty_groups(self):
         O = lambda **f: dm.Obj(None, f)  # noqa: E731
         me = O(PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=3)]),
