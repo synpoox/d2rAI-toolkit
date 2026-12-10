@@ -15,7 +15,7 @@ root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.
   rest; the steps below are theirs.
 
 1. Concept: `gen image` through the configured adapter (Codex default; record a switch in provenance), never your own image tool; the hold, one key pose per attack, game-size
-   readability ([the concept set](../../../docs/monster-authoring.md#the-concept-set)). `gen doctor` lists the usable generators.
+   readability and per-mode motion intent ([the concept set](../../../docs/monster-authoring.md#the-concept-set)). `gen doctor` lists the usable generators.
 2. The owner approves it (`author approve`): the only owner stop.
 3. Mesh: the image-to-3D generator, one run for the body and one per close-up (head, weapon). Generate the weapon.
    TRELLIS.2 is the default (free mods only), TripoSG the fallback.
@@ -24,8 +24,9 @@ root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.
 - End a session by writing [`HANDOFF.md`](../../../templates/monster-handoff.md).
 - Gates are tools: judge the output by eye, fix by hand, overrule a wrong gate with the reason in provenance. No
   seed rerolls.
-- `review clips` after every animation change: read every note it prints and the frames your fix targets; a fresh
-  reviewer reads every frame before anyone sees a GIF or a game check starts. No gates ([why](../../../docs/monster-authoring.md#read-the-review-before-anyone-else-does)).
+- [Direct each mode](../../../docs/monster-authoring.md#direct-each-mode) from the approved brief. Hand-tune native
+  motion around gameplay timing. [Diagnose before rebuilding](../../../docs/monster-authoring.md#diagnose-before-rebuilding).
+- Run `review clips` after each change. Send the grids for independent review before any owner preview or game check.
 - The generator's PBR, baked, is the default look. Hand-fit every rig; body parts and asymmetry come from the brief.
 - Never ship another mod's files: Legacy sprites are rendered from the HD model.
 - Done: one in-game check (d2r-in-game-testing), every mode in HD and Legacy, game closed, provenance, mod PR

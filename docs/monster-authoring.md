@@ -400,8 +400,11 @@ holds: greatsword, both hands on the grip, right hand above, thumbs toward the t
 rest: blade hanging down and back, tip near the ground
 WL: slow heel-to-toe, the blade swaying with the hips
 A1: windup over the right shoulder, whole-body overhead chop landing on the hit frame, follow-through
-A2: diagonal cleave from the left shoulder down to the right
-donor clips: skeleton1 (1hs)
+A2: weight loads on the left before a diagonal cleave, lead foot planted through contact, then recover to the rest hold
+NU: breathing lifts the chest a little, blade hangs steady, loose cloth settles
+DT: knees take the weight first, blade strikes the floor, cloth settles after the body stops
+DD: hold the final fallen silhouette
+donor clips: skeleton1 (1hs), preview each source on the master
 ```
 
 Prompt patterns, modelled on the close-up prompts that worked on Leoric (`gen image` with the approved front view as
@@ -635,9 +638,9 @@ Someone other than the author looks at the model before the owner or the game do
 after every round of clip changes, and before the in-game check. Start a fresh agent (no part of this conversation) with
 [monster-look-reviewer.md](../templates/monster-look-reviewer.md) and give it only:
 
-- the approved concept sheets (`concept/`),
-- the look sheet (`review/<n>/look.png`: the model at x1 and x4 next to the native unit); after a clip change and
-  before the game check, the clip grids and GIFs (`review clips`) and the qa round's sheets,
+- the approved concept sheets (`concept/`) and the approved hold and motion lines from `brief.md`,
+- the look sheet (`review/<n>/look.png`, the model at x1 and x4 next to the native unit),
+- after a clip change and before the game check, the clip grids and GIFs (`review clips`) and the qa round's sheets,
 - its form: `review/<n>/look.json`, which `review look` writes next to `look.png`. It holds the rubric items a still
   can answer (head and face, colour and materials, seams, speckle, floating pieces), each scored 1 (bad) to 5 (matches
   the concept), and `notes`. With clip grids and GIFs, it also writes a line on clip readability in `notes` (or in
@@ -645,7 +648,9 @@ after every round of clip changes, and before the in-game check. Start a fresh a
 
 Brief: "You review a game monster against its approved concept. You did not make it. Look at every sheet at full size.
 Score each item in look.json 1 to 5 and write one note per item on what differs from the concept or the native
-monster (blur, scale, colour, silhouette, missing parts). Change no file but look.json."
+monster (blur, scale, colour, silhouette, missing parts). For animation, report motion quality and defects by clip,
+facing and frame or time, and state which frames, facings and render paths you did not inspect. Write only the
+review form or notes."
 
 The review advises: no tool reads `look.json` as a gate, and a low score retries nothing. The artist reads it,
 decides what to fix, writes the decision and the reason into the provenance, and goes on. The qa round's own form
@@ -653,6 +658,26 @@ decides what to fix, writes the decision and the reason into the provenance, and
 is reported as such (advice), never as a review.
 
 ### Animation
+
+#### Direct each mode
+
+Turn the approved motion lines into a choice of source and a few poses to look for in every mode. Pick a native
+clip for its movement and the monster's silhouette at game size. Watch the source on its own, then on the hand-fit
+master. Choose a separate chain source when it serves the same intent better. The author keys, poses and tunes the
+result in Blender by eye.
+
+| Mode | What to look for |
+| --- | --- |
+| Walk, run, dash | Read the transfer of weight between supports. Keep the loaded foot planted through stance and check the loop seam and silhouette from the game camera. |
+| Attack, cast, hit reaction | Make anticipation load the body, contact read in one clear pose and recovery return to the hold. Check grip and foot placement through the hit or cast. |
+| Idle, death, dead | Give idle the brief's breathing and restraint. Carry the body's weight into the fall, let the parts settle, and hold the final dead pose. |
+| Secondary chains | Give wings, tails and cloth a reason to move. Use their lag and settle to support the body's weight while keeping attachment and silhouette readable. |
+
+Keep the mode's frame count, speed and event frames and the intended HD duration. Place the native contact on the
+gameplay event with `from_event` and shape anticipation and recovery within the available time. Carry those choices
+and the source names through the phase handoff so integration can check the same motion in HD and Legacy.
+
+#### Fit and tune the source
 
 - Native clips are the foundation; parametric templates are a fallback for a mode no native clip fits. Template-only
   clips read as stiff legacy motion (the Leoric and Lucion pilots both shipped them first, and the clips phase now
@@ -773,9 +798,48 @@ is reported as such (advice), never as a review.
   Venom Lord's run, looping while he charges). Review renders them as `hd:<clip>`.
 - Compare secondary chains with a native monster that has them (wing-tip travel per clip, same skeleton): Lucion's
   wings first moved a few degrees while Venom Lord's beat.
-- Read the GIFs: break each one into its frames (the grid is that), look at every frame, and judge quality, not only
-  defects. Ask of every clip: does the weight shift, do the feet stay planted, is there a wind-up and recovery, do the
-  wings and tails lag and settle on their own. A clip with no defect can still be stiff.
+
+#### Diagnose before rebuilding
+
+1. Save the baseline and name the mode, facing and frame or time where the intent fails. Check the review log
+   for a missing binding or a rest-pose preview before interpreting the pose.
+2. Preview the native clip on its own donor and the same beat on the retargeted master at the same facing. For a
+   separate chain source, focus on that chain. If the native beat already reads wrong, try a different source. If the
+   source reads well, inspect the master's affected chain in pose, its attachment and the deformed mesh's weights.
+   Use `review stretch` at the suspect time to locate deformation. Check what the skin does as the joint turns.
+3. Make one targeted edit to the source choice, retargeted pose, keys or weights. Keep timing and unaffected tracks fixed
+   for the comparison. Re-export and re-render only the affected clips. Give the new grids to the independent
+   reviewer. After two targeted attempts on the same defect, carry what remains, both attempts and the supporting
+   frames into provenance and the phase handoff.
+
+#### Worked example of a dash with floating wings
+
+Lucion R18's dash should carry its half-spread wings with the body. In the facing 0 baseline grid, the
+screen-left wing reads detached around frames 4–5. The body and wing source both use Venom Lord
+(`megademon1`) `run`. In scratch copies of the cached work, hold the body source, meshes, weights,
+secondary settings and dash duration (0.67 s) fixed. For the two wing-only comparisons, set
+`native.chain_clips.wing.dash` to `attack1` and `neutral` in the respective `monster.json`. A normal scratch
+run can regenerate each with `author run <work> --only clips` and then `--only export`. The comparison below
+used the exported `skill5` slot from `stage/author.json` with only its 32 wing tracks replaced.
+
+Open the native donor's poses and the retargeted grids at the same facing. Run the first command for
+`run`, `attack1` and `neutral` at representative source times (0, 0.3 and 0.6 s below). For each complete
+scratch overlay, run the remaining commands. `review clips` accepts the source action name `dash`, while
+`review stretch` takes the exported clip name `skill5`. Grid frame 5 is at `5 × 0.67 / 9` seconds.
+
+```text
+python -m assetkit.view render hd/character/enemy/megademon1.json --root <game data> --clip run --time 0.3 --dir64 0 --rig game --scale 1 --size 440x440 --out <scratch>
+python -m assetkit.monster3d review clips --work <scratch> --monster <scratch>/monster.json --root <overlay> --root <game data> --unit hd/character/enemy/lucion.json --clips dash --facings 0 --scale 1 --size 440 --round 1
+python -m assetkit.monster3d review stretch <overlay> --work <scratch> --folder hd/character/enemy/lucion --clip skill5 --reference-clip neutral --time 0.372222 --facings 0 --round 1
+```
+
+The sampled native poses show `run` sweeping the wings behind the body, `attack1` lifting them through a wider
+range, and `neutral` holding them open. On Lucion at facing 0, `attack1` lowers the screen-right wing early.
+The screen-left wing still reads detached in frames 3–5. `neutral` improves the attachment silhouette early and late, with a gap still visible in
+frames 4–6. The stretch maps at frame 5 show changing deformation on the wings while all three share the
+same whole-mesh maximum (16.15× against neutral). The images point to the wing root pose and nearby
+skin weights for inspection. The maximum alone cannot tell whether an attachment reads well. Record the
+remaining gap and both attempts in the phase handoff. This comparison covers one facing offline.
 
 #### Read the review before anyone else does
 

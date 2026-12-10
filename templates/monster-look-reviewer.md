@@ -8,7 +8,7 @@ file but your own form and notes.
 
 ## Look at
 
-- Concept: `<work>/concept/`
+- Approved concept and its hold and motion lines: `<work>/concept/` and <excerpt from `<work>/brief.md`>
 - <look sheet: `<work>/review/<n>/look.png` (the model at x1 and x4 next to the native unit)>
 - <clips: `<work>/review/<n>/<clip>_grid.png` (a row per facing, every frame) and `<clip>.gif` (game speed), for these
   clips: <list>>
@@ -20,10 +20,12 @@ file but your own form and notes.
   on what differs from the concept or the native monster (blur, scale, colour, silhouette, missing parts).
 - First look sheet: do tails, wings and limbs stand apart from the body and each other at every facing? Name any fused or
   webbed part: it should be fixed before rigging.
-- Clips: read every frame of every facing in each grid; a GIF's frames are the ones in its grid, so do not judge a GIF
-  by its first frame. For each clip and facing note: rest or A-pose frames, missing limbs, rigid or torn wings and tails,
-  stretched sheets, floating pieces, grip, planted feet, wind-up and recovery, loop seam, stiffness. Add a line on clip
-  readability. Write these in `look.json` `notes`, or in `review/<n>/review.md` when the folder has no `look.json`.
-- Name what you did not look at.
+- Clips: read every frame of every supplied facing in the grids. Use the GIFs to judge pacing. Compare the performance
+  with the approved motion: weight transfer and foot plants, anticipation/contact/recovery, silhouette, loop seam,
+  and how wings, tails or cloth lag and settle. Check grip, rest pose, missing parts, stretch and floating pieces.
+  Give a readability judgment even for a clean clip. Name the clip, facing and frame or time of each issue in
+  `look.json` `notes` or `review/<n>/review.md`.
+- State the clips, facings and frame ranges reviewed and any gaps. Distinguish offline evidence from modes or render
+  paths the supplied sheets do not cover, including HD or Legacy in game.
 
 Your review advises. It passes and fails nothing.

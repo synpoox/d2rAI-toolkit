@@ -9,7 +9,8 @@ What is finished and what the owner approved (concept approval is the only owner
 - **Concept:** approved on <date> (`concept.approved`); sheets in `concept/`.
 - **Mesh:** <generator, parts kept separate (head, weapon), cleanup done>.
 - **Texture and material:** <baked from the generator / projected; calibrated against <native monster>>.
-- **Rig and clips:** <rest pose, clips done and checked (`review clips`), grip and thumb check>.
+- **Rig and clips:** <rest pose, per-mode intent and chosen donor/clip by body or chain, clips done and checked, grip
+  and thumb check, frame count/speed/event and HD timing, latest source and retargeted grids>.
 - **Game check:** <modes captured in HD and Legacy (`<work>/game/check.json`), or not run yet>.
 
 | What | Where |
@@ -39,8 +40,8 @@ target, slots allowed for game runs, what not to run again). Quote them, do not 
 
 ## Known issues
 
-Numbered, each with where it shows and the fix in mind:
-1. <issue>: <where it shows>. <the fix>.
+For each open issue, name the clip, facing, frame or time, and evidence path. Record which fix attempts were used,
+what each changed, and what remains to inspect.
 
 ## Next steps
 

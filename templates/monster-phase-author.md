@@ -29,9 +29,12 @@ and `docs/monster-fidelity-tools.md`. You start with no memory of earlier phases
 - **Stop for review** after the first `review look`, after every round of clip changes and before any game check: report
   the `review/<n>/` and wait for the notes. The orchestrator starts the reviewer; never start your own.
 - Judge by eye: read every image at full size, every frame of every clip. No gates, and no new pass/fail checks.
-- Two fix attempts per defect. After the second, record it open in `provenance.md` with what was tried, report it and go
-  on.
+- Two targeted fix attempts per defect. After the second, record the open symptom, evidence and both attempts in
+  `provenance.md` and `HANDOFF.md`, report it and go on.
 - Model + texture: before the first look, check that tails, wings and limbs stand apart ([Parts](../docs/monster-authoring.md#parts)).
+- Rig + clips: [direct each mode](../docs/monster-authoring.md#direct-each-mode) from the approved brief. Compare the
+  isolated native source and the retargeted clip, inspect the affected pose and weights, then hand-tune and re-render
+  the touched clips. Carry the sources, timing and remaining issues into the handoff.
 - A toolkit bug or a script a later monster would need: report it to the orchestrator for the toolkit lane and keep
   authoring (work round it in `<work>/src/`).
 - Answer every reviewer note in `provenance.md` before going on: what you changed, or why not.
