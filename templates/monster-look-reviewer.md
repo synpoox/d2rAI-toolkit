@@ -19,7 +19,7 @@ file but your own form and notes.
 - Look sheet: score each item in `review/<n>/look.json` 1 (bad) to 5 (matches the concept), and write one note per item
   on what differs from the concept or the native monster (blur, scale, colour, silhouette, missing parts).
 - First look sheet: do tails, wings and limbs stand apart from the body and each other at every facing? Name any fused or
-  webbed part: it must be fixed before rigging.
+  webbed part: it should be fixed before rigging.
 - Clips: read every frame of every facing in each grid; a GIF's frames are the ones in its grid, so do not judge a GIF
   by its first frame. For each clip and facing note: rest or A-pose frames, missing limbs, rigid or torn wings and tails,
   stretched sheets, floating pieces, grip, planted feet, wind-up and recovery, loop seam, stiffness. Add a line on clip
