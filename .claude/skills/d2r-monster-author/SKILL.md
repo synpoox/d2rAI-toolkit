@@ -24,8 +24,8 @@ root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.
 - End a session by writing [`HANDOFF.md`](../../../templates/monster-handoff.md).
 - Gates are tools: judge the output by eye, fix by hand, overrule a wrong gate with the reason in provenance. No
   seed rerolls.
-- [Direct each mode](../../../docs/monster-authoring.md#direct-each-mode) from the approved brief. Hand-tune native
-  motion around gameplay timing. [Diagnose before rebuilding](../../../docs/monster-authoring.md#diagnose-before-rebuilding).
+- Start with native D2R HD motion. Skip Legacy templates and stand-ins. Hand-tune [each mode](../../../docs/monster-authoring.md#direct-each-mode)
+  from the approved brief within gameplay timing.
 - Run `review clips` after each change. Send the grids for independent review before any owner preview or game check.
 - The generator's PBR, baked, is the default look. Hand-fit every rig; body parts and asymmetry come from the brief.
 - Never ship another mod's files: Legacy sprites are rendered from the HD model.

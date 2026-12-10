@@ -661,10 +661,11 @@ is reported as such (advice), never as a review.
 
 #### Direct each mode
 
-Turn the approved motion lines into a choice of source and a few poses to look for in every mode. Pick a native
-clip for its movement and the monster's silhouette at game size. Watch the source on its own, then on the hand-fit
-master. Choose a separate chain source when it serves the same intent better. The author keys, poses and tunes the
-result in Blender by eye.
+Use native D2R HD animation as the first-pass quality bar. Pick HD donor clips for weight, clean transitions and
+readable silhouettes at game size. Leave Legacy templates and animated stand-ins out of the first pass. If no HD
+donor fits a mode, key it by hand from the approved motion brief and use native HD clips as quality references.
+Watch each source on its own, then on the hand-fit master. Choose a separate HD chain source where it serves the
+same intent better. The author hand-tunes a performance for this monster in Blender using the owner's brief.
 
 Before building the full clip set, preview representative modes, such as locomotion and a signature action, on the
 hand-fit master at game size. Tune their poses and pacing by eye against the approved motion brief, keeping gameplay
@@ -679,13 +680,12 @@ timing fixed, then build the remaining modes.
 
 Keep the mode's frame count, speed and event frames and the intended HD duration. Place the native contact on the
 gameplay event with `from_event` and shape anticipation and recovery within the available time. Carry those choices
-and the source names through the phase handoff so integration can check the same motion in HD and Legacy.
+and the source names through the phase handoff. Render Legacy from that authored motion and check it alongside HD in game.
 
 #### Fit and tune the source
 
-- Native clips are the foundation; parametric templates are a fallback for a mode no native clip fits. Template-only
-  clips read as stiff legacy motion (the Leoric and Lucion pilots both shipped them first, and the clips phase now
-  warns). Give each mode a native source in the monster config:
+- Select native HD sources in the monster config. The Leoric and Lucion pilots first used template-only clips
+  that read as stiff Legacy motion. Use the first-pass direction above when choosing a source or keying a mode.
 
   ```
   "A1": {"clip": "attack1", "frames": 16, "speed": 256, "events": {"9": 1}, "from": "attack1", "from_event": 0.5625},
