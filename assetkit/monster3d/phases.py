@@ -173,9 +173,26 @@ def clips_inputs(w) -> list:
 def clips_run(w) -> list:
     (w.dir / "clips").mkdir(exist_ok=True)
     shutil.copyfile(w.dir / "texture" / "master.blend", w.dir / "master.blend")
+    m = _json(w.dir / "monster.json")
+    native = []
+    from assetkit.monster3d import clips as _clips
+    for d in _clips.native_donors(m):     # native clips are the foundation (clips.native_plan): own donor by name, others by chains
+        src = w.dir / "clips" / ("%s_src.npz" % d)
+        if d == m["donor"]:
+            if not src.is_file():
+                _sh([sys.executable, "-m", "assetkit.monster3d", "reapply", "donor", d, src])
+        else:                             # the master's own bind, so a re-fit rig is never mapped against a stale one
+            bind = w.dir / "clips" / "bind.npz"
+            _blender(w.dir / "master.blend", "clips_bl.py", "bind", bind)
+            _sh([sys.executable, "-m", "assetkit.monster3d", "reapply", "chains", d, src, "--onto", bind,
+                 "--classification", w.dir / "rig" / "classification.json"])
+        native += ["--native", "%s=%s" % (d, src)]
+    if not native:                        # the Leoric and Lucion pilots both shipped stiff template clips this way
+        print("clips: WARNING no mode plays a native clip (\"from\"): parametric templates only, which read as legacy"
+              " motion; see docs/monster-authoring.md, Animation")
     _blender(w.dir / "master.blend", "clips_bl.py", "clips", w.dir / "monster.json",
              w.dir / "rig" / "classification.json", "--report", w.dir / "clips" / "report.json",
-             "--landmarks", w.dir / "rig" / "landmarks.json")
+             "--landmarks", w.dir / "rig" / "landmarks.json", *native)
     return ["master.blend", "clips/report.json"]
 
 

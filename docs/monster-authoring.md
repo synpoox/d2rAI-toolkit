@@ -603,7 +603,42 @@ is reported as such (advice), never as a review.
 
 ### Animation
 
-- Use native donor clips of the same family as the foundation, retargeted onto the fitted skeleton, then polish by hand.
+- Native clips are the foundation; parametric templates are a fallback for a mode no native clip fits. Template-only
+  clips read as stiff legacy motion (the Leoric and Lucion pilots both shipped them first, and the clips phase now
+  warns). Give each mode a native source in the monster config:
+
+  ```
+  "A1": {"clip": "attack1", "frames": 16, "speed": 256, "events": {"9": 1}, "from": "attack1", "from_event": 0.5625},
+  "NU": {"clip": "neutral", ..., "from": "neutral", "hd_length": 2.58},
+  "DT": {"clip": "death", ..., "from": "death", "donor": "megademon1", "hd_length": 1.6},
+  "native": {"posture": {"axial": 0.5}}
+  ```
+
+  `from` names the donor's clip; `donor` another monster's (default the monster's donor). The own donor's clips map by
+  bone name (`reapply donor`); another skeleton's map by rig chains (`reapply chains`: role and side, bones by
+  fraction of chain length, pelvis to pelvis, the root drop scaled by pelvis height), so any demon's death or gethit
+  can drive the master. `from_event` is the donor's own event fraction: the clip is time-warped so its contact lands on
+  the mode's event. `span: [a, b]` plays part of the clip. `hd_length` (seconds) sets the HD clip length; loops and idles
+  should keep the donor's pacing (donor native length x this monster's classic duration / the donor's classic
+  duration), not the classic frames' length. `native.posture` scales the donor's posture by role (`axial` 0.5 keeps
+  half of a stooped donor's lean). Bones whose rig words are in `rig_ignore` keep the template motion.
+- Pick each source by watching it: the donor's death may not fall (Diablo's crouches and rises), and some
+  donors have no gethit. Look at each candidate's grid on the master before choosing it.
+- Secondary motion runs after the clips, on the chains named in `"secondary": {"chains": [...], "follow": {...},
+  "roles": {...}}`: a Verlet spring per bone (stiffness, damping, soft limit) plus slow waves, each chain on its own
+  phase so wings and tails never move in sync. Defaults per role (wing, tail, cloth) are in `clip_templates.json`;
+  `follow` carries a chain's root rigidly with a body bone (Lucion's side tails with the hips), which stops a chain
+  rooted on a static bone from fanning the mesh. Loops warm up two cycles so the seam matches; one-shots settle.
+- One-shot native clips (no `hd_length`) never play faster than 1.25x their native speed, vanilla's own ratio
+  (diablo's 0.77 s attack1 on its 0.64 s mode): when the classic mode is shorter, the span narrows around the contact
+  (`clips.fit_span`, `"max_rate"` per mode or in `native`), dropping the slow wind-up start and settle. Squeezing a
+  0.77 s attack into Lucion's 0.4 s mode read as double speed.
+- A chain role the main donor does not animate (Diablo's spirit wings are static) takes a donor that does:
+  `"native": {"chains": {"wing": "megademon1"}}`. Loops play whole donor cycles; one-shots keep the rate cap. The
+  secondary springs ride those keys. A secondary chain whose root hangs on a skipped (`rig_ignore`) bone follows the
+  nearest body bone, so it falls with the body in death instead of floating.
+- Check stretch after any secondary change: smoothing the master's weights (30 passes) fixed fin fanning where hop
+  limits and weight moves made it worse.
 - Clips survive a re-bind: `clips_bl.py dump` writes a master's actions as a source, `clips_bl.py reapply` keys them
   onto another master with the same bone names and a different rest pose (each bone turns in the world as it did, the
   new bone lengths kept, every whole and keyed frame, bone scale carried, one quaternion hemisphere). For the donor's own clips as the source:
@@ -646,8 +681,60 @@ is reported as such (advice), never as a review.
   speed). Judge them yourself before the final export and record them in the provenance.
 - `python -m assetkit.monster3d review clips --work <run> --unit <unit json> --monster <monster.json> --root <stage
   overlay> [--clips walk,A1]` writes both per clip into `<run>/review/<n>/`: `<clip>_grid.png` (a row per facing) and
-  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds). Run it after every animation change, before
-  any game run.
+  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at its classic frame count
+  spread over its HD length, an HD-only clip at 12.5 a second: enough for the reviewer, half the renders). `--unit` is the logical path (`hd/character/enemy/<unit>.json`). Run it after every animation change,
+  before any game run.
+- A mesh's `ExtendedData.MaterialSets` are alternative looks over the same triangles (diablo's body and body_burned);
+  the game draws one set, set 0 by default. A donor's sets left on a mesh split into texture-set part groups hid every
+  group past the first: Lucion's head (set 1) was missing in game while the viewer drew it. `author hd` clears the sets
+  on a split mesh (vanilla batdemon1's body and wings groups have none) and lists every material and texture in the
+  file's root lists; `author check` fails on a part group a material set hides. The in-game check must look at the
+  head and every texture set.
+- Automatic weights bleed a limb onto a secondary chain hanging beside it: Lucion's side tails rode his knees.
+  `author hd` keeps them apart (`isolate_secondary`): a vertex mostly on a tail or wing drops its leg and arm weights,
+  a vertex mostly on a limb drops its tail and wing weights. A secondary chain whose root hangs on a skipped bone
+  follows the body's axial chain (the pelvis), never a leg.
+- `split_secondary` returns an island to the side around it: a patch only the other side borders, with no vertex wholly
+  on its own side (13 of Lucion's knee vertices just over half on a tail flew off the shin as grey slivers).
+- A body lying in death carries a chain's rest curve up into arches. A role's `"drape"` ({clip: factor or [start,
+  end]}, in `clip_templates.json` or monster.json `secondary.roles`) drops each bone to the floor (the rig's feet at
+  rest) and lays it along it; tails drape in death and dead by default.
+- A chain donor's clip can sweep a chain where it reads wrong on this body (Venom Lord's run carries the wings far
+  behind him; on Lucion's dash, from the game camera, they hung above the shoulders as if cut off). `"native":
+  {"chain_pose": {clip: f}}` keeps f of the donor's mean pose, the rest turned back to the master's rest; the beat
+  about it stays (scale it with `"calm"`).
+- Idle and death calm the wings and tails (`clips.CALM`, `"calm"` per clip in monster.json: [donor motion, springs]):
+  an idle keeps the donor's wing posture at 0.3 of its beat, death ramps the springs to still, dead holds still.
+- A donor's model skeleton holds only the bones its own mesh uses (Diablo's torso has no spirit wings). `author hd`
+  copies every bone the master skins to into each LOD's skeleton; before that, Lucion's wing and side-tail weights fell
+  back to the root and the wings rode the body rigidly however their bones were keyed. Measure the mesh, not the bones.
+- A skill the monster plays in sequence mode (PD2's LucionDash, PrimeBolt) needs a state of its own: the export starts
+  from the donor's state machine, which has none of them, so the unit glides through the skill. `"skills"`
+  ({skill index: {"name", "clips", "state"?, "loop"?}}) takes one of the donor's sequence states per skill; the spec
+  phase fills it from the project's current state machine. A skill shown by a locomotion clip wants its own clip:
+  `"hd_clips"` ({clip: {"from", "donor"?, "hd_length"}}) are native-driven clips no classic mode plays (Lucion's dash:
+  Venom Lord's run, looping while he charges). Review renders them as `hd:<clip>`.
+- Compare secondary chains with a native monster that has them (wing-tip travel per clip, same skeleton): Lucion's
+  wings first moved a few degrees while Venom Lord's beat.
+- Read the GIFs: break each one into its frames (the grid is that), look at every frame, and judge quality, not only
+  defects. Ask of every clip: does the weight shift, do the feet stay planted, is there a wind-up and recovery, do the
+  wings and tails lag and settle on their own. A clip with no defect can still be stiff.
+
+#### Read the review before anyone else does
+
+The Lucion run (#570) sent the owner sheets its agent had not read: a dash clip rendered in the rest pose (the review
+had printed so in its first line), and a tail fused into a leg stretched into a sheet across every walk frame. The owner
+found both. The sheets exist so the agent finds these first, by eye. Rules:
+
+- Read every line `review clips` prints and, full size, the frames your fix targets. Then a fresh reviewer agent ([the
+  look review](#the-look-review)) reads every frame of every facing of every grid, before a GIF goes out or a game check
+  starts. A full read by the author first changes nothing the reviewer will not catch (owner, #570).
+- Judge the mesh you see, not bone numbers: a wing bone that turns 60 degrees proves nothing when the mesh is skinned
+  elsewhere (Lucion's wings rode the root).
+- No gates: the run is driven by eye. The Lucion agent, caught missing a defect, added a stretch threshold and spent
+  its next steps tuning the threshold instead of looking; it was removed. A number is a lead for where to look
+  (`review stretch --clip <clip>`), never a pass.
+- After a fix, re-render only the clips it touches (`--clips`): a full set is about 15 minutes on the CPU.
 - End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 

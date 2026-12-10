@@ -241,3 +241,46 @@ class BlenderReapply(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChainRetarget(unittest.TestCase):
+    """Two skeletons with different names and proportions: legs and a spine, the source's pelvis first on its spine."""
+
+    @staticmethod
+    def skel(names, heads, parent):
+        import numpy as np
+        B = []
+        for h in heads:
+            m = np.eye(4)
+            m[:3, 3] = h
+            B.append(m)
+        return names, parent, np.array(B)
+
+    def test_pelvis_maps_to_pelvis_and_motion_follows(self):
+        import numpy as np
+        # target: root -> pelvis -> spine0 -> spine1; pelvis -> legL (hip, knee)
+        tn, tpar, tB = self.skel(["root", "pel", "sp0", "sp1", "hipL", "kneeL"],
+                                 [(0, 0, 0), (0, 7, 0), (0, 8, 0), (0, 10, 0), (1, 7, 0), (1, 3.5, 0)], [-1, 0, 1, 2, 1, 4])
+        # source: anim -> cog (pelvis, first on its spine) -> spine; cog -> thigh -> calf
+        sn, spar, sB = self.skel(["anim", "cog", "s1", "s2", "thigh", "calf"],
+                                 [(0, 0, 0), (0, 4, 0), (0, 5, 0), (0, 6, 0), (0.5, 4, 0), (0.5, 2, 0)], [-1, 0, 1, 2, 1, 4])
+        tp = {"axial_C": ("axial", "C", [2, 3]), "leg_L": ("leg", "L", [4, 5])}
+        sp = {"axial_C": ("axial", "C", [1, 2, 3]), "leg_L": ("leg", "L", [4, 5])}
+        self.assertEqual(reapply.pelvis(tp, tpar), 1)
+        self.assertEqual(reapply.pelvis(sp, spar), 1)
+        bm = reapply.chain_map((sp, sB[:, :3, 3], spar), (tp, tB[:, :3, 3], tpar))
+        self.assertEqual(bm[1], 1)                      # pelvis -> cog, not the static anim bone
+        self.assertEqual((bm[2], bm[3]), (2, 3))
+        self.assertEqual((bm[4], bm[5]), (4, 5))
+        # the source thigh swings 90 degrees about z and the cog drops 1: the target thigh swings, the pelvis drops 7/4
+        W = sB.copy()
+        R = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1.0]])
+        W[4][:3, :3] = R
+        W[5][:3, :3] = R
+        W[5][:3, 3] = W[4][:3, 3] + R @ (sB[5][:3, 3] - sB[4][:3, 3])
+        W[1][:3, 3] += (0, -1, 0)
+        out = reapply.chain_retarget(sB, spar, [W], tB, tpar, bm, (1, 1))[0]
+        self.assertAlmostEqual(out[1][1, 3], 7 - 7 / 4)
+        knee_dir = out[5][:3, 3] - out[4][:3, 3]
+        self.assertTrue(np.allclose(knee_dir / np.linalg.norm(knee_dir), R @ np.array([0, -1.0, 0]), atol=1e-6))
+        self.assertAlmostEqual(np.linalg.norm(knee_dir), 3.5)    # the target's own bone length

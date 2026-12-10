@@ -85,5 +85,16 @@
    }
   },
   "dead": {"from": "death"}
+ },
+ "secondary": {
+  "_doc": "Per chain role: a spring (stiffness and damping per 1/60 s step, gravity in units/s^2) pulls each bone's tail toward where its parent carries it, the swing soft-clamped at `limit` degrees at the tip, plus travelling waves about body axes (x left, y back, z up; y and z mirrored for a right-side chain): amp degrees at the tip (both split down the chain), period seconds (whole cycles per loop), step degrees of lag per bone down the chain, phase in cycles. clips_bl.py key_secondary.",
+  "roles": {
+   "wing": {"stiffness": 0.10, "damping": 0.10, "gravity": 0.0, "limit": 40,
+            "waves": [{"axis": "y", "amp": 10, "period": 2.8, "step": 18}, {"axis": "z", "amp": 6, "period": 3.7, "step": 12, "phase": 0.3}]},
+   "tail": {"stiffness": 0.14, "damping": 0.12, "gravity": 0.0, "limit": 60, "drape": {"death": [0.0, 1.0], "dead": 1.0},
+            "waves": [{"axis": "z", "amp": 30, "period": 2.3, "step": 40}, {"axis": "x", "amp": 12, "period": 3.3, "step": 30, "phase": 0.2}]},
+   "cloth": {"stiffness": 0.18, "damping": 0.16, "gravity": 0.0, "limit": 35,
+             "waves": [{"axis": "x", "amp": 2, "period": 2.9, "step": 20}]}
+  }
  }
 }

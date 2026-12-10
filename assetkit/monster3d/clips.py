@@ -395,3 +395,190 @@ def clip_keys(T, rig, name, modes=None, style=None, notes=None):
     if spec.get("loop", False):
         keys.append((1.0, keys[0][1], False))
     return keys
+
+
+# --- native donor clips (clips_bl.py clips --native) ---------------------------------------------------------------------
+
+def hd_modes(monster):
+    """monster.json's modes plus its "hd_clips" ({clip: {"from", "hd_length", "donor"?, "span"?}}), HD-only clips no
+    classic mode plays (a skill's sequence state, such as Lucion's dash, binds one through "skills"), keyed "hd:<clip>".
+    Classic tools (legacy, check, sheet) read "modes" only."""
+    out = dict(monster.get("modes", {}))
+    for clip, v in monster.get("hd_clips", {}).items():
+        if "hd_length" not in v:
+            raise ValueError("hd_clips %s: an HD-only clip needs \"hd_length\" (it has no classic frames)" % clip)
+        out["hd:" + clip] = {**v, "clip": clip}
+    return out
+
+
+def native_plan(monster):
+    """{clip: {"from", "span", "anchor", "donor"}} for every clip a mode plays from a native clip ("from"; "donor"
+    names another monster whose clip it is, retargeted by chains, default the monster's donor): the native
+    motion is the foundation (retargeted, then the clip's own timing), the parametric template only a fallback.
+    span: the part of the donor clip used, as fractions [a, b] (default [0, 1]). anchor: (donor fraction, clip
+    fraction) when the mode has an event and "from_event" says where the donor's contact is (the donor's own event
+    frame / frames), so the contact lands on the mode's event frame; None keeps the donor's timing."""
+    plan = {}
+    for mode, m in hd_modes(monster).items():
+        if "from" not in m:
+            continue
+        span = [float(x) for x in m.get("span", (0.0, 1.0))]
+        if not 0.0 <= span[0] < span[1] <= 1.0:
+            raise ValueError("%s: span %s must be 0 <= a < b <= 1" % (mode, span))
+        anchor = None
+        if "from_event" in m and m.get("events"):
+            f = min(int(k) for k in m["events"])
+            anchor = (float(m["from_event"]), f / int(m["frames"]))
+        p = {"from": m["from"], "span": span, "anchor": anchor, "donor": m.get("donor", monster.get("donor"))}
+        if "hd_length" not in m:        # a one-shot the classic timing sets: never fast-forward the native motion
+            p["fit"] = (mode_length(m), float(m.get("max_rate", monster.get("native", {}).get("max_rate", MAX_RATE))))
+        if plan.get(m["clip"], p) != p:
+            raise ValueError("modes playing clip %s disagree on its native source" % m["clip"])
+        plan[m["clip"]] = p
+    return plan
+
+
+MAX_RATE = 1.25     # vanilla's own: diablo's 0.77 s attack1 clip on its 0.64 s A1 mode
+
+
+def fit_span(span, anchor, native_len, length, max_rate=MAX_RATE):
+    """The span narrowed around the contact so no part of a native clip of native_len seconds plays faster than
+    max_rate in `length` seconds: before the contact (or the span's middle without an anchor) the clip shows at most
+    max_rate x its time of the native lead-in, after it the same of the follow-through; the slow wind-up start and the
+    settle are what is dropped. A span that already fits is kept."""
+    a, b = span
+    if native_len <= 0 or length <= 0:
+        return [a, b]
+    c, e = (anchor if anchor and a < anchor[0] < b and 0 < anchor[1] < 1 else ((a + b) / 2, 0.5))
+    r = max_rate * length / native_len          # native fraction allowed per clip fraction
+    return [max(a, c - r * e), min(b, c + r * (1 - e))]
+
+
+def warp(u, span, anchor=None):
+    """Donor-clip fraction shown at clip fraction u: piecewise linear through (0, a), (anchor) and (1, b), so the
+    donor's contact pose plays at the mode's event fraction (an anchor outside the span is ignored)."""
+    a, b = span
+    pts = [(0.0, a), (1.0, b)]
+    if anchor and a < anchor[0] < b and 0.0 < anchor[1] < 1.0:
+        pts.insert(1, (anchor[1], anchor[0]))
+    for (u0, s0), (u1, s1) in zip(pts, pts[1:]):
+        if u <= u1 or (u1, s1) == pts[-1]:
+            return s0 + (s1 - s0) * (min(max(u, u0), u1) - u0) / (u1 - u0)
+    return b
+
+
+def soft_clamp(deg, limit):
+    """limit x tanh(deg / limit): small swings unchanged, big ones capped (Leoric's cloth flipped 170 degrees)."""
+    return limit * math.tanh(deg / limit) if limit > 0 else deg
+
+
+def chain_phase(name):
+    """A stable 0..1 offset per chain, so no two appendages move in step."""
+    h = 0
+    for ch in name:
+        h = (h * 131 + ord(ch)) % 1000003
+    return (h % 997) / 997.0
+
+
+def wave_deg(t, length, cycles, amp, k, phase_step, phase0):
+    """Bone k's angle of a travelling wave down a chain at time t of a clip `length` seconds long: `cycles` whole
+    periods per clip (a loop stays seamless), each bone `phase_step` degrees behind its parent."""
+    return amp * math.sin(2 * math.pi * (cycles * t / length + phase0) - math.radians(phase_step) * k)
+
+
+def mode_length(m):
+    """Seconds a mode's HD clip lasts: "hd_length" when given (a loop the donor paces slower than its classic frames,
+    as diablo's 3.9 s idle over 1.28 s of classic frames), else the classic frames / fps."""
+    if "hd_length" in m:
+        return float(m["hd_length"])
+    return int(m["frames"]) / (25.0 * int(m["speed"]) / 256)
+
+
+def clip_length(monster, clip):
+    """The HD length of a clip: the first mode playing it (an alias plays its source's)."""
+    src = monster.get("aliases", {}).get(clip, clip)
+    for m in hd_modes(monster).values():
+        if m["clip"] == src:
+            return mode_length(m)
+    raise ValueError("no mode plays clip %s" % clip)
+
+
+def whip_share(depth):
+    """{bone: share} of a chain's tip total per bone, (d + 1) / sum over the chain's depths: a bone at depth d (0 at the
+    root) moves d + 1 times the root's part, so the root stays on the body and the tip whips; the shares down any one
+    path from the root to the deepest tip sum to 1."""
+    n = max(depth.values()) + 1
+    total = n * (n + 1) / 2.0
+    return {b: (d + 1) / total for b, d in depth.items()}
+
+
+CALM = {"neutral": (0.3, 0.3), "fidget": (0.3, 0.3), "dead": (1.0, 0.0), "death": (1.0, (1.0, 0.0))}
+
+
+def calm(monster, clip):
+    """(donor, secondary) motion factors for `clip`: how much of the chain donors' motion (native.chains) and of the
+    springs and waves it keeps. An idle keeps the posture but not constant flapping (#570: Lucion's wings and tails
+    beat while he stood); death ramps the springs to still and dead holds them. A factor is a number or (start, end)
+    over the clip. monster.json "calm" ({clip: [donor, secondary]}) overrides CALM."""
+    src = monster.get("aliases", {}).get(clip, clip)
+    v = monster.get("calm", {}).get(clip) or monster.get("calm", {}).get(src) or CALM.get(clip) or CALM.get(src)
+    return tuple(v) if v else (1.0, 1.0)
+
+
+def by_clip(table, aliases, clip, default):
+    """A per-clip setting ({clip: value}) for `clip`, else for the clip it aliases (monster.json "aliases"), else
+    `default`."""
+    return table.get(clip, table.get((aliases or {}).get(clip, clip), default))
+
+
+def chain_rest_pull(monster, clip):
+    """How much of a chain donor's mean pose (native.chains) `clip` keeps, the rest turned back to the master's rest:
+    monster.json "native": {"chain_pose": {clip: f}}, default 1. Venom Lord's run sweeps the wings far behind the
+    body; on Lucion's dash, seen from the game camera, they hung above his shoulders as if cut off (#570)."""
+    return float(by_clip(monster.get("native", {}).get("chain_pose", {}), monster.get("aliases"), clip, 1.0))
+
+
+def calm_at(f, u):
+    """A calm factor (number or (start, end)) at clip fraction u."""
+    return float(f) if not isinstance(f, (list, tuple)) else float(f[0]) + (float(f[1]) - float(f[0])) * u
+
+
+def drape_dir(d, k, drop=0.0):
+    """Bone direction `d` (world, z up) turned a fraction `k` toward lying on the ground: its own heading, falling by
+    `drop` (its head's height over the floor, at most 0.9 of its length) and level once on the floor. A chain's rest
+    curve carried by a body lying on its back stands up in arches (#570: Lucion's tails in death); draped bone by bone
+    from the root, the chain falls to the floor and lies along it. A vertical bone has no heading: kept."""
+    n = math.sqrt(sum(x * x for x in d))
+    hn = math.hypot(d[0], d[1])
+    if k <= 0 or hn < 1e-6 * n:
+        return tuple(d)
+    dz = min(max(float(drop), 0.0), 0.9 * n)
+    r = math.sqrt(n * n - dz * dz)
+    t = (d[0] / hn * r, d[1] / hn * r, -dz)
+    k = min(float(k), 1.0)
+    out = [a + (b - a) * k for a, b in zip(d, t)]
+    on = math.sqrt(sum(x * x for x in out))
+    return tuple(x * n / on for x in out)
+
+
+def chain_donor_clip(clip, have):
+    """The donor clip that drives a chain role (native.chains) in `clip`: the same name, else by kind (fidget and idle
+    -> neutral, block -> gethit, attack/run attack -> attack1, cast/skill -> skill1, else attack1), else neutral."""
+    if clip in have:
+        return clip
+    c = clip.lower()
+    want = (["neutral"] if c.startswith(("fidget", "neutral")) else ["gethit"] if c in ("block", "knockback")
+            else ["dead", "death"] if c == "dead" else ["skill1", "attack1"] if c.startswith(("skill", "cast"))
+            else ["attack1", "skill1"] if "attack" in c else ["run", "walk"] if c.startswith(("run", "dash", "charge"))
+            else [])
+    return next((w for w in want + ["neutral"] if w in have), sorted(have)[0])
+
+
+def native_donors(monster):
+    """The donors whose native clips the modes use: the monster's own donor (name-matched) and others (by chains),
+    and the donors that drive whole chain roles (native.chains, such as {"wing": "megademon1"})."""
+    ds = {m.get("donor", monster.get("donor")) for m in hd_modes(monster).values() if "from" in m}
+    ds |= set(monster.get("native", {}).get("chains", {}).values())
+    if None in ds:
+        raise ValueError("a mode plays a native clip (\"from\") but neither it nor the monster names a \"donor\"")
+    return sorted(ds)

@@ -5,7 +5,9 @@ monsters after assembly. docs/monster-fidelity-tools.md is the guide (what each 
                                                 [--recal --gen-ao AO --gen-rough R --gen-metal M --out orm.png [...]]
   python -m assetkit.monster3d fidelity lumcmp  --ref skeleton1 --root <stage>/overlay [--asset A] [--dir64 0,16,32,48]
                                                 [--scale 1] [--bg #202020] [--out dir]
-  python -m assetkit.monster3d fidelity lift    <albedo.png> [...] --factor F [--knee 0.85]
+  python -m assetkit.monster3d fidelity lift    <albedo.png> [...] (--factor F | --to-concept a.png[,b.png]) [--knee 0.85]
+  python -m assetkit.monster3d fidelity tint    <albedo.png> --lod lod0.npz --classification c.json --role wing=561e20 [...]
+                                                [--material NAME] [--mix 0.75]
   python -m assetkit.monster3d fidelity islands <master.blend> --min-faces N [--keep 3] [--object NAME] [--report r.json] [--save out.blend]
   python -m assetkit.monster3d fidelity weights <master.blend> --save out.blend [--wrist R_Wrist --wrist-radius R]
                                                 [--arm-reach R --cloth-bone chest] [--to-rest] [--max-hops 2] [--cut-bridges]
@@ -22,7 +24,7 @@ monsters after assembly. docs/monster-fidelity-tools.md is the guide (what each 
   python -m assetkit.monster3d fidelity place   --part part.npz|.glb --body body.npz|.glb --out xf.npz [--box x0,y0,z0,x1,y1,z1]
                                                 [--no-scale] [--iters 60] [--init xf.npz] [--json r.json]
 
-calib, lumcmp, lift, headcheck and place run here (numpy); islands, weights, grip, gripframes, colbake and pbrbake run
+calib, lumcmp, lift, tint, headcheck and place run here (numpy); islands, weights, grip, gripframes, colbake and pbrbake run
 blender/fidelity_bl.py.
 """
 from __future__ import annotations
@@ -389,28 +391,110 @@ def cmd_place(a):
     print("place: scale %.4f, residual median %.4f p90 %.4f -> %s" % (s, rep["median"], rep["p90"], a.out))
 
 
-def cmd_lift(a):
+def concept_luma(paths, tol=40) -> float:
+    """Median Rec. 709 L (0..1) of the figure on concept sheets: the pixels unlike the sheet's corner (its background)."""
+    vals = []
+    for p in paths:
+        c = _img(p)
+        vals.append(luma(c)[np.abs(c - c[0, 0]).sum(-1) > tol / 255])
+    return float(np.median(np.concatenate(vals)))
+
+
+def _from_base(p: Path, tag: str):
+    """(base image, mark path, last mark) for a tool that rewrites `p` from a kept original: the file is this tool's own
+    last output -> work from the base again (never compounds); anything else (the first run, a rebake or another tool's
+    output since) is a new original and becomes the base. lift runs first and also knows the later tools' output (tint
+    over its own), so a re-lift starts from the bake again; rerun tint after it."""
     from PIL import Image
+    base = p.with_name(p.stem + "." + tag + p.suffix)
+    mark = p.with_name(p.stem + "." + ("lift" if tag == "base" else tag.replace("base", "")) + ".json")
+    ours = {json.loads(m.read_text(encoding="utf-8")).get("out_sha256") for m in
+            ([mark] if tag != "base" else p.parent.glob(p.stem + ".*.json")) if m.is_file()}
+    if not base.is_file() or _sha(p) not in ours:
+        shutil.copy2(p, base)
+    return Image.open(base), base, mark
+
+
+def _save_rgb(p: Path, im, out, mark: Path, info: dict):
+    from PIL import Image
+    alpha = im.getchannel("A") if "A" in im.getbands() else None
+    o = Image.fromarray((np.clip(out, 0, 1) * 255 + .5).astype(np.uint8))
+    if alpha is not None:
+        o.putalpha(alpha)
+    o.save(p)
+    mark.write_text(json.dumps({"out_sha256": _sha(p), **info}), encoding="utf-8")
+
+
+def cmd_lift(a):
+    if (a.factor is None) == (not a.to_concept):
+        raise SystemExit("lift: give --factor or --to-concept")
+    target = concept_luma(a.to_concept.split(",")) if a.to_concept else None
     for p in map(Path, a.images):
-        base = p.with_name(p.stem + ".base" + p.suffix)
-        mark = p.with_name(p.stem + ".lift.json")         # the sha256 of the last lifted output
-        last = json.loads(mark.read_text(encoding="utf-8")).get("out_sha256") if mark.is_file() else None
-        # the file is this tool's own last output: lift again from the base (never compounds); anything else (the first
-        # run, a rebake since) is a new original and becomes the base
-        if not base.is_file() or _sha(p) != last:
-            shutil.copy2(p, base)
-        im = Image.open(base)
-        alpha = im.getchannel("A") if "A" in im.getbands() else None
+        im, base, mark = _from_base(p, "base")
         c = np.asarray(im.convert("RGB")).astype(np.float32) / 255
-        out = lift(c, a.factor, a.knee)
-        o = Image.fromarray((out.clip(0, 1) * 255 + .5).astype(np.uint8))
-        if alpha is not None:
-            o.putalpha(alpha)
-        o.save(p)
-        mark.write_text(json.dumps({"out_sha256": _sha(p), "factor": a.factor, "knee": a.knee}), encoding="utf-8")
         cov = c.max(-1) > 0.01
-        print("%s: L median %.3f -> %.3f, clipped texels %d (base %s)" % (p.name, np.median(luma(c)[cov]), np.median(luma(out)[cov]),
-                                                                          int((out >= 0.999).any(-1).sum()), base.name))
+        f = a.factor if target is None else target / max(float(np.median(luma(c)[cov])), 1e-3)
+        out = lift(c, f, a.knee)
+        _save_rgb(p, im, out, mark, {"factor": round(f, 4), "knee": a.knee, "to_concept": a.to_concept})
+        print("%s: factor %.3f, L median %.3f -> %.3f, clipped texels %d (base %s)" % (
+            p.name, f, np.median(luma(c)[cov]), np.median(luma(out)[cov]), int((out >= 0.999).any(-1).sum()), base.name))
+
+
+def role_mask(lod: dict, chains: list, role: str, size, material=None):
+    """Texels (h, w bool) of the triangles skinned mostly (> half their weight) to a rig chain role ("wing", or
+    "wing_L" for one side) in an export LOD (lod*.npz: uv with row = v x height, tris, mat, bones, bone_idx, weights);
+    `material` limits it to one material's triangles (its texture set)."""
+    from PIL import Image, ImageDraw
+    idx = {str(n): i for i, n in enumerate(lod["bones"])}
+    want = {idx[b] for c in chains if role in (c["role"], "%s_%s" % (c["role"], c.get("side"))) for b in c["bones"] if b in idx}
+    if not want:
+        raise SystemExit("tint: no chain of role %s in the rig" % role)
+    share = (np.asarray(lod["weights"]) * np.isin(lod["bone_idx"], list(want))).sum(1)
+    T = np.asarray(lod["tris"])
+    sel = share[T].mean(1) > 0.5
+    if material is not None:
+        names = [str(n) for n in lod["materials"]]
+        if material not in names:
+            raise SystemExit("tint: material %s not in %s" % (material, names))
+        sel &= np.asarray(lod["mat"]) == names.index(material)
+    w, h = size
+    im = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(im)
+    for t in T[sel]:
+        d.polygon([(float(u * w), float(v * h)) for u, v in np.asarray(lod["uv"])[t]], fill=255)
+    return np.asarray(im) > 0
+
+
+def tint(rgb, mask, colour, mix=0.75):
+    """`rgb` (0..1) with the `mask` texels pulled `mix` of the way to `colour` (0..1 RGB) shaded by their own
+    luminance about its median there, so folds and veins stay: a generated part painted the wrong colour (#570:
+    Lucion's wing membranes came out grey where the concept has dark red)."""
+    rgb = np.asarray(rgb, np.float32)
+    m = mask & (rgb.max(-1) > 0.004)
+    if not m.any():
+        return rgb.copy()
+    L = luma(rgb)
+    t = np.asarray(colour, np.float32) * np.clip(L / max(float(np.median(L[m])), 1e-3), 0.4, 1.8)[..., None]
+    out = rgb.copy()
+    out[m] = (1 - mix) * rgb[m] + mix * t[m]
+    return out
+
+
+def cmd_tint(a):
+    lod = dict(np.load(a.lod))
+    chains = json.loads(Path(a.classification).read_text(encoding="utf-8"))["chains"]
+    p = Path(a.image)
+    im, base, mark = _from_base(p, "tintbase")
+    c = np.asarray(im.convert("RGB")).astype(np.float32) / 255
+    out, info = c, {}
+    for spec in a.role:
+        role, hexc = spec.split("=")
+        col = [int(hexc.lstrip("#")[k:k + 2], 16) / 255 for k in (0, 2, 4)]
+        m = role_mask(lod, chains, role, im.size, a.material)
+        out = tint(out, m, col, a.mix)
+        info[role] = {"colour": hexc, "texels": int(m.sum())}
+        print("%s: %s -> #%s on %d texels (base %s)" % (p.name, role, hexc.lstrip("#"), int(m.sum()), base.name))
+    _save_rgb(p, im, out, mark, {"roles": info, "mix": a.mix, "material": a.material})
 
 
 def _sha(p) -> str:
@@ -483,8 +567,15 @@ def main(argv=None):
         r.add_argument("--dir64", default="0,16,32,48"); r.add_argument("--scale", type=float, default=1.0)
         r.add_argument("--size", default="300x300"); r.add_argument("--out"); r.add_argument("--json")
     li = s.add_parser("lift", help="opt-in uniform albedo lift with a soft highlight cap")
-    li.add_argument("images", nargs="+"); li.add_argument("--factor", type=float, required=True)
+    li.add_argument("images", nargs="+"); li.add_argument("--factor", type=float)
+    li.add_argument("--to-concept", help="concept sheet(s), comma list: the factor puts the albedo median on their figure's")
     li.add_argument("--knee", type=float, default=0.85)
+    ti = s.add_parser("tint", help="tint the texels of a rig chain role (wing membranes) keeping their shading")
+    ti.add_argument("image"); ti.add_argument("--lod", required=True, help="export/lod0.npz")
+    ti.add_argument("--classification", required=True, help="rig/classification.json")
+    ti.add_argument("--role", action="append", required=True, help="role=RRGGBB (wing=561e20), repeatable")
+    ti.add_argument("--material", help="only this material's triangles (the image's texture set)")
+    ti.add_argument("--mix", type=float, default=0.75)
     pl = s.add_parser("place", help="rigid ICP of a part onto the body region: a transform file")
     pl.add_argument("--part", required=True); pl.add_argument("--body", required=True); pl.add_argument("--out", required=True)
     pl.add_argument("--box", help="body region x0,y0,z0,x1,y1,z1"); pl.add_argument("--no-scale", action="store_true")
@@ -497,7 +588,7 @@ def main(argv=None):
         return cmd_blender(a, a.cmd, extra)
     if extra:
         p.error("unknown arguments: %s" % " ".join(extra))
-    {"calib": cmd_calib, "lumcmp": cmd_lumcmp, "headcheck": cmd_headcheck, "lift": cmd_lift, "place": cmd_place}[a.cmd](a)
+    {"calib": cmd_calib, "lumcmp": cmd_lumcmp, "headcheck": cmd_headcheck, "lift": cmd_lift, "tint": cmd_tint, "place": cmd_place}[a.cmd](a)
     return 0
 
 

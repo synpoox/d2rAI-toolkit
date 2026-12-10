@@ -105,6 +105,36 @@ class Lift(unittest.TestCase):
             self.assertEqual(np.asarray(Image.open(p))[0, 0, 0], 100)
 
 
+    def test_lift_to_concept_and_relift_after_tint(self):
+        with tempfile.TemporaryDirectory() as d:
+            p, c = Path(d) / "albedo.png", Path(d) / "front.png"
+            Image.fromarray(np.full((4, 4, 3), 50, np.uint8)).save(p)
+            sheet = np.full((8, 8, 3), 255, np.uint8); sheet[2:6, 2:6] = 100       # white sheet, figure L 100
+            Image.fromarray(sheet).save(c)
+            F.main(["lift", str(p), "--to-concept", str(c)])
+            self.assertEqual(np.asarray(Image.open(p))[0, 0, 0], 100)
+            Image.fromarray(np.full((4, 4, 3), 90, np.uint8)).save(p)               # as tint would write it ...
+            (Path(d) / "albedo.tint.json").write_text(json.dumps({"out_sha256": F._sha(p)}))
+            F.main(["lift", str(p), "--to-concept", str(c)])                         # ... the re-lift starts from the bake
+            self.assertEqual(np.asarray(Image.open(p.with_name("albedo.base.png")))[0, 0, 0], 50)
+
+
+class Tint(unittest.TestCase):
+    def test_role_mask_and_tint_keep_shading(self):
+        # #570: Lucion's wing membranes came out grey; the concept has them dark red
+        lod = {"bones": np.array(["spine", "wing1"]), "bone_idx": np.array([[1, 0]] * 3 + [[0, 1]] * 3),
+               "weights": np.array([[1.0, 0]] * 6), "tris": np.array([[0, 1, 2], [3, 4, 5]]), "mat": np.array([0, 0]),
+               "materials": np.array(["body"]),
+               "uv": np.array([[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5], [1, 0.5], [0.5, 1]], float)}
+        chains = [{"role": "wing", "side": "L", "bones": ["wing1"]}]
+        m = F.role_mask(lod, chains, "wing", (8, 8))
+        self.assertTrue(m[1, 1] and not m[6, 6])                                     # row = v x height
+        rgb = np.full((8, 8, 3), 0.5, np.float32); rgb[2, 1] = 0.25
+        out = F.tint(rgb, m, (0.4, 0.1, 0.1), mix=1.0)
+        np.testing.assert_allclose(out[1, 1], (0.4, 0.1, 0.1), atol=1e-6)
+        np.testing.assert_allclose(out[2, 1], (0.2, 0.05, 0.05), atol=1e-6)        # darker texel stays darker
+        np.testing.assert_allclose(out[6, 6], 0.5)
+
 class RenderMaths(unittest.TestCase):
     def test_figure_luma(self):
         rgb = np.zeros((4, 4, 3), np.uint8); rgb[:2] = 255

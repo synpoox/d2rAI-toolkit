@@ -1,4 +1,5 @@
 """Parametric clip library (assetkit.monster3d.clips): pure parts, on a synthetic skeleton."""
+import math
 import unittest
 
 from assetkit.monster3d import clips
@@ -208,3 +209,103 @@ class ClipsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HdClips(unittest.TestCase):
+    def test_hd_clips_join_the_hd_modes_only(self):
+        m = {"donor": "diablo", "modes": {"RN": {"clip": "run", "frames": 13, "speed": 256, "from": "run"}},
+             "hd_clips": {"dash": {"from": "run", "donor": "megademon1", "hd_length": 0.6}}}
+        self.assertEqual(clips.hd_modes(m)["hd:dash"]["clip"], "dash")
+        self.assertEqual(list(m["modes"]), ["RN"])
+        self.assertEqual(clips.native_plan(m)["dash"]["donor"], "megademon1")
+        self.assertNotIn("fit", clips.native_plan(m)["dash"])
+        self.assertAlmostEqual(clips.clip_length(m, "dash"), 0.6)
+        self.assertEqual(clips.native_donors(m), ["diablo", "megademon1"])
+        self.assertEqual(clips.chain_donor_clip("dash", {"run", "walk", "neutral"}), "run")
+        with self.assertRaises(ValueError):
+            clips.hd_modes({"hd_clips": {"dash": {"from": "run"}}})
+
+
+class Calm(unittest.TestCase):
+    def test_idle_calms_death_settles_dead_holds(self):
+        m = {"aliases": {"fidget": "neutral"}}
+        self.assertEqual(clips.calm(m, "neutral"), (0.3, 0.3))
+        self.assertEqual(clips.calm(m, "attack1"), (1.0, 1.0))
+        self.assertEqual(clips.calm(m, "dead")[1], 0.0)
+        self.assertEqual([clips.calm_at(clips.calm(m, "death")[1], u) for u in (0, 1)], [1.0, 0.0])
+        self.assertEqual(clips.calm({"calm": {"neutral": [0.5, 0.1]}}, "neutral"), (0.5, 0.1))
+
+
+    def test_drape_lays_a_standing_bone_down(self):
+        # #570: Lucion's tails stood in arches over his corpse; draped they fall to the floor and lie along it
+        d = clips.drape_dir((0.0, 1.0, 2.0), 1.0, drop=1.0)
+        self.assertAlmostEqual(math.hypot(*d), math.hypot(1.0, 2.0))
+        self.assertGreater(d[1], 0)
+        self.assertAlmostEqual(d[2], -1.0)                                   # its tail ends on the floor
+        self.assertAlmostEqual(clips.drape_dir((0.0, 1.0, 2.0), 1.0, drop=0.0)[2], 0.0)   # on the floor: level
+        self.assertEqual(clips.drape_dir((0.0, 1.0, 2.0), 0.0), (0.0, 1.0, 2.0))
+        self.assertEqual(clips.drape_dir((0.0, 0.0, 1.0), 1.0), (0.0, 0.0, 1.0))
+
+    def test_chain_rest_pull_per_clip(self):
+        m = {"aliases": {"charge": "dash"}, "native": {"chain_pose": {"dash": 0.4}}}
+        self.assertEqual([clips.chain_rest_pull(m, c) for c in ("dash", "charge", "walk")], [0.4, 0.4, 1.0])
+        self.assertEqual(clips.by_clip({"death": 1.0}, {"dying": "death"}, "dying", 0.0), 1.0)   # drape reads aliases too
+
+class NativeTiming(unittest.TestCase):
+    MON = {"donor": "d", "modes": {
+        "A1": {"clip": "attack1", "frames": 10, "speed": 256, "events": {"4": 1}, "from": "attack1", "from_event": 0.6},
+        "NU": {"clip": "neutral", "frames": 15, "speed": 180, "from": "neutral", "hd_length": 2.5},
+        "DT": {"clip": "death", "frames": 30, "speed": 130, "from": "death", "donor": "other", "span": [0.2, 0.8]},
+        "WL": {"clip": "walk", "frames": 12, "speed": 180}}}
+
+    def test_plan_anchor_and_donors(self):
+        p = clips.native_plan(self.MON)
+        self.assertEqual(sorted(p), ["attack1", "death", "neutral"])            # walk stays a template clip
+        self.assertEqual(p["attack1"]["anchor"], (0.6, 0.4))
+        self.assertEqual(p["death"]["donor"], "other")
+        self.assertEqual(p["neutral"]["donor"], "d")
+        self.assertEqual(clips.native_donors(self.MON), ["d", "other"])
+        with self.assertRaises(ValueError):
+            clips.native_donors({"modes": {"A1": {"from": "attack1"}}})
+        with self.assertRaises(ValueError):
+            clips.native_plan({"modes": {"X": dict(self.MON["modes"]["DT"], span=[0.8, 0.2])}})
+
+    def test_fit_span_caps_the_rate_around_the_contact(self):
+        # diablo's 0.77 s attack1, contact at 0.5625, on a 0.4 s mode with its event at 0.4
+        a, b = clips.fit_span([0.0, 1.0], (0.5625, 0.4), 0.77, 0.4, 1.25)
+        self.assertAlmostEqual((0.5625 - a) * 0.77 / (0.4 * 0.4), 1.25)            # lead-in at the cap
+        self.assertAlmostEqual((b - 0.5625) * 0.77 / (0.6 * 0.4), 1.25)            # follow-through too
+        self.assertEqual(clips.fit_span([0.0, 1.0], (0.5, 0.5), 0.5, 0.64), [0.0, 1.0])   # slow enough: kept
+        p = clips.native_plan(self.MON)
+        self.assertAlmostEqual(p["attack1"]["fit"][0], 0.4)
+        self.assertNotIn("fit", p["neutral"])                                        # hd_length: the author's choice
+
+    def test_warp_lands_the_contact_on_the_event(self):
+        span, anchor = (0.0, 1.0), (0.6, 0.4)
+        self.assertAlmostEqual(clips.warp(0.4, span, anchor), 0.6)
+        self.assertAlmostEqual(clips.warp(0.0, span, anchor), 0.0)
+        self.assertAlmostEqual(clips.warp(1.0, span, anchor), 1.0)
+        self.assertAlmostEqual(clips.warp(0.5, (0.2, 0.8)), 0.5)
+        us = [i / 20 for i in range(21)]
+        self.assertTrue(all(clips.warp(a, span, anchor) <= clips.warp(b, span, anchor) for a, b in zip(us, us[1:])))
+
+    def test_lengths(self):
+        self.assertAlmostEqual(clips.clip_length(self.MON, "neutral"), 2.5)                # hd_length wins
+        self.assertAlmostEqual(clips.clip_length(self.MON, "attack1"), 0.4)                 # 10 frames at 256
+        self.assertAlmostEqual(clips.clip_length(dict(self.MON, aliases={"fidget": "neutral"}), "fidget"), 2.5)
+
+
+class Secondary(unittest.TestCase):
+    def test_whip_share_root_light_tip_heavy(self):
+        sh = clips.whip_share({"a": 0, "b": 1, "c": 2, "c2": 2})
+        self.assertAlmostEqual(sh["a"] + sh["b"] + sh["c"], 1.0)                        # one path sums to the tip total
+        self.assertLess(sh["a"], sh["b"])
+        self.assertEqual(sh["c"], sh["c2"])
+
+    def test_soft_clamp_and_wave(self):
+        self.assertAlmostEqual(clips.soft_clamp(1.0, 35), 1.0, places=2)
+        self.assertLess(clips.soft_clamp(500, 35), 35)
+        a = [clips.wave_deg(t, 2.0, 2, 10, 0, 30, 0.25) for t in (0.0, 2.0)]
+        self.assertAlmostEqual(a[0], a[1])                                                  # whole cycles: seamless loop
+        self.assertNotAlmostEqual(clips.wave_deg(0.3, 2.0, 1, 10, 0, 30, 0), clips.wave_deg(0.3, 2.0, 1, 10, 2, 30, 0))
+        self.assertNotEqual(clips.chain_phase("wing_L"), clips.chain_phase("wing_R"))

@@ -1,4 +1,5 @@
 """The authored-monster route (assetkit.monster3d.author): timing, skeleton rewrite, quantising and the classic files."""
+import types
 import ast
 import json
 import re
@@ -51,6 +52,59 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(by["Idle"], {"1hs": ["idle_a"], "hth": ["idle_a"]})
         self.assertEqual(by["Walk"], {"1hs": ["walk_a"], "hth": ["walk_a"]})
         self.assertEqual(by["Hit"], {"1hs": ["hit_a"], "hth": ["hit_a"]})
+
+    def test_skills_take_the_donors_sequence_states(self):
+        # #570: the donor's machine had no state for Lucion's dash, so he glided through it
+        sq = lambda i, k: {"stateId": i, "modeId": 14, "skillIndex": k, "stepIndex": 0, "_name": "d%d" % i,  # noqa: E731
+                           "loopCount": 1, "animationBindings": {}}
+        sm = {"states": [sq(15, 194), sq(16, 195), sq(20, 199), sq(21, 198)]}
+        skills = {"644": {"name": "Skill_LucionDash", "clips": ["dash"], "state": 20, "loop": True},
+                  "186": {"name": "Skill_PrimeBolt", "clips": ["cast", "attack2"]}}
+        author.bind_states(sm, "hth", {}, {"skill5": "dash"}, skills)
+        by = {st["stateId"]: st for st in sm["states"]}
+        self.assertEqual((by[20]["skillIndex"], by[20]["loopCount"], by[20]["animationBindings"]), (644, 0, {"hth": ["skill5"]}))
+        self.assertEqual((by[15]["skillIndex"], by[15]["_name"], by[15]["animationBindings"]),
+                         (186, "Skill_PrimeBolt", {"hth": ["cast", "attack2"]}))
+        with self.assertRaises(SystemExit):
+            author.bind_states(sm, "hth", {}, {}, {str(k): {"clips": ["x"]} for k in range(10)})
+
+    def test_split_secondary_cuts_a_tail_from_the_leg_it_grew_into(self):
+        # #570: Lucion's side tail fused into his leg; bone 0 tail, 1 knee, 2 spine
+        I = np.array([[0, 1, 2, 0]] * 4)
+        W = np.array([[0.7, 0.3, 0, 0], [0.8, 0.2, 0, 0], [0.2, 0.8, 0, 0], [0, 0, 1.0, 0]])
+        lod = {"pos": np.arange(12.0).reshape(4, 3), "nrm": np.zeros((4, 3)), "uv": np.zeros((4, 2)),
+               "tris": np.array([[0, 1, 2], [2, 3, 0]]), "bone_idx": I, "weights": W}
+        new, n_cut, n_iso = author.split_secondary(lod, {0}, {1})
+        self.assertEqual(n_iso, 3)
+        np.testing.assert_allclose(new["weights"][:3, :2], [[1, 0], [1, 0], [0, 1]])
+        # tri 0 is tail (2 of 3): vertex 2 (knee) is copied for it with tail weights; tri 1 is the leg's: 0 copied
+        self.assertEqual(n_cut, 2)
+        self.assertEqual(len(new["pos"]), 6)
+        t0, t1 = new["tris"]
+        self.assertEqual(list(t0[:2]), [0, 1])
+        self.assertEqual(new["weights"][t0[2]][0], 1.0)
+        np.testing.assert_allclose(new["pos"][t0[2]], lod["pos"][2])
+        self.assertEqual(new["weights"][t1[2]][1], 1.0)
+        self.assertEqual(list(t1[:2]), [2, 3])
+
+    def test_absorb_islands_returns_a_leg_patch_to_the_leg(self):
+        # #570: a few knee vertices just over half on a side tail, ringed by leg, were cut off with the tail
+        ring = [(np.cos(a), np.sin(a), 0.0) for a in np.linspace(0, 2 * np.pi, 7)[:-1]]
+        pos = np.array([(0.0, 0.0, 0.0)] + ring)
+        T = np.array([[0, 1 + i, 1 + (i + 1) % 6] for i in range(6)])
+        sl = np.array([0.4] + [1.0] * 6)
+        so = 1.0 - sl
+        side = (so > sl).astype(int)
+        self.assertEqual(list(author.absorb_islands(pos, T, side, so, sl)), [0] * 7)
+        so[0], sl[0] = 1.0, 0.0                       # wholly on the tail: a real tail tip, kept
+        self.assertEqual(author.absorb_islands(pos, T, side, so, sl)[0], 1)
+
+    def test_add_bones_brings_skinned_bones_and_their_ancestors(self):
+        O = lambda n, p: dm.Obj(None, {"Name": n, "ParentIndex": p})  # noqa: E731
+        full = [O("root", -1), O("spine", 0), O("wing_clav", 1), O("wing_arm", 2), O("head", 1)]
+        model = [O("root", -1), O("spine", 0), O("head", 1)]
+        self.assertEqual(author.add_bones(model, full, ["wing_arm", "head", "nope"]), ["wing_clav", "wing_arm"])
+        self.assertEqual([(b["Name"], b["ParentIndex"]) for b in model[3:]], [("wing_clav", 1), ("wing_arm", 3)])
 
     def test_mode_length_is_classic_timing(self):
         self.assertAlmostEqual(author.mode_length({"frames": 14, "speed": 200}), 14 / (25 * 200 / 256))
@@ -160,6 +214,26 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(maps[0]["Map"]["Texture"]["FromFileName"], "donor_alb")       # copies, the donor's stays
         with self.assertRaises(SystemExit):
             author.split_sets(me, np.array([1, 0, 0, 1, 2]), 3, "hd/x", "boss")
+
+    def test_split_sets_lists_its_copies_in_the_file(self):
+        # the game draws a group only through the file's root lists (#570: Lucion's head, set 1, was not drawn)
+        O = lambda **f: dm.Obj(None, f)  # noqa: E731
+        tex = O(FromFileName="donor_alb")
+        mt = O(Name="body", Maps=[O(Usage="AlbedoTexture", Map=O(Texture=tex))])
+        me = O(Name="m", PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=3)]),
+               MaterialBindings=[O(Material=mt)])
+        ms = lambda a, n: O(FirstIndex=a, Count=n, NameHash=0)  # noqa: E731
+        me["ExtendedData"] = types.SimpleNamespace(obj=O(MaterialSets=[ms(0, 1), ms(1, 1)]))      # the donor's body / burned sets
+        tree = O(Materials=[mt], Textures=[tex], Meshes=[me])
+        self.assertEqual(author.unlisted(tree), [])
+        author.split_sets(me, np.array([0, 0, 1]), 2, "hd/x", "boss")
+        self.assertEqual(len(author.unlisted(tree)), 4)              # both copies and their textures: unlisted
+        hidden = dm.Obj(None, dict(me.f))
+        hidden["ExtendedData"] = types.SimpleNamespace(obj=O(MaterialSets=[ms(0, 1), ms(1, 1)]))
+        self.assertEqual(author.hidden_groups(hidden), [1])                   # #570: the head, set 1, never drawn
+        author.split_sets(me, np.array([0, 0, 1]), 2, "hd/x", "boss", tree)
+        self.assertEqual(me["ExtendedData"].obj["MaterialSets"], [])
+        self.assertEqual(author.unlisted(tree), [])
 
     def test_split_sets_skips_empty_groups(self):
         O = lambda **f: dm.Obj(None, f)  # noqa: E731
