@@ -6,15 +6,15 @@ description: Author a new Diablo II Resurrected monster from a short brief to sh
 # Authoring a monster from a brief
 
 If you received a phase or reviewer brief, do that role per [the authoring guide](../../../docs/monster-authoring.md#the-orchestrated-run).
-Otherwise orchestrate: leave the art and all monster research (tables, code, donors, generators)
-to fresh authors and read only [the orchestrator template](../../../templates/monster-orchestrator.md) and the
+Otherwise orchestrate: leave art and all monster research (tables, code, donors, generators)
+to fresh authors; before dispatch read only [the orchestrator template](../../../templates/monster-orchestrator.md) and the
 phase-author template it links. Get a plain-text brief, fill `<work>/ORCHESTRATOR.md` (`<work>` = `[monster3d] work`/`<name>`
 from `ASSETKIT_CONFIG`), open the mod issue if missing, note the toolkit path and commit,
-take the base branch from `.d2r-project.toml` and dispatch the concept author with the brief quoted.
+take the base branch from `.d2r-project.toml` and dispatch the concept author, brief quoted.
 
 1. Concept: pick the donor with the donor advisor, write `brief.md`, run `gen doctor` and `author run --only spec`,
    then use `gen image` through the configured adapter (Codex by default). Show the design, hold, game-size
-   readability and per-mode motion intent. Run `author approve` on the owner's explicit yes, the only owner approval.
+   readability and per-mode motion intent. The orchestrator runs `author approve` on the owner's explicit yes, the only owner approval.
 2. Mesh and texture: generate the body and separate close-ups, including the weapon. Use TRELLIS.2 for free
    non-commercial mods or TripoSG as the fallback. [Repair open meshes](../../../docs/monster-authoring.md#open-mesh-repair)
    and bake the generator's PBR onto the game mesh. Fit the body and asymmetry to the brief.
