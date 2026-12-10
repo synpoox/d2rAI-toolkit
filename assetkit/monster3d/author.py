@@ -105,6 +105,16 @@ def stretch(W):
     return rigid(W)[:3, :3].T @ W[:3, :3]
 
 
+def write_track(cw, tr, motion, F):
+    """motion (q, p, ts) from the master rewrites the track: it is unit scale against the master's bind, and set_track
+    resets the donor's scale curve, so the bind-scale fix F would only shrink the bone (I @ F = the bind's inverse
+    scale). F (clip_scale_fix) applies to a track left on the donor's clip."""
+    if motion is not None:
+        cw.set_track(tr, *motion)
+    elif F is not None:
+        cw.scale_track(tr, F)
+
+
 def clip_scale_fix(donor_world, bind_world):
     """The 3x3 that `hd` right-multiplies a bone's clip scale-shear by when the master's bind lacks the donor bind's
     scale (fit_bones dropped it), so the donor clip's scale relative to the bind is kept; None when nothing to fix."""
@@ -621,10 +631,7 @@ def cmd_hd(a):
         for tg in an["TrackGroups"]:
             for tr in tg["TransformTracks"]:
                 i = idx.get(tr["Name"])
-                if i is not None:
-                    cw.set_track(tr, Q[:, i], P[:, i], ts)
-                if tr["Name"] in fix:
-                    cw.scale_track(tr, fix[tr["Name"]])
+                write_track(cw, tr, None if i is None else (Q[:, i], P[:, i], ts), fix.get(tr["Name"]))
         an["Duration"] = float(L)
         report["clips"][slot] = {"from": "neutral (held)" if held else src, "length": round(L, 4), "samples": len(ts)}
         for r, (mv, kids) in moved.items():

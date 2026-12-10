@@ -215,6 +215,7 @@ class ClipWriter:
             kinds.get("CurveDataHeader_" + k) or float_curve(k)
             for k in ("DaK32fC32f", "D4Constant32f", "D3Constant32f", "DaConstant32f"))
         self.real = self.tmpl_k.obj["Knots"][0].td
+        self.tmpl_i = kinds.get("CurveDataHeader_DaIdentity")
 
     @staticmethod
     def header(tmpl, degree):
@@ -232,9 +233,18 @@ class ClipWriter:
         hk, h = self.header(tmpl, 0)
         return dm.Variant(tmpl.td, dm.Obj(tmpl.obj.td, {hk: h, "Padding": 0, "Controls": [float(x) for x in values]}))
 
+    def identity_scale(self):
+        """A fresh identity scale-shear curve: a copy of the file's DaIdentity, else one float key of the 3x3 identity."""
+        t = self.tmpl_i
+        if t is None:
+            return self.curve_k([0.0], np.eye(3).ravel(), 0)
+        return dm.Variant(t.td, dm.Obj(t.obj.td, {n: (dm.Obj(v.td, dict(v.f)) if isinstance(v, dm.Obj) else v)
+                                                  for n, v in t.obj.f.items()}))
+
     def set_track(self, tr, qs, ps, ts):
         """Orientation quaternions qs (n, 4) and positions ps (n, 3) at times ts into the track `tr`; a track that does
-        not move becomes a constant."""
+        not move becomes a constant. The donor's scale-shear curve is reset to identity, since the new motion carries
+        unit scale (scale_track applies any bone-scale fix on top afterwards)."""
         qs = np.array(qs, float)
         for i in range(1, len(qs)):          # one hemisphere, so the interpolation takes the short way
             if qs[i] @ qs[i - 1] < 0:
@@ -244,6 +254,8 @@ class ClipWriter:
                                                else self.curve_k(ts, qs.ravel()))
         tr["PositionCurve"]["CurveData"] = (self.curve_c(self.tmpl_p, ps[0]) if np.abs(ps - ps[0]).max() < 1e-6
                                             else self.curve_k(ts, ps.ravel()))
+        if tr.get("ScaleShearCurve") is not None:
+            tr["ScaleShearCurve"]["CurveData"] = self.identity_scale()
 
     def scale_track(self, tr, F):
         """Right-multiply the track's scale-shear curve by F (3x3): every control, so the curve stays exact."""
