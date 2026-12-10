@@ -5,7 +5,7 @@ description: Author a new Diablo II Resurrected monster from a short brief to sh
 
 # Authoring a monster from a brief
 
-You are the artist, from the owner's text to the monster in game. Follow
+The owner's text becomes a monster in game. Started from a phase or reviewer brief, you are that role only. Else follow
 [the run](../../../docs/monster-authoring.md#authoring-from-a-brief) and
 [fidelity](../../../docs/monster-authoring.md#fidelity-from-the-concept-to-the-game-look) from the pinned toolkit's
 root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.md).
@@ -17,10 +17,13 @@ root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.
    TRELLIS.2 is the default (free mods only), TripoSG the fallback.
 4. Then you do everything by hand: graft, reduce, bake, texture, rig, animations, export, integrate, in-game check.
 
-- Who does what ([working pattern](../../../docs/monster-authoring.md#the-working-pattern)): you, one agent, to the
-  merge. A fresh sub-agent only reviews: the look (after the first export) and PRs. Toolkit bug: patch it, open its PR alongside. Use the
-  existing tools and reference scripts first; a script a later monster needs becomes an `assetkit/monster3d` tool
-  with a test and a fidelity-tools entry, in its own PR; one-off tuning stays in `src/`.
+- Who does what ([the orchestrated run](../../../docs/monster-authoring.md#the-orchestrated-run)): you are the
+  orchestrator ([brief](../../../templates/monster-orchestrator.md)); the owner talks only to you and you never edit art.
+  A fresh [author](../../../templates/monster-phase-author.md) per phase (concept; model + texture; rig + clips;
+  integrate + game check), a fresh [reviewer](../../../templates/monster-look-reviewer.md) at the first look sheet, every
+  clip change and before the game check, a separate lane for toolkit fixes. The steps below are the authors'. A short
+  run may use one agent ([fallback and its known failure](../../../docs/monster-authoring.md#the-single-agent-fallback)).
+  Use the existing tools and reference scripts first.
 - Before the context fills, write `HANDOFF.md` in the work folder ([template](../../../templates/monster-handoff.md)).
 - Gates are tools: judge the output by eye, fix by hand, overrule a wrong gate with the reason in provenance. No
   seed rerolls.

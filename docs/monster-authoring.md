@@ -238,32 +238,84 @@ set i > 0 reads `set<i>_roughness.png` / `set<i>_metal.png` when present, else t
   whole. A direction whose streams pass the format's 20-bit size limit fails with an error: use fewer or smaller frames.
 - Click-targeting uses the current mode's COF box; `legacy` writes the union of the mode's frame boxes.
 
-## The working pattern
+## The orchestrated run
 
-How the King Leoric run worked once it ran this way (its last two hours, rig to merge, needed no owner input):
+The default for a monster from a brief. One thin orchestrator keeps the owner's rules and the process; fresh sessions
+do the art; other fresh sessions look at it. It exists because the one-agent run on Lucion (#570) was summarized several
+times, each summary kept the tasks and dropped the process, and the author judged its own work.
 
-- **One artist agent from concept to merge.** The same agent writes the brief, makes the concept, models, textures,
-  rigs, animates, integrates, checks in game and opens the mod PR. The owner approves the concept and nothing else.
-  Recolour or lift the look only when the owner asks.
-- **Toolkit bugs are patched in place.** Fix it in the toolkit worktree the run uses, open the toolkit PR alongside
-  and keep going; the run does not wait for it. Toolkit PRs merge before the mod PR.
-- **Sub-agents only review.** A fresh agent gives the independent look review ([the look review](#the-look-review))
-  and reviews PRs. It is never handed part of the art.
+A session is an agent that starts with no part of another's conversation (a sub-agent or a lane).
+
+### Roles
+
+| Role | Starts | Ends | Brief |
+|-|-|-|-|
+| Orchestrator: the only one the owner talks to; never edits art | with the owner's brief | after the mod PR merges | [monster-orchestrator.md](../templates/monster-orchestrator.md), kept as `<work>/ORCHESTRATOR.md` |
+| Author: one per phase | when the phase before it ended | when its phase is done or its context is long, after writing `HANDOFF.md` and reporting | [monster-phase-author.md](../templates/monster-phase-author.md) |
+| Look reviewer: fresh every time | at the three review points | after its report | [monster-look-reviewer.md](../templates/monster-look-reviewer.md) |
+| Toolkit lane | when a toolkit bug or a reusable script comes up mid-run | when its PR is open and reviewed | [lane-prompt.md](../templates/lane-prompt.md) |
+
+The orchestrator's brief holds the run's paths, the owner's rules quoted verbatim, the process checklist and a table of
+sessions. An author's holds the phase, what to read first, the paths, the owner's rules verbatim and when the phase is
+done. A reviewer's holds only the concept and the sheets: no handoff, provenance or author's notes.
+
+### Author phases
+
+Each starts from the brief and `HANDOFF.md` (the concept session from the brief alone) and ends by writing
+`HANDOFF.md`, with its "Process steps owed" filled in for that phase and the next.
+
+| Phase | Done when |
+|-|-|
+| Concept | [the concept set](#the-concept-set) is in `concept/` and the owner approved it |
+| Model + texture | mesh, graft, bake and texture done; a first export and `review look` sheet (a first rig fit is enough) |
+| Rig + clips | the hand-fit rig and every mode's clip, with `review clips` grids and GIFs read |
+| Integrate + game check | exported, in the mod, every mode seen in HD and Legacy in a slot, game closed, mod PR open |
+
+### Reviews and the owner
+
+- A reviewer looks at: the first look sheet; the clip grids and GIFs after every round of clip changes; the latest
+  sheets before the game check. The orchestrator starts it, so the author cannot skip it.
+- The reviewer's report goes to the author, who answers each note in `provenance.md` (changed, or why not).
+- The owner sees a round only after that. Concept approval is still the only [owner stop](#owner-stop): later rounds
+  are shown, not waited on. The orchestrator runs `author approve` on the owner's explicit yes.
+- No gates and no automated pass/fail: reviews advise and the run is driven by eye.
+
+### Owner messages
+
+The owner talks only to the orchestrator.
+
+- A rule goes into `ORCHESTRATOR.md` word for word, then to every session it binds and every later brief.
+- Feedback on a phase goes, quoted, to that phase's author; a new one when the old one ended or its context is long.
+- A toolkit problem goes to the toolkit lane. The author keeps authoring, working round it in `<work>/src/`; the lane
+  says which commit to pick up. Toolkit PRs merge before the mod PR.
+- A status question the orchestrator answers itself.
+
+### Rules for every session
+
 - **The tool rule.** Before writing a script, look for a tool (`docs/monster-fidelity-tools.md`) or a script in the
   reference run ([`examples/monster_author/leoric`](../examples/monster_author/leoric/README.md)). A script a later
   monster would need again becomes a tool in `assetkit/monster3d`, with a test and a line in
   monster-fidelity-tools.md, in its own PR, during the run. Tuning for the one monster stays in its `src/` folder.
 - **A handoff before the context fills.** Write `<work>/HANDOFF.md` from
-  [templates/monster-handoff.md](../templates/monster-handoff.md): state, the owner's rules in force (quoted), known
-  issues, next steps. A fresh agent continues from that file and the prompt.
+  [templates/monster-handoff.md](../templates/monster-handoff.md): state, the process steps owed, the owner's rules in
+  force (quoted), known issues, next steps.
 - **Generators.** `python -m assetkit.monster3d gen doctor` lists each image and mesh adapter and whether its
   interpreter, repository and weights are present, and which one `[monster3d.gen]` selects.
+
+### The single-agent fallback
+
+For a short run (a recolour, a small fix to a shipped monster, no sub-agents available): one agent does every phase and
+opens its own toolkit PRs alongside. It still uses fresh sub-agents for the look reviews where it can. Known failure:
+context summaries keep the task list and drop the process (read every frame, look review before the game check, no
+gates). Write the process steps owed into `HANDOFF.md` from the start and reread it after every summary; move to the
+orchestrated run if the work outgrows one context.
 
 ## Authoring from a brief
 
 The [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill is an agent-driven run: the agent is the
 artist and takes the owner's plain text to a fully modelled, animated monster in D2R. The owner steps in once, to
-approve the concept. Every other step, including the hand fixes, is the agent's.
+approve the concept. Every other step, including the hand fixes, is the agent's. "The agent" below is whichever author
+session holds the phase in [the orchestrated run](#the-orchestrated-run).
 
 1. **Brief.** The agent turns the owner's text into `<work>/brief.md`: `key: value` lines (`name`, `donor`, `size`,
    `project`, optional `unit`, `body_material`, `canvas`, `anchor`, `palette`, `absent`, `holds`) and the description,
@@ -305,8 +357,8 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    with a changed prompt or crop. Thresholds are not loosened to pass. When a gate is wrong for this design (a part the
    gate does not model), the agent decides, writes the gate, its value and the reason into the provenance
    (`manifest.json` and the run notes) and continues. The owner is never asked to lower a gate.
-7. **Toolkit bugs.** Patch the toolkit locally to keep the run going and open a toolkit PR with the fix alongside; do not
-   wait for its review or merge.
+7. **Toolkit bugs.** Report it to the orchestrator for a toolkit lane and keep going; do not wait for its review or
+   merge (in [the fallback](#the-single-agent-fallback), patch it and open the PR yourself).
 8. **Judge.** Score every rubric item in `qa/<round>/judge.json` 1 to 5 from `look.png`, `anim.png` and `hdleg.png`
    against the concept, with the look review's notes in hand ([the look review](#the-look-review)), then run again; a
    low score's notes go into the fix or the revision prompt.
@@ -319,7 +371,7 @@ approve the concept. Every other step, including the hand fixes, is the agent's.
    `author manifest` lists the crops by hash. A reviewer reads the crops without the game.
 10. **Done** when the monster is in game with screenshots of every mode, `author manifest` (provenance, with every
    overruled gate and its reason) is written and the mod PR has passed independent review and is merged (by the
-   orchestrator when there is one, else by the artist; [ai-workflow](ai-workflow.md)). Work folders, renders,
+   orchestrator, or by the artist in a fallback run with none; [ai-workflow](ai-workflow.md)). Work folders, renders,
    generated images and meshes stay out of Git.
 
 ### The concept set
@@ -525,16 +577,17 @@ For other settings call `python -m assetkit.view render <unit json> --dir64 0,16
 
 ### The look review
 
-Someone other than the author looks at the model before the owner or the game does. Twice: after the first
-`review look`, and before the in-game check. Start a fresh agent (no part of this conversation) and give it only:
+Someone other than the author looks at the model before the owner or the game does: after the first `review look`,
+after every round of clip changes, and before the in-game check. Start a fresh agent (no part of this conversation) with
+[monster-look-reviewer.md](../templates/monster-look-reviewer.md) and give it only:
 
 - the approved concept sheets (`concept/`),
-- the look sheet (`review/<n>/look.png`: the model at x1 and x4 next to the native unit) and, before the game check,
-  the clip grids and GIFs (`review clips`) or the qa round's sheets,
+- the look sheet (`review/<n>/look.png`: the model at x1 and x4 next to the native unit); after a clip change and
+  before the game check, the clip grids and GIFs (`review clips`) and the qa round's sheets,
 - its form: `review/<n>/look.json`, which `review look` writes next to `look.png`. It holds the rubric items a still
   can answer (head and face, colour and materials, seams, speckle, floating pieces), each scored 1 (bad) to 5 (matches
-  the concept), and `notes`. Before the game check, give it the clip grids and GIFs too and ask for a line on clip
-  readability in `notes`.
+  the concept), and `notes`. With clip grids and GIFs, it also writes a line on clip readability in `notes` (or in
+  `review/<n>/review.md` when the folder has no `look.json`).
 
 Brief: "You review a game monster against its approved concept. You did not make it. Look at every sheet at full size.
 Score each item in look.json 1 to 5 and write one note per item on what differs from the concept or the native

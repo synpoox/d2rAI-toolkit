@@ -21,6 +21,16 @@ What is finished and what the owner approved (concept approval is the only owner
 | Export and stage | `<work>/export/`, `<work>/stage/overlay` |
 | Mod worktree and branch | `<path>`, branch `<branch>` from `<base>`, <committed / uncommitted> |
 
+## Process steps owed
+
+Carry these across every context summary: a summary keeps the task list and drops the process (the Lucion run lost
+them and repeated the Leoric misses). Tick what is done for the current round, by date.
+- [ ] Every line `review clips` printed read; every frame of every facing of every touched clip read by eye.
+- [ ] Look review by a fresh agent after the first `review look` ([the look review](../docs/monster-authoring.md#the-look-review)).
+- [ ] Look review by a fresh agent on this round's grids and GIFs before any game check; its notes answered in provenance.
+- [ ] Owner preview (GIFs) only after both of the above.
+- No gates: numbers only say where to look.
+
 ## Owner rules in force
 
 The owner's words that still bind this run, one per line (hold and grip, clips the owner approved, branch and PR
@@ -41,5 +51,6 @@ Numbered, each with where it shows and the fix in mind:
 
 ## Process
 
-Follow the skill `d2r-monster-author`, `docs/monster-authoring.md` and `docs/monster-fidelity-tools.md`. Toolkit
-bugs met on the way: patch them in place and open the toolkit PR alongside; do not stop the run for them.
+Follow the skill `d2r-monster-author`, `docs/monster-authoring.md` ([the orchestrated
+run](../docs/monster-authoring.md#the-orchestrated-run)) and `docs/monster-fidelity-tools.md`. Toolkit bugs met on the
+way go to the orchestrator for a toolkit lane (in a single-agent run, open the PR yourself); do not stop the run for them.
