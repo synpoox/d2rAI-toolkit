@@ -574,6 +574,20 @@ def chain_donor_clip(clip, have):
     return next((w for w in want + ["neutral"] if w in have), sorted(have)[0])
 
 
+def chain_donor_for_role(monster, role, clip, have):
+    """Resolve a destination clip's source for a selector in native.chains."""
+    native = monster.get("native", {})
+    overrides = native.get("chain_clips", {}).get(role, {})
+    missing = object()
+    source = by_clip(overrides, monster.get("aliases"), clip, missing)
+    if source is missing:
+        return chain_donor_clip(clip, have)
+    if not isinstance(source, str) or source not in have:
+        donor = native["chains"][role]
+        raise ValueError("native.chain_clips: %s clip %s requests %r, which donor %s lacks" % (role, clip, source, donor))
+    return source
+
+
 def native_donors(monster):
     """The donors whose native clips the modes use: the monster's own donor (name-matched) and others (by chains),
     and the donors that drive whole chain roles (native.chains, such as {"wing": "megademon1"})."""

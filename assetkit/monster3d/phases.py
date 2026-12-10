@@ -33,7 +33,8 @@ def _sh(cmd: list, ok=(0,)) -> subprocess.CompletedProcess:
     cmd = [str(c) for c in cmd]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=common.child_env())
     if r.returncode not in ok:
-        raise RuntimeError("exit %d from %s\n%s" % (r.returncode, " ".join(cmd), ((r.stderr or "") + (r.stdout or ""))[-1500:]))
+        detail = "\n".join(filter(None, (r.stdout, r.stderr)))
+        raise RuntimeError("exit %d from %s\n%s" % (r.returncode, " ".join(cmd), detail[-1500:]))
     return r
 
 

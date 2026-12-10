@@ -169,7 +169,11 @@ def cmd_clips(a):
         act.use_frame_range = True
         report["clips"][name] = {"kind": clips.clip_kind(T, name), "keys": [round(k[0], 4) for k in keys]}
         print("clip", name, report["clips"][name], flush=True)
-    role_donors = mc.get("native", {}).get("chains", {})
+    native = mc.get("native", {})
+    role_donors = native.get("chains", {})
+    unknown = sorted(set(native.get("chain_clips", {})) - set(role_donors))
+    if unknown:
+        raise SystemExit("clips: native.chain_clips selectors must also be in native.chains: %s" % ", ".join(unknown))
     if role_donors:
         missing = sorted(set(role_donors.values()) - set(srcs))
         if missing:
@@ -181,10 +185,13 @@ def cmd_clips(a):
                   if b in rig.data.bones}
             if not cb:
                 raise SystemExit("clips: native.chains names role %s, which the rig has no chain of" % role)
+            src = srcs[donor]
+            source_clips = src[3]
             for name in names:
                 loop = bool(T["clips"][clips.clip_kind(T, name) or "neutral"].get("loop"))
-                d = key_chain_donor(rig, bones, offs, srcs[donor], bpy.data.actions[name], cb, clips.clip_length(mc, name), loop,
-                                    clips.calm_at(clips.calm(mc, name)[0], 0.0), clips.chain_rest_pull(mc, name))
+                d = clips.chain_donor_for_role(mc, role, name, source_clips)
+                key_chain_donor(rig, bones, offs, src, d, bpy.data.actions[name], cb, clips.clip_length(mc, name), loop,
+                                clips.calm_at(clips.calm(mc, name)[0], 0.0), clips.chain_rest_pull(mc, name))
                 print("chains", role, name, "<-", donor, d, flush=True)
         report["native_chains"] = role_donors
     for n in report["moved_events"]:
@@ -470,14 +477,12 @@ def key_native(rig, bones, offs, src, name, plan, skip, posture):
     return act
 
 
-def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop, scale=1.0, pose=1.0):
-    """Re-key `chain_bones` of action `act` from the donor clip clips.chain_donor_clip picks, retargeted: a loop plays
+def key_chain_donor(rig, bones, offs, src, dclip, act, chain_bones, length, loop, scale=1.0, pose=1.0):
+    """Re-key `chain_bones` of action `act` from donor clip `dclip`, retargeted: a loop plays
     whole donor cycles (the seam meets), a one-shot the donor clip no faster than clips.MAX_RATE around its middle
     (clips.fit_span). `scale` < 1 shrinks the motion about its own mean pose (an idle keeps the posture, not the
     beat). `pose` < 1 turns that mean pose part of the way back to the rest pose (clips.chain_rest_pull), the motion about it
-    kept. The rest of the action is kept. Returns the donor clip's name."""
-    names, _par, _bind, src_clips = src
-    dclip = clips.chain_donor_clip(act.name, set(src_clips))
+    kept. The rest of the action is kept."""
     fr, chans = retarget(rig, bones, offs, src, dclip, {b.name for b in bones} - set(chain_bones))
     fr = np.array(fr, float)
     dur = (fr[-1] - fr[0]) / 25.0
@@ -508,7 +513,6 @@ def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop, scale
     f0, f1 = act.frame_range
     use_action(rig, act)
     key_channels(act, rig, [f0 + u * (f1 - f0) for u in us], out)
-    return dclip
 
 
 def _chain_order(rig, bones):

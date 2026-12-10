@@ -688,6 +688,12 @@ is reported as such (advice), never as a review.
   `"native": {"chains": {"wing": "megademon1"}}`. Loops play whole donor cycles; one-shots keep the rate cap. The
   secondary springs ride those keys. A secondary chain whose root hangs on a skipped (`rig_ignore`) bone follows the
   nearest body bone, so it falls with the body in death instead of floating.
+- Choose another source clip for a chain role in a specific action with
+  `"native": {"chains": {"wing": "megademon1"}, "chain_clips": {"wing": {"dash": "attack1"}}}`.
+  Each selector must match a key in `native.chains` (for example `wing` or `wing_L`). The inner keys name
+  destination actions and the values name clips in that selector's donor. An action that also has an alias source
+  can inherit that source action's setting. Omitted entries use automatic selection. Named clips must exist in the donor.
+  When a role and a side-specific selector both match a chain, the last matching entry in `native.chains` applies.
 - Check stretch after any secondary change: smoothing the master's weights (30 passes) fixed fin fanning where hop
   limits and weight moves made it worse.
 - Clips survive a re-bind: `clips_bl.py dump` writes a master's actions as a source, `clips_bl.py reapply` keys them
