@@ -120,20 +120,12 @@ def sample_clip(sk: gr2.Skeleton, clip: gr2.Clip, fps: float) -> np.ndarray:
 
 def state_machine(fs, unit_logical: str, clips: dict, classic: dict | None) -> dict | None:
     """Modes of the unit's state machine as the page's player needs them (player.Player's rules, per mode token)."""
-    if fs is None or not unit_logical.lower().endswith(".json"):
-        return None
-    u = json.loads(fs.read(unit_logical).decode("utf-8"))
-    smf = None
-    for e in u.get("entities", []):
-        for c in e.get("components", []):
-            if c.get("type") == "UnitRootComponent" and c.get("state_machine_filename"):
-                smf = c["state_machine_filename"]
+    smf = player.state_machine_path(fs, unit_logical)
     if not smf:
         return None
-    logical = smf[len("data/"):] if smf.lower().startswith("data/") and not fs.exists(smf) else smf
-    if not fs.exists(logical):
+    if not fs.exists(smf):
         return {"file": smf, "missing": True}
-    sm = player.StateMachine.from_json(fs.read(logical))
+    sm = player.StateMachine.from_json(fs.read(smf))
     pl_clip = player.Player(sm, clips, classic, timing="clip")
     pl_cls = player.Player(sm, clips, classic, timing="classic")
     modes = {}

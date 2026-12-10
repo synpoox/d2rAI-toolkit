@@ -54,9 +54,10 @@ def animation_keys(data):
 
 def read_json(path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def write_json(path, value):
@@ -82,9 +83,10 @@ class Frames:
     def animation(self, path):
         raw = self.digest(path)
         if raw not in self.parsed:
-            index = self.root / ("animation-" + raw + ".json")
-            clips = read_json(index)
-            if clips is None:
+            index = self.root / ("animation-" + key([self.tool, raw]) + ".json")
+            entry = read_json(index)
+            clips = entry.get("clips")
+            if not isinstance(clips, dict) or entry.get("digest") != key(clips):
                 data = path.read_bytes()
                 if hashlib.sha256(data).hexdigest() != raw:
                     raise RuntimeError("animation changed during review: %s" % path)
@@ -93,7 +95,7 @@ class Frames:
                 except TypeError:
                     # Unknown Granny value: any edit to this file must invalidate its clips.
                     clips = {name: raw for name in gr2.load_clips(data)}
-                write_json(index, clips)
+                write_json(index, {"clips": clips, "digest": key(clips)})
             self.parsed[raw] = clips
         return self.parsed[raw]
 
@@ -113,12 +115,12 @@ class Frames:
 
     def restore(self, args, clip, out, names):
         entry = read_json(self.root / (args + ".json"))
-        if not entry:
+        frames, inputs = entry.get("frames"), entry.get("inputs")
+        if not isinstance(frames, dict) or set(frames) != names or not isinstance(inputs, dict) or not inputs:
             return False
-        frames = entry["frames"]
         source = self.root / key(entry)
-        if (set(frames) != names or not all((source / n).is_file() and sha(source / n) == h for n, h in frames.items())
-                or self.inputs(entry["inputs"], clip) != entry["inputs"]):
+        if (self.inputs(inputs, clip) != inputs
+                or not all((source / n).is_file() and sha(source / n) == h for n, h in frames.items())):
             return False
         out.mkdir(parents=True, exist_ok=True)
         for n in names:
@@ -126,9 +128,9 @@ class Frames:
         return True
 
     def save(self, args, clip, out, names, frames):
-        traces = [(read_json(out / ("f%02d.metrics.json" % i)) or {}).get("input_hashes") for i in range(frames)]
+        traces = [read_json(out / ("f%02d.metrics.json" % i)).get("input_hashes") for i in range(frames)]
         trace = traces[0]
-        if not trace or any(t != trace for t in traces):
+        if not isinstance(trace, dict) or not trace or any(t != trace for t in traces):
             return
         # Tie the cache to the bytes the batch process read. If an edit raced the render, leave the entry unpublished.
         for logical, value in trace.items():

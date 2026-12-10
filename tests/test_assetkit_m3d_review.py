@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -82,6 +83,28 @@ class Resolve(unittest.TestCase):
         self.assertEqual([c for _m, c, _t in out], ["skill1", "neutral", "walk"])
         self.assertTrue(any("cast" in n and "skill1" in n for n in notes))
         self.assertTrue(any(n.startswith("WL") for n in notes))
+
+    def test_declared_overlay_state_wins_over_base_conventional_path(self):
+        from assetkit.view import export_web, vfs
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            overlay, base = root / "overlay", root / "base"
+            for layer, state_file, clip in ((base, "u_state_machine.json", "cast"), (overlay, "boss.json", "skill1")):
+                folder = layer / "hd/character/enemy/u"
+                folder.mkdir(parents=True)
+                (folder.with_suffix(".json")).write_text(json.dumps({"entities": [{"components": [{
+                    "type": "UnitRootComponent", "state_machine_filename": "data/hd/character/enemy/u/" + state_file,
+                }]}]}))
+                (folder / state_file).write_text(json.dumps({"states": [
+                    {"name": "sc", "stateId": 0, "modeId": 7, "animationBindings": {"hth": [clip]}}]}))
+            roots = [str(overlay), str(base)]
+            plan = [("SC", "cast", [0.0, 0.1])]
+            unit = "data/HD/character/enemy/u.json"
+            resolved, _ = review.resolve_clips(unit, roots, plan)
+            self.assertEqual(resolved[0][1], "skill1")
+            report = export_web.state_machine(vfs.Layered(vfs.parse_roots(roots)), unit, {}, None)
+            self.assertEqual(report["modes"]["sc"]["clip"], "skill1")
 
     def test_edge(self):
         im = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
@@ -165,7 +188,7 @@ class IncrementalClips(unittest.TestCase):
             overlay, base = work / "overlay", work / "base"
             for root in (overlay, base):
                 (root / "u/animation").mkdir(parents=True)
-            animation = base / "u/animation/combined.animations"
+            animation = overlay / "u/animation/combined.animations"
             animation.write_text('{"neutral":"n1","walk":"w1"}')
             state = overlay / "u/u_state_machine.json"
             state.write_text('{"states":[]}')
@@ -202,10 +225,26 @@ class IncrementalClips(unittest.TestCase):
                 self.assertEqual(cold, both)
                 self.assertEqual(cycle(), (set(), outputs))
                 self.assertEqual(decode.call_count, 1)
+                relocated = work / "fresh-hd-export"
+                shutil.copytree(overlay, relocated)
+                args.root[0] = str(relocated)
+                animation = relocated / animation.relative_to(overlay)
+                state = relocated / state.relative_to(overlay)
+                overlay = relocated
+                self.assertEqual(cycle(), (set(), outputs))
+                self.assertEqual(decode.call_count, 1)
                 payload = next((work / "review-cache").glob("*/f00_d00.png"))
                 payload.write_bytes(b"broken cache")
                 self.assertEqual(len(cycle()[0]), 1)
                 self.assertEqual(cycle(), (set(), outputs))
+                index = next(p for p in (work / "review-cache").glob("*.json") if not p.name.startswith("animation-"))
+                index.write_text('{"inputs": {}}')
+                self.assertEqual(len(cycle()[0]), 1)
+                self.assertEqual(cycle(), (set(), outputs))
+                animation_index = next((work / "review-cache").glob("animation-*.json"))
+                animation_index.write_text('{"clips": {}}')
+                self.assertEqual(cycle(), (set(), outputs))
+                self.assertEqual(decode.call_count, 2)
                 animation.write_text('{"neutral":"n1","walk":"w2"}')
                 self.assertEqual(cycle()[0], {"walk"})
                 m.write_text(json.dumps({"modes": {**MONSTER["modes"], "WL": {"clip": "walk", "frames": 6, "speed": 208}}}))
@@ -215,6 +254,10 @@ class IncrementalClips(unittest.TestCase):
                 for dep in ("body.model", "rig.skeleton", "albedo.texture"):
                     (overlay / dep).write_text("override")
                     self.assertEqual(cycle()[0], both)
+                args.root.reverse()
+                self.assertEqual(cycle()[0], both)
+                args.root.reverse()
+                self.assertEqual(cycle()[0], both)
                 state.write_text('{"states": []}')
                 self.assertEqual(cycle()[0], both)
                 args.clips = "WL"

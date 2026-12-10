@@ -201,16 +201,19 @@ def resolve_clips(unit, roots, plan, *, fs=None, animation=None, state=None):
     under a root) when there is one, else monster.json's name. Returns (plan with resolved names, notes): a note for
     every mode the state machine does not bind, or whose clip is not in combined.animations (the viewer would show the
     rest pose)."""
-    from assetkit.view.player import StateMachine
-    from assetkit.view import gr2, vfs
+    from assetkit.view import gr2, player, vfs
     fs = fs if fs is not None else vfs.Layered(vfs.parse_roots(roots))
     folder = Path(vfs.normalise(unit)).with_suffix("")
     stem = folder.as_posix()
-    sm_hit = fs.resolve("%s/%s_state_machine.json" % (stem, folder.name))
-    if sm_hit is None:
-        sm_hit = next((h for h in fs.walk(stem, "_state_machine.json") if Path(h.logical).parent == folder), None)
+    declared = player.state_machine_path(fs, unit)
+    if declared:
+        sm_hit = fs.resolve(declared)
+    else:
+        sm_hit = fs.resolve("%s/%s_state_machine.json" % (stem, folder.name))
+        if sm_hit is None:
+            sm_hit = next((h for h in fs.walk(stem, "_state_machine.json") if Path(h.logical).parent == folder), None)
     sm_bytes = sm_hit.path.read_bytes() if sm_hit is not None else None
-    sm = StateMachine.from_json(sm_bytes.decode("utf-8")) if sm_bytes is not None else None
+    sm = player.StateMachine.from_json(sm_bytes) if sm_bytes is not None else None
     if state is not None:
         import hashlib
         state.append(hashlib.sha256(sm_bytes).hexdigest() if sm_bytes is not None else None)
@@ -286,9 +289,8 @@ def clips(a, render=run_all):
         batch = [render_cmd(a.unit, a.root, tmp, "f%02d" % i, dirs, clip, t, a.scale, size) + hide
                  for i, t in enumerate(times[:-1])]
         if cache and batch:
-            # The full render arguments encode facing, framing, light rig and part filters. Output paths vary by round.
-            signature = batch[0][3:]
-            signature[signature.index("--out") + 1] = ""
+            # Scratch roots and output folders move between rounds. Frames.restore checks the current layered inputs.
+            signature = render_cmd(a.unit, [], "", "f00", dirs, clip, times[0], a.scale, size)[3:] + hide
             token = review_cache.key([cache.tool, signature, times, state])
             names = {"f%02d_d%02d.png" % (i, d) for i in range(len(batch)) for d in dirs}
             if cache.restore(token, clip, tmp, names):
