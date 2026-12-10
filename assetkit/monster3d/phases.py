@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 BL = Path(__file__).with_name("blender")
@@ -204,15 +205,45 @@ def export_inputs(w) -> list:
     return [w.dir / "monster.json", w.dir / "master.blend", *sorted((w.dir / "texture").glob("*.png"))]
 
 
+def export_hd(w, dest):
+    _blender(w.dir / "master.blend", "author_bl.py", "export", dest / "export")
+    _author(w, "hd", dest / "export", dest / "stage")
+
+
+def export_legacy(w, dest, modes=()):
+    only = ["--only", ",".join(modes)] if modes else []
+    _blender(w.dir / "master.blend", "author_bl.py", "render", w.dir / "monster.json", dest / "render", *only)
+    _author(w, "legacy", dest / "render", dest / "data", *only)
+
+
 def export_run(w) -> list:
     for n in ("export", "stage", "render", "data"):
         shutil.rmtree(w.dir / n, ignore_errors=True)       # phase-owned folders: no stale file reaches qa or the project
-    m, mj = w.dir / "master.blend", w.dir / "monster.json"
-    _blender(m, "author_bl.py", "export", w.dir / "export")
-    _author(w, "hd", w.dir / "export", w.dir / "stage")
-    _blender(m, "author_bl.py", "render", mj, w.dir / "render")
-    _author(w, "legacy", w.dir / "render", w.dir / "data")
+    export_hd(w, w.dir)
+    export_legacy(w, w.dir)
     return ["export/export.json", *_files(w, "stage/overlay", "data")]
+
+
+def preview_export(w, target, modes=()) -> Path:
+    """Build just the requested output in a fresh folder outside the runner's final export and state."""
+    if modes:
+        configured = {m.upper(): m for m in _json(w.dir / "monster.json")["modes"]}
+        unknown = set(modes) - configured.keys()
+        if unknown:
+            raise ValueError("unknown legacy mode(s): " + ", ".join(sorted(unknown)))
+        modes = [configured[m] for m in modes]
+    root = w.dir / "preview-export"
+    root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".pending-", dir=root) as tmp:
+        pending = Path(tmp) / "output"
+        pending.mkdir()
+        if target == "hd":
+            export_hd(w, pending)
+        else:
+            export_legacy(w, pending, modes)
+        out = root / (target + "-" + Path(tmp).name.removeprefix(".pending-"))
+        pending.rename(out)
+    return out
 
 
 # ---- integrate ----------------------------------------------------------------------------------------------------

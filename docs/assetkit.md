@@ -66,6 +66,36 @@ with the [sign-off verbs](../assetkit/signoff/HARNESS.md). Use the fork's [slot 
 and capture before calling the offline sign-off comparison. A project can configure a compatible sign-off backend
 and seat hook. The upstream `seats = "testing"` adapter requires a shared seat API supplied by that framework.
 
+## Preview an authored monster
+
+Use the current Blender master and choose the output you want to inspect. An HD preview builds the complete HD
+overlay because clips share its rig, materials, animation file and state machine. A Legacy preview can render and
+encode individual mode codes. Each command prints a fresh directory under `<work>/preview-export`.
+
+```text
+python -m assetkit.monster3d author preview-export <work> hd
+python -m assetkit.monster3d author preview-export <work> legacy --modes WL,A1
+```
+
+Use the HD preview's `stage/overlay` as the first root for clip review. Pick mode codes or clip names with
+`--clips`. Repeat `--hide part:<name>`, `--hide mesh:<name>`, or `--hide material:<text>` to focus on parts.
+With `--incremental`, local extracted roots reuse matching frames from `<work>/review-cache` in each new review
+round. Per-clip motion and timing edits rerender the affected clips. Shared geometry, rig, material or state
+changes rerender affected previews together. The cache contains generated files and can be removed to reclaim space.
+
+```text
+python -m assetkit.monster3d review clips --work <work> --monster <work>/monster.json --unit <unit.json> --root <preview>/stage/overlay --root <base-data> --clips WL,A1 --incremental
+```
+
+For the full export, run the ordinary export phase. For fresh, complete clip grids and GIFs, use the final stage
+overlay as the first root and omit the clip filters and `--incremental`. See the [authoring guide](monster-authoring.md)
+for the rest of the review and integration workflow.
+
+```text
+python -m assetkit.monster3d author run <work> --only export
+python -m assetkit.monster3d review clips --work <work> --monster <work>/monster.json --unit <unit.json> --root <work>/stage/overlay --root <base-data>
+```
+
 ## Upstream synchronization
 
 Source snapshot: [Nugwa628/d2rAI-toolkit at 4029d2d](https://github.com/Nugwa628/d2rAI-toolkit/tree/4029d2dc6c986243fab55fab569c3ea61d7c4018).

@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -83,6 +84,28 @@ class Resolve(unittest.TestCase):
         self.assertTrue(any("cast" in n and "skill1" in n for n in notes))
         self.assertTrue(any(n.startswith("WL") for n in notes))
 
+    def test_declared_overlay_state_wins_over_base_conventional_path(self):
+        from assetkit.view import export_web, vfs
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            overlay, base = root / "overlay", root / "base"
+            for layer, state_file, clip in ((base, "u_state_machine.json", "cast"), (overlay, "boss.json", "skill1")):
+                folder = layer / "hd/character/enemy/u"
+                folder.mkdir(parents=True)
+                (folder.with_suffix(".json")).write_text(json.dumps({"entities": [{"components": [{
+                    "type": "UnitRootComponent", "state_machine_filename": "data/hd/character/enemy/u/" + state_file,
+                }]}]}))
+                (folder / state_file).write_text(json.dumps({"states": [
+                    {"name": "sc", "stateId": 0, "modeId": 7, "animationBindings": {"hth": [clip]}}]}))
+            roots = [str(overlay), str(base)]
+            plan = [("SC", "cast", [0.0, 0.1])]
+            unit = "data/HD/character/enemy/u.json"
+            resolved, _ = review.resolve_clips(unit, roots, plan)
+            self.assertEqual(resolved[0][1], "skill1")
+            report = export_web.state_machine(vfs.Layered(vfs.parse_roots(roots)), unit, {}, None)
+            self.assertEqual(report["modes"]["sc"]["clip"], "skill1")
+
     def test_edge(self):
         im = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
         im.paste((255, 0, 0, 255), (5, 5, 10, 10))
@@ -153,6 +176,119 @@ class LookAndClips(unittest.TestCase):
         dur = review.gif_durations([review.frame_time(i, 208) for i in range(21)])
         self.assertEqual(sum(dur), 980)
         self.assertEqual(set(dur), {40, 50})
+
+
+class IncrementalClips(unittest.TestCase):
+    def test_only_changed_clips_render_and_shared_deps_invalidate(self):
+        from assetkit.monster3d import review_cache
+        from assetkit.view import vfs
+
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(StringIO()):
+            work = Path(td)
+            overlay, base = work / "overlay", work / "base"
+            for root in (overlay, base):
+                (root / "u/animation").mkdir(parents=True)
+            animation = overlay / "u/animation/combined.animations"
+            animation.write_text('{"neutral":"n1","walk":"w1"}')
+            state = overlay / "u/u_state_machine.json"
+            state.write_text('{"states":[]}')
+            for dep in ("body.model", "rig.skeleton", "albedo.texture"):
+                (base / dep).write_text("v1")
+            m = work / "monster.json"
+            m.write_text(json.dumps(MONSTER))
+            args = SimpleNamespace(work=work, round=None, facings="0", unit="data/u.json", monster=m,
+                                   root=[str(overlay), str(base)], clips=None, scale=1.0, size=180,
+                                   incremental=True, hide=[])
+
+            def cycle():
+                calls = []
+
+                def render(cmds):
+                    fake_render(calls)(cmds)
+                    fs = vfs.Layered(vfs.parse_roots(args.root), track_inputs=True)
+                    for dep in ("body.model", "rig.skeleton", "albedo.texture", "u/animation/combined.animations"):
+                        fs.read(dep)
+                    if fs.exists("optional.texture"):
+                        fs.read("optional.texture")
+                    for c in cmds:
+                        self.assertIn("--track-inputs", c)
+                        out, name = Path(c[c.index("--out") + 1]), c[c.index("--name") + 1]
+                        (out / (name + ".metrics.json")).write_text(json.dumps({"input_hashes": fs.inputs}))
+
+                written = review.clips(args, render=render)
+                rendered = {c[c.index("--clip") + 1] for c in calls}
+                return rendered, {p.name: p.read_bytes() for p in written}
+
+            with mock.patch.object(review_cache, "animation_keys", side_effect=json.loads) as decode:
+                both = {"walk", "neutral"}
+                cold, outputs = cycle()
+                self.assertEqual(cold, both)
+                self.assertEqual(cycle(), (set(), outputs))
+                self.assertEqual(decode.call_count, 1)
+                relocated = work / "fresh-hd-export"
+                shutil.copytree(overlay, relocated)
+                args.root[0] = str(relocated)
+                animation = relocated / animation.relative_to(overlay)
+                state = relocated / state.relative_to(overlay)
+                overlay = relocated
+                self.assertEqual(cycle(), (set(), outputs))
+                self.assertEqual(decode.call_count, 1)
+                payload = next((work / "review-cache").glob("*/f00_d00.png"))
+                payload.write_bytes(b"broken cache")
+                self.assertEqual(len(cycle()[0]), 1)
+                self.assertEqual(cycle(), (set(), outputs))
+                index = next(p for p in (work / "review-cache").glob("*.json") if not p.name.startswith("animation-"))
+                index.write_text('{"inputs": {}}')
+                self.assertEqual(len(cycle()[0]), 1)
+                self.assertEqual(cycle(), (set(), outputs))
+                animation_index = next((work / "review-cache").glob("animation-*.json"))
+                animation_index.write_text('{"clips": {}}')
+                self.assertEqual(cycle(), (set(), outputs))
+                self.assertEqual(decode.call_count, 2)
+                animation.write_text('{"neutral":"n1","walk":"w2"}')
+                self.assertEqual(cycle()[0], {"walk"})
+                m.write_text(json.dumps({"modes": {**MONSTER["modes"], "WL": {"clip": "walk", "frames": 6, "speed": 208}}}))
+                self.assertEqual(cycle()[0], {"walk"})
+                (overlay / "optional.texture").write_text("newly resolved")
+                self.assertEqual(cycle()[0], both)
+                for dep in ("body.model", "rig.skeleton", "albedo.texture"):
+                    (overlay / dep).write_text("override")
+                    self.assertEqual(cycle()[0], both)
+                args.root.reverse()
+                self.assertEqual(cycle()[0], both)
+                args.root.reverse()
+                self.assertEqual(cycle()[0], both)
+                state.write_text('{"states": []}')
+                self.assertEqual(cycle()[0], both)
+                args.clips = "WL"
+                args.hide = ["part:weapon"]
+                self.assertEqual(cycle()[0], {"walk"})
+                self.assertEqual(cycle()[0], set())
+                args.facings = "16"
+                self.assertEqual(cycle()[0], {"walk"})
+                args.size = 200
+                self.assertEqual(cycle()[0], {"walk"})
+                with mock.patch.object(review_cache, "tool_key", return_value="new-tool"):
+                    self.assertEqual(cycle()[0], {"walk"})
+
+    def test_animation_keys_include_the_curve_data_for_each_track_group(self):
+        from assetkit.formats.d2r_model import Obj, Variant
+        from assetkit.monster3d import review_cache
+
+        curve = Obj(None, {"Controls": [1.0, 2.0]})
+
+        def animation(name, data):
+            track = {"Name": "bone", "PositionCurve": Variant(None, data),
+                     "OrientationCurve": None, "ScaleShearCurve": None}
+            return {"Name": name, "Duration": 1.0, "TrackGroups": [{"TransformTracks": [track]}]}
+
+        tree = {"Animations": [animation("walk", curve), animation("neutral", Obj(None, {"Controls": [2.0]}))]}
+        with mock.patch.object(review_cache.gr2, "load_tree", return_value=(None, tree)):
+            old = review_cache.animation_keys(b"")
+            curve["Controls"][1] = 3.0
+            new = review_cache.animation_keys(b"")
+        self.assertNotEqual(old["walk"], new["walk"])
+        self.assertEqual(old["neutral"], new["neutral"])
 
 
 class Stages(unittest.TestCase):

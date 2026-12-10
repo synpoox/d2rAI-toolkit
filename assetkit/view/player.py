@@ -29,6 +29,17 @@ MODE_TOKENS = {0: "dt", 1: "nu", 2: "wl", 3: "gh", 4: "a1", 5: "a2", 6: "bl", 7:
 TOKEN_MODES = {v: k for k, v in MODE_TOKENS.items()}
 
 
+def state_machine_path(fs, unit_logical: str) -> str | None:
+    """The state machine declared by the first layered unit definition."""
+    if fs is None or not str(unit_logical).lower().endswith(".json") or not fs.exists(unit_logical):
+        return None
+    unit = json.loads(fs.read(unit_logical))
+    return next((c["state_machine_filename"]
+                 for e in reversed(unit.get("entities", []))
+                 for c in reversed(e.get("components", []))
+                 if c.get("type") == "UnitRootComponent" and c.get("state_machine_filename")), None)
+
+
 @dataclass
 class State:
     name: str

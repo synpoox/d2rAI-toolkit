@@ -11,6 +11,7 @@ A root may also be an object with `find(logical) -> Path | None` (and optionally
 path)]`), e.g. casc.CascRoot, which fetches base files from the game's CASC into a capped cache on first use. The usual
 order is the mod's build output first, then CASC: `--root mod=work/mod/data --root casc`.
 """
+import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,9 +38,10 @@ class Hit:
 class Layered:
     """Roots in order; `resolve` returns the first hit and remembers it in `log` (provenance of every file used)."""
 
-    def __init__(self, roots):
+    def __init__(self, roots, *, track_inputs=False):
         self.roots = [(str(n), p if hasattr(p, "find") else Path(p)) for n, p in roots]
         self.log: dict[str, Hit] = {}
+        self.inputs = {} if track_inputs else None
         self._dirs: dict[Path, dict[str, str]] = {}
 
     def _listing(self, d: Path) -> dict:
@@ -70,7 +72,11 @@ class Layered:
             if p is not None:
                 hit = Hit(logical, name, p)
                 self.log[logical] = hit
+                if self.inputs is not None:
+                    self.inputs[logical] = True
                 return hit
+        if self.inputs is not None:
+            self.inputs[logical] = None
         return None
 
     def exists(self, path: str) -> bool:
@@ -80,7 +86,10 @@ class Layered:
         hit = self.resolve(path)
         if hit is None:
             raise FileNotFoundError("%s: in none of %s" % (normalise(path), [n for n, _ in self.roots]))
-        return hit.path.read_bytes()
+        data = hit.path.read_bytes()
+        if self.inputs is not None:
+            self.inputs[hit.logical] = hashlib.sha256(data).hexdigest()
+        return data
 
     def walk(self, prefix: str = "", suffix: str = "") -> list:
         """[Hit] of every file under the logical folder `prefix` whose logical path ends with `suffix`, first root wins

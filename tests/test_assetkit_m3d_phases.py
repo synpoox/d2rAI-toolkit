@@ -203,6 +203,36 @@ class RigArgs(unittest.TestCase):
                 self.assertEqual(fit[fit.index("--absent") + 1] if "--absent" in fit else None, want)
 
 
+class PreviewExport(unittest.TestCase):
+    def test_selected_target_and_modes_are_isolated_from_final_export(self):
+        with tempfile.TemporaryDirectory() as t:
+            w = run.Work(Path(t))
+            (w.dir / "monster.json").write_text('{"modes":{"A1":{},"A2":{}}}')
+            (w.dir / "state.json").write_text("{}")
+            (w.dir / "stage").mkdir()
+            (w.dir / "stage/final.json").write_text("{}")
+            with mock.patch.object(phases, "_blender") as blender, mock.patch.object(phases, "_author") as author:
+                legacy = phases.preview_export(w, "legacy", ["A2"])
+                self.assertEqual(blender.call_args.args[2], "render")
+                self.assertEqual(blender.call_args.args[-2:], ("--only", "A2"))
+                self.assertEqual(author.call_args.args[1], "legacy")
+                self.assertEqual(author.call_args.args[-2:], ("--only", "A2"))
+
+                hd = phases.preview_export(w, "hd")
+                self.assertEqual(blender.call_args.args[2], "export")
+                self.assertEqual(author.call_args.args[1], "hd")
+                self.assertEqual(blender.call_count, 2)
+                self.assertEqual(author.call_count, 2)
+                with self.assertRaisesRegex(ValueError, "unknown legacy mode"):
+                    phases.preview_export(w, "legacy", ["XX"])
+                blender.side_effect = RuntimeError("render failed")
+                with self.assertRaisesRegex(RuntimeError, "render failed"):
+                    phases.preview_export(w, "legacy")
+                self.assertEqual(set((w.dir / "preview-export").iterdir()), {legacy, hd})
+            self.assertEqual((w.dir / "state.json").read_text(), "{}")
+            self.assertEqual((w.dir / "stage/final.json").read_text(), "{}")
+
+
 class Integrate(unittest.TestCase):
     def test_copies_maps_the_id_and_indexes(self):
         with tempfile.TemporaryDirectory() as t:
