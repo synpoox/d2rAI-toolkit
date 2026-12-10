@@ -50,7 +50,9 @@ softer and stays optional for its licence; TripoSG is the fallback when TRELLIS.
 absorb TRELLIS.2's open, multi-million-triangle mesh ([fidelity](monster-authoring.md#reduction-and-bake)). For each
 monster, run the same crops through the candidates and compare the raw outputs under identical clay renders before
 choosing ([generator choice](monster-authoring.md#generator-choice)). TRELLIS.2 is the default (`mesh = "trellis2"`,
-the first adapter in `gen.MESH`); TripoSG is the fallback and Hunyuan3D-2.1 optional.
+the first adapter in `gen.MESH`); TripoSG is the fallback and Hunyuan3D-2.1 optional. `gen mesh` with `trellis2` writes
+the shape as `OUT.glb` and the generator's PBR (base colour, roughness, metal, 4096 maps) as `OUT.tex.glb`, the
+high-poly that `fidelity pbrbake` bakes onto the game mesh.
 
 **Licence limits of the `trellis2` route.** It needs nvdiffrast, whose NVIDIA Source Code License (1-Way Commercial,
 section 3.3) allows research or evaluation use only, not commercial use: the route inherits that limit, so use it only

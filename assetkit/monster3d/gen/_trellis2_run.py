@@ -2,10 +2,14 @@
 
 weights is a local copy of microsoft/TRELLIS.2-4B; dino is a local copy of the DINOv3 ViT-L/16 image encoder that its
 pipeline.json names (facebook/dinov3-vitl16-pretrain-lvd1689m is gated: get it with your own Hugging Face access and pass the folder). The input is RGBA, so the gated background-removal model is never needed and is stubbed out. Writes the
-shape only (vertices and triangles, z up) as a .glb; textures are not baked.
+shape (vertices and triangles, z up) as out.glb, then the generator's PBR (base colour, roughness, metal on its own
+UVs, 4096 maps, 800k triangles) as out.tex.glb: the look the authoring route bakes onto the game mesh
+(docs/monster-authoring.md#reduction-and-bake). The PBR step needs o_voxel; if it fails, out.glb stays and the
+error is printed (the PBR is a second step, never a reason to regenerate the shape).
 """
 import os
 import sys
+from pathlib import Path
 
 repo, weights, dino, img, out, seed, ptype = sys.argv[1:8]
 sys.path.insert(0, repo)
@@ -51,4 +55,15 @@ mesh = pipe.run(Image.open(img), seed=int(seed), pipeline_type=ptype)[0]
 v = mesh.vertices.detach().float().cpu().numpy()
 f = mesh.faces.detach().cpu().numpy().astype(np.int64)
 trimesh.Trimesh(v, f, process=False).export(out)
-print("TRELLIS2", out, len(v), "vertices", len(f), "triangles", ptype)
+print("TRELLIS2", out, len(v), "vertices", len(f), "triangles", ptype, flush=True)
+tex = str(Path(out).with_suffix(".tex.glb"))
+try:
+    import o_voxel
+    mesh.simplify(16777216)
+    o_voxel.postprocess.to_glb(vertices=mesh.vertices, faces=mesh.faces, attr_volume=mesh.attrs, coords=mesh.coords,
+                               attr_layout=mesh.layout, voxel_size=mesh.voxel_size, aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]],
+                               decimation_target=800000, texture_size=4096, remesh=False, remesh_band=1, remesh_project=0,
+                               verbose=False).export(tex)
+    print("TRELLIS2 PBR", tex)
+except Exception as e:  # the shape is already written; report the PBR failure, do not fail the run
+    print("TRELLIS2 PBR FAILED:", repr(e))
