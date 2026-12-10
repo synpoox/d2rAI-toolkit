@@ -5,8 +5,8 @@
   python -m assetkit.monster3d review clips   --work W --unit <asset json> --monster <monster.json> --root R [--root ...]
         [--clips walk,A1,...] [--facings 0,16,40] [--scale 2] [--size 320] [--round N]
   python -m assetkit.monster3d review stages  --work W <stage dir> [<stage dir> ...] [--round N]
-  python -m assetkit.monster3d review stretch --work W <stage overlay> --clip walk [--time T] [--folder F] [--part-bone B]
-        [--facings 0,16,40] [--round N]
+  python -m assetkit.monster3d review stretch --work W <stage overlay> --clip walk [--time T]
+        [--reference-clip CLIP] [--folder F] [--part-bone B] [--facings 0,16,40] [--round N]
 
 Every command writes into <work>/review/<n>/: a new round n unless --round names one, so each round stays as provenance.
 
@@ -19,8 +19,8 @@ clips: per clip (monster.json modes, by clip name or mode code; default all; eac
   the canvas edge are printed.
 stages: the stage-gate contact sheet: a row per stage folder (label = folder name, the loss note from its note.txt),
   a column per view (each PNG's stem, in first-seen order): stages.png.
-stretch: the clip frame with the most stretch (s5_stretch's worst sample, or --time), each vertex coloured by its
-  longest edge's posed / bind ratio, per triangle (blue 1.0, yellow 1.5, red 2.0 and up), seen from the facings: stretch_<clip>.png.
+stretch: the clip frame with the most stretch (s5_stretch's worst sample, or --time), each triangle coloured by its
+  largest posed / reference edge length ratio (blue 1.0, yellow 1.5, red 2.0 and up): stretch_<clip>.png.
 
 Renders go through `python -m assetkit.view render --rig game`; nothing here judges the result.
 """
@@ -335,7 +335,7 @@ def heat(r):
 
 
 def tri_stretch(bind, posed, tris):
-    """Per triangle: its longest edge's posed / bind length ratio."""
+    """Per triangle: the largest posed / reference edge length ratio."""
     T = np.asarray(tris)
     r = []
     for i, j in ((0, 1), (1, 2), (2, 0)):
@@ -346,8 +346,8 @@ def tri_stretch(bind, posed, tris):
 
 
 def heat_view(meshes, dir64, size=420):
-    """meshes: [(bind verts, posed verts, tris)]. Orthographic game-camera view of the unit at facing dir64,
-    triangles far to near, each coloured by its own longest edge's stretch."""
+    """meshes: [(reference verts, posed verts, tris)]. Orthographic game-camera view of the unit at facing dir64,
+    triangles far to near, each coloured by its own largest edge ratio."""
     from assetkit.view import camera
     R = camera.rot_y(camera.facing_yaw(dir64))
     r, u, w = camera.basis(camera.GAME_AZ, camera.EL_MAPS)
@@ -379,15 +379,19 @@ def stretch(a):
         raise SystemExit("no clip %s; clips: %s" % (a.clip, ", ".join(sorted(clip_set))))
     t = a.time
     if t is None:
-        t = s5_stretch.check_loaded(meshes, sk, clip_set, [a.clip], 0.05, a.part_bone or "")[a.clip]["worst"]["t"]
+        report = s5_stretch.check_loaded(meshes, sk, clip_set, [a.clip], 0.05, a.part_bone or "",
+                                         reference_clip=a.reference_clip)
+        t = report[a.clip]["worst"]["t"]
+    ref_pose = s5_stretch.reference_pose(sk, clip_set, a.reference_clip)
     pose = gr2.pose_at(sk, clip_set[a.clip], float(t))
     parts, worst = [], 1.0
     for m in meshes:
         if m.joints is None:
             continue
         P, _n, _t = gr2.skin(m, sk, pose)
-        worst = max(worst, float(tri_stretch(m.pos, P, m.tris).max()))
-        parts.append((m.pos, P, m.tris))
+        reference, _n, _t = gr2.skin(m, sk, ref_pose)
+        worst = max(worst, float(tri_stretch(reference, P, m.tris).max()))
+        parts.append((reference, P, m.tris))
     dirs = [int(x) for x in a.facings.split(",")]
     views = [heat_view(parts, d) for d in dirs]
     o = grid([views], ["%s\nt %.3f\nmax %.2f" % (a.clip, t, worst)], ["facing %d" % d for d in dirs], left=110)
@@ -430,6 +434,7 @@ def build_parser():
     sr.add_argument("overlay")
     sr.add_argument("--clip", required=True)
     sr.add_argument("--time", type=float, default=None)
+    sr.add_argument("--reference-clip", help="use this clip's frame 0 as the reference (default: skinned rest pose)")
     sr.add_argument("--folder", default=None)
     sr.add_argument("--part-bone", default=None)
     return ap

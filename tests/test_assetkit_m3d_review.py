@@ -173,6 +173,55 @@ class Stages(unittest.TestCase):
 
 
 class Stretch(unittest.TestCase):
+    def test_stretch_uses_the_skinned_reference_in_report_and_heatmap(self):
+        from assetkit.monster3d import s5_stretch
+        from assetkit.view import gr2
+        from assetkit.view.curves import Curve
+
+        # The child moves a nearly collapsed edge out of the bind position in the skeleton's rest pose.
+        ident = np.eye(4)
+        child_iwt = ident.copy()
+        child_iwt[0, 3] = -1
+        bones = []
+        for name, parent, x, iwt in (("root", -1, 0, ident), ("child", 0, 3, child_iwt)):
+            transform = SimpleNamespace(position=[x, 0, 0], orientation=[0, 0, 0, 1], scale_shear=np.eye(3).ravel())
+            bones.append(dict(Name=name, ParentIndex=parent, Transform=transform, InverseWorldTransform=iwt.T.ravel()))
+        sk = gr2.Skeleton(dict(Name="fixture", Bones=bones))
+        mesh = gr2.Mesh("body", np.array([[0, 0, 0], [0.01, 0, 0], [0, 1, 0]]),
+                        np.tile([0, 0, 1.0], (3, 1)), np.tile([1, 0, 0, 1.0], (3, 1)),
+                        np.zeros((3, 2)), np.array([[0, 1, 2]]), {}, sk.names,
+                        np.array([[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0]]),
+                        np.tile([1, 0, 0, 0], (3, 1)))
+
+        def clip_at(name, *xs):
+            positions = np.array([[x, 0, 0.0] for x in xs])
+            return gr2.Clip(name, float(len(xs) - 1), {"child": {}}, {
+                ("child", "PositionCurve"): Curve("fixture", 1, np.arange(len(xs)), positions, 3),
+                ("child", "OrientationCurve"): Curve("fixture", 0, np.array([0.0]), None, 4),
+                ("child", "ScaleShearCurve"): Curve("fixture", 0, np.array([0.0]), None, 9),
+            })
+
+        clips = {clip.name: clip for clip in (gr2.Clip("rest", 0.0, {}), clip_at("neutral", 6), clip_at("smear", 6, 17))}
+        old_rest, *_ = gr2.skin(mesh, sk, gr2.pose_at(sk, None, 0.0))
+        self.assertGreater(s5_stretch.edge_stretch(mesh.pos, old_rest, mesh.tris)[0].max(), 200)
+        rest = s5_stretch.check_loaded([mesh], sk, clips, ["rest"])["rest"]["worst"]
+        self.assertEqual((rest["max"], rest["excess"]), (1.0, 0.0))
+        reports = s5_stretch.check_loaded([mesh], sk, clips, ["neutral", "smear"], reference_clip="neutral")
+        self.assertEqual((reports["neutral"]["worst"]["max"], reports["neutral"]["worst"]["excess"]), (1.0, 0.0))
+        self.assertEqual(reports["smear"]["worst"]["t"], 1.0)
+        self.assertGreater(reports["smear"]["worst"]["max"], 3.0)
+        self.assertGreater(reports["smear"]["worst"]["excess"], 0.0)
+
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(s5_stretch, "load", return_value=([mesh], sk, clips)):
+            for name, reference, colour in (("rest", [], (60, 90, 200)),
+                                             ("neutral", ["--reference-clip", "neutral"], (60, 90, 200)),
+                                             ("smear", ["--reference-clip", "neutral"], (220, 40, 30))):
+                with self.subTest(clip=name):
+                    review.main(["stretch", "--work", work, "--round", "1", "--facings", "0",
+                                 "unused-overlay", "--clip", name, *reference])
+                    with Image.open(Path(work) / "review" / "1" / f"stretch_{name}.png") as image:
+                        self.assertTrue(np.all(np.asarray(image.convert("RGB")) == colour, axis=-1).any())
+
     def test_triangle_ratio_and_heat(self):
         bind = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], float)
         tris = np.array([[0, 1, 2], [1, 3, 2]])
