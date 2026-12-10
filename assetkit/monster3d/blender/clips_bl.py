@@ -12,7 +12,8 @@ clips   makes (and saves into the master) an action per clip name in "modes" (an
         action to the mode's length, so the attack's contact key sits at event frame / frames and a cast's release key
         likewise (a key moved into the 0.2..0.9 window is printed and in --report "moved_events"). An optional "style": {"weight", "speed", "aggression"} (default 1) in the monster config scales
         the clips; there is no per-monster code. The death fall is grounded: the root is lowered until the posed mesh
-        touches z = 0 (the master's LOD0 meshes).
+        touches z = 0 (the master's LOD0 meshes); `author hd` moves that root translation onto the root's children,
+        as the game ignores the root's own (knowledge/hd-graphics.md E1).
         With --native (a `reapply donor` source), a mode with "from" plays the donor's own clip instead: retargeted, the
         donor's second rig (rig_ignore, native.skip) left out, native.posture {role: w} keeping the monster's carriage,
         "span" and "from_event" timing it (clips.native_plan). "secondary": {"chains": [role_side, ...]} then adds spring
