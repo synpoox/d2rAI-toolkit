@@ -184,7 +184,7 @@ def cmd_clips(a):
             for name in names:
                 loop = bool(T["clips"][clips.clip_kind(T, name) or "neutral"].get("loop"))
                 d = key_chain_donor(rig, bones, offs, srcs[donor], bpy.data.actions[name], cb, clips.clip_length(mc, name), loop,
-                                    clips.calm_at(clips.calm(mc, name)[0], 0.0))
+                                    clips.calm_at(clips.calm(mc, name)[0], 0.0), clips.chain_rest_pull(mc, name))
                 print("chains", role, name, "<-", donor, d, flush=True)
         report["native_chains"] = role_donors
     for n in report["moved_events"]:
@@ -470,11 +470,12 @@ def key_native(rig, bones, offs, src, name, plan, skip, posture):
     return act
 
 
-def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop, scale=1.0):
+def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop, scale=1.0, pose=1.0):
     """Re-key `chain_bones` of action `act` from the donor clip clips.chain_donor_clip picks, retargeted: a loop plays
     whole donor cycles (the seam meets), a one-shot the donor clip no faster than clips.MAX_RATE around its middle
     (clips.fit_span). `scale` < 1 shrinks the motion about its own mean pose (an idle keeps the posture, not the
-    beat). The rest of the action is kept. Returns the donor clip's name."""
+    beat). `pose` < 1 turns that mean pose part of the way back to the rest pose (clips.chain_rest_pull), the motion about it
+    kept. The rest of the action is kept. Returns the donor clip's name."""
     names, _par, _bind, src_clips = src
     dclip = clips.chain_donor_clip(act.name, set(src_clips))
     fr, chans = retarget(rig, bones, offs, src, dclip, {b.name for b in bones} - set(chain_bones))
@@ -496,6 +497,11 @@ def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop, scale
             ml, ms = np.mean(np.array(ls, float), 0), np.mean(np.array(ss, float), 0)
             out[b] = ([list(mq.slerp(Quaternion(q), scale)) for q in qs], [list(ml + (np.array(x) - ml) * scale) for x in ls],
                       [list(ms + (np.array(x) - ms) * scale) for x in ss])
+    if pose < 1.0:
+        for b, (qs, ls, ss) in out.items():
+            mq = Quaternion(np.mean(np.array(qs, float), 0)).normalized()
+            back = Quaternion().slerp(mq, pose) @ mq.inverted()
+            out[b] = ([list(back @ Quaternion(q)) for q in qs], ls, ss)
     paths = {rig.pose.bones[b].path_from_id(p) for b in out for p in ("rotation_quaternion", "location", "scale")}
     for fc in [f for f in act.fcurves if f.data_path in paths]:
         act.fcurves.remove(fc)
@@ -533,6 +539,7 @@ def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
     for ch in chains:
         rec[ch["name"]] = {b: [] for b in ch["bones"]}
     rest = {b.name: b.matrix_local for b in rig.data.bones}
+    floor = min((rig.matrix_world @ b.head_local).z for b in rig.data.bones)   # the feet at rest
     state = {}
     key_times = [k / key_hz for k in range(int(math.floor(length * key_hz + 1e-6)) + 1)]
     if key_times[-1] < length - 1e-6:
@@ -591,7 +598,7 @@ def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
                 k_drape = clips.calm_at(c.get("drape", {}).get(act.name, 0.0), u)
                 if k_drape > 0:                               # lying down: the chain lies on the ground, not in arches
                     d = F[b] @ Vector((0, ln, 0)) - head
-                    q = d.rotation_difference(Vector(clips.drape_dir(tuple(d), k_drape)))
+                    q = d.rotation_difference(Vector(clips.drape_dir(tuple(d), k_drape, head.z - floor)))
                     F[b] = Matrix.Translation(head) @ q.to_matrix().to_4x4() @ Matrix.Translation(-head) @ F[b]
                 if record:
                     rec[ch["name"]][b].append(base0.inverted() @ F[b])     # the pose basis: playback starts from base0

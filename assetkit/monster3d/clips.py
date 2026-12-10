@@ -525,23 +525,34 @@ def calm(monster, clip):
     return tuple(v) if v else (1.0, 1.0)
 
 
+def chain_rest_pull(monster, clip):
+    """How much of a chain donor's mean pose (native.chains) `clip` keeps, the rest turned back to the master's rest:
+    monster.json "native": {"chain_pose": {clip: f}}, default 1. Venom Lord's run sweeps the wings far behind the
+    body; on Lucion's dash, seen from the game camera, they hung above his shoulders as if cut off (#570)."""
+    src = monster.get("aliases", {}).get(clip, clip)
+    cp = monster.get("native", {}).get("chain_pose", {})
+    return float(cp.get(clip, cp.get(src, 1.0)))
+
+
 def calm_at(f, u):
     """A calm factor (number or (start, end)) at clip fraction u."""
     return float(f) if not isinstance(f, (list, tuple)) else float(f[0]) + (float(f[1]) - float(f[0])) * u
 
 
-def drape_dir(d, k, droop=0.25):
-    """Bone direction `d` (world, z up) turned a fraction `k` toward lying on the ground: its horizontal part, tipped
-    `droop` down. A chain's rest curve carried by a body lying on its back stands up in arches (#570: Lucion's tails
-    in death); draped bone by bone from the root, the chain lies down. A vertical bone has no heading: kept."""
+def drape_dir(d, k, drop=0.0):
+    """Bone direction `d` (world, z up) turned a fraction `k` toward lying on the ground: its own heading, falling by
+    `drop` (its head's height over the floor, at most 0.9 of its length) and level once on the floor. A chain's rest
+    curve carried by a body lying on its back stands up in arches (#570: Lucion's tails in death); draped bone by bone
+    from the root, the chain falls to the floor and lies along it. A vertical bone has no heading: kept."""
     n = math.sqrt(sum(x * x for x in d))
     hn = math.hypot(d[0], d[1])
     if k <= 0 or hn < 1e-6 * n:
         return tuple(d)
-    t = (d[0] / hn, d[1] / hn, -droop)
-    tn = math.sqrt(sum(x * x for x in t))
+    dz = min(max(float(drop), 0.0), 0.9 * n)
+    r = math.sqrt(n * n - dz * dz)
+    t = (d[0] / hn * r, d[1] / hn * r, -dz)
     k = min(float(k), 1.0)
-    out = [a + (b * n / tn - a) * k for a, b in zip(d, t)]
+    out = [a + (b - a) * k for a, b in zip(d, t)]
     on = math.sqrt(sum(x * x for x in out))
     return tuple(x * n / on for x in out)
 

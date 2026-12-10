@@ -237,13 +237,18 @@ class Calm(unittest.TestCase):
 
 
     def test_drape_lays_a_standing_bone_down(self):
-        # #570: Lucion's tails stood in arches over his corpse; draped they lie along the ground
-        d = clips.drape_dir((0.0, 1.0, 2.0), 1.0)
+        # #570: Lucion's tails stood in arches over his corpse; draped they fall to the floor and lie along it
+        d = clips.drape_dir((0.0, 1.0, 2.0), 1.0, drop=1.0)
         self.assertAlmostEqual(math.hypot(*d), math.hypot(1.0, 2.0))
         self.assertGreater(d[1], 0)
-        self.assertLess(d[2], 0)
+        self.assertAlmostEqual(d[2], -1.0)                                   # its tail ends on the floor
+        self.assertAlmostEqual(clips.drape_dir((0.0, 1.0, 2.0), 1.0, drop=0.0)[2], 0.0)   # on the floor: level
         self.assertEqual(clips.drape_dir((0.0, 1.0, 2.0), 0.0), (0.0, 1.0, 2.0))
         self.assertEqual(clips.drape_dir((0.0, 0.0, 1.0), 1.0), (0.0, 0.0, 1.0))
+
+    def test_chain_rest_pull_per_clip(self):
+        m = {"aliases": {"charge": "dash"}, "native": {"chain_pose": {"dash": 0.4}}}
+        self.assertEqual([clips.chain_rest_pull(m, c) for c in ("dash", "charge", "walk")], [0.4, 0.4, 1.0])
 
 class NativeTiming(unittest.TestCase):
     MON = {"donor": "d", "modes": {
