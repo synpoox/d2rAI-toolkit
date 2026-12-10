@@ -15,7 +15,8 @@ classification.json (schema 1; the clip lane reads this):
    "bones": {bone: {"role": role, "chain": chain id or null, "follows": chain id or null, "weighted": bool}}}
   role: "axial" (spine, neck, head: one chain "axial_C"), "arm", "leg", "wing", "tail" or "extra" (jaw, eyes, cloth,
   hair, attach points ...) or "none" (root bones). A bone with no name of its own takes its parent's role, except
-  under an axial bone, where it is an "extra" (an unknown leaf such as an eyelid stays out of the trunk chain). Every
+  under an axial bone, where it is an "extra" (an unknown leaf such as an eyelid stays out of the trunk chain). A hip
+  with a side word (hip_L) is a leg (the root of its leg chain), not trunk; `ignore` bones are never weighted. Every
   limb/wing/tail chain is a subtree whose root hangs off a bone of another role; ids of chains with the same role and
   side get "_0", "_1" ... from the most forward root. "chain" is the chain the bone is a member of; an extra "follows"
   the chain of its nearest chain ancestor and is placed relative to it. "weighted" bones may take skin weight (members
@@ -51,6 +52,8 @@ ROLE_WORDS = [   # first match wins; words are the camel/underscore split of the
     ("axial", {"spine", "neck", "head", "pelvis", "cog", "chest", "torso", "hip", "hips"}),
 ]
 WEIGHTED_EXTRA = {"jaw", "tongue"}
+SIDE_WORDS = {"l", "r", "left", "right"}
+LATERAL_HIP = {"hip", "hips"}   # a hip with a side word (hip_L) is the root of its leg, not trunk
 SNAP_EXTRA = {"eye", "eyeball"}   # extras pulled to the middle of the mesh around them
 MOUTH_EXTRA = {"jaw", "tongue"}   # extras moved as one to the mouth landmark
 SNAP_CAP = 0.05   # a weighted joint may move at most this share of the body height to get inside the mesh
@@ -100,6 +103,8 @@ def classify(rig):
     ignore = {w.lower() for w in rig.get("ignore", ())}
     own = [next((r for r, w in ([("extra", ignore)] if ignore else []) + ROLE_WORDS if set(ws[i]) & w), None)
            for i in range(n)]
+    own = ["leg" if r == "axial" and set(ws[i]) & SIDE_WORDS and not set(ws[i]) & (ROLE_WORDS[-1][1] - LATERAL_HIP)
+           else r for i, r in enumerate(own)]
     trunk_below = [False] * n   # a bone named as trunk somewhere under this one
     for i in reversed(order):
         trunk_below[i] = any(own[c] == "axial" or trunk_below[c] for c in kids[i])
@@ -159,7 +164,8 @@ def classify(rig):
                     "bones": [bones[k]["name"] for k in c["mem"]]} for c in sorted(chains, key=lambda c: c["id"])],
         "bones": {bones[i]["name"]: {
             "role": role[i], "chain": member.get(i), "follows": follows[i],
-            "weighted": i in member or bool(set(ws[i]) & WEIGHTED_EXTRA and follows[i])} for i in range(n)},
+            "weighted": i in member or bool(set(ws[i]) & WEIGHTED_EXTRA and follows[i] and not set(ws[i]) & ignore)}
+            for i in range(n)},
     }
 
 
@@ -209,8 +215,16 @@ def _donor_frame(rig, c, i):
     return root, tip, mem
 
 
-def _global_map(rig, c, V):
-    """Uniform scale and offset taking the donor onto the mesh: feet to the mesh floor, head extras to its top."""
+def _global_map(rig, c, V, props=()):
+    """Uniform scale and offset taking the donor onto the mesh: feet to the mesh floor, head extras to its top. Vertices
+    in a held prop's box (`props`, as measure_landmarks) are not the figure: a staff taller than the body is left out."""
+    V = np.asarray(V, float)
+    out = np.zeros(len(V), bool)
+    for q in props:
+        lo, hi = np.asarray(q["box"], float)
+        out |= ((V >= lo) & (V <= hi)).all(axis=1)
+    if (~out).sum() > 8:
+        V = V[~out]
     bones, P = rig["bones"], positions(rig)
     idx = {b["name"]: k for k, b in enumerate(bones)}
     legs = [idx[n] for ch in c["chains"] if ch["role"] == "leg" for n in ch["bones"]]
@@ -277,7 +291,7 @@ def measure_landmarks(V, rig, c, absent=(), joints=None, props=()):
     bad = [str(q.get("chain")) for q in props if q.get("chain") not in {ch["id"] for ch in c["chains"]}]
     if bad:
         raise ValueError("props: %s not a donor chain" % ", ".join(bad))
-    gm = _global_map(rig, c, V)
+    gm = _global_map(rig, c, V, props)
     H = float(V[:, 2].max() - V[:, 2].min())
     cx = float((c["center_x"] - gm["origin"][0]) * gm["scale"] + gm["target"][0])
     chs = c["chains"]

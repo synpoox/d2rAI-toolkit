@@ -114,6 +114,22 @@ class Classify(unittest.TestCase):
         self.assertEqual(len(tail["bones"]), 4)
         self.assertEqual(c["bones"]["L_Wing_Wrist"]["chain"], "wing_L")
 
+    def test_lateral_hips_root_their_legs(self):
+        # hips beside the pelvis, straight under the root: each is its leg's root, the spine stays one axial_C
+        hips = [("hip_L_JNT", "root", (.12, 1.0, 0)), ("hip_R_JNT", "root", (-.12, 1.0, 0))]
+        legs = [(n, "hip_L_JNT" if p == "pelvis" else p, xyz) for n, p, xyz in LEG]
+        rig = make_rig(BODY + hips + legs + mirror(legs) + ARM + mirror(ARM))
+        c = rigfit.classify(rig)
+        self.assertEqual({ch["id"] for ch in c["chains"]}, {"axial_C", "arm_L", "arm_R", "leg_L", "leg_R"})
+        self.assertEqual(next(ch for ch in c["chains"] if ch["id"] == "leg_R")["root"], "hip_R_JNT")
+        self.assertEqual(c["bones"]["pelvis"]["chain"], "axial_C")
+        rigfit.measure_landmarks(MESH, rig, c)   # _global_map finds axial_C
+
+    def test_ignore_leaves_jaw_unweighted(self):
+        rig = dict(BIPED, ignore=["jaw"])
+        b = rigfit.classify(rig)["bones"]["jaw"]
+        self.assertEqual((b["chain"], b["weighted"]), (None, False))
+
     def test_not_a_body(self):
         with self.assertRaises(ValueError):
             rigfit.classify(make_rig([("root", None, (0, 0, 0)), ("tail_a", "root", (0, 0, -1))]))
@@ -124,6 +140,15 @@ class Landmarks(unittest.TestCase):
     def setUpClass(cls):
         cls.c = rigfit.classify(BIPED)
         cls.lm = rigfit.measure_landmarks(MESH, BIPED, cls.c)
+
+    def test_global_map_skips_props(self):
+        staff = capsule((.7, -.2, 0.0), (.7, -.2, 2.6), .03)   # a held staff taller than the figure
+        V = np.concatenate([MESH, staff])
+        box = [[.6, -.3, -.1], [.8, -.1, 2.7]]
+        plain = rigfit._global_map(BIPED, self.c, MESH)
+        self.assertNotAlmostEqual(rigfit._global_map(BIPED, self.c, V)["scale"], plain["scale"], places=2)
+        self.assertAlmostEqual(rigfit._global_map(BIPED, self.c, V, [{"chain": "arm_R", "box": box}])["scale"],
+                               plain["scale"], places=6)
 
     def test_present_and_missing(self):
         ch = self.lm["chains"]
