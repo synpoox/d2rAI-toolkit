@@ -87,6 +87,18 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(new["weights"][t1[2]][1], 1.0)
         self.assertEqual(list(t1[:2]), [2, 3])
 
+    def test_absorb_islands_returns_a_leg_patch_to_the_leg(self):
+        # #570: a few knee vertices just over half on a side tail, ringed by leg, were cut off with the tail
+        ring = [(np.cos(a), np.sin(a), 0.0) for a in np.linspace(0, 2 * np.pi, 7)[:-1]]
+        pos = np.array([(0.0, 0.0, 0.0)] + ring)
+        T = np.array([[0, 1 + i, 1 + (i + 1) % 6] for i in range(6)])
+        sl = np.array([0.4] + [1.0] * 6)
+        so = 1.0 - sl
+        side = (so > sl).astype(int)
+        self.assertEqual(list(author.absorb_islands(pos, T, side, so, sl)), [0] * 7)
+        so[0], sl[0] = 1.0, 0.0                       # wholly on the tail: a real tail tip, kept
+        self.assertEqual(author.absorb_islands(pos, T, side, so, sl)[0], 1)
+
     def test_add_bones_brings_skinned_bones_and_their_ancestors(self):
         O = lambda n, p: dm.Obj(None, {"Name": n, "ParentIndex": p})  # noqa: E731
         full = [O("root", -1), O("spine", 0), O("wing_clav", 1), O("wing_arm", 2), O("head", 1)]

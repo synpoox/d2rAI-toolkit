@@ -131,6 +131,41 @@ def cmd_rig(a):
 
 # --- hd --------------------------------------------------------------------------------------------------------------
 
+def absorb_islands(pos, T, side, so, sl):
+    """`side` (per vertex: 1 secondary, 0 limb, -1 neither; `so`/`sl` its secondary and limb weight) with each island
+    flipped to the side around it: a connected region of one side (vertices welded by position across UV seams) that
+    only the other side borders and that holds no vertex wholly on its own side. Lucion's knee had 13 leg-surface
+    vertices just over half on a side tail: cut with the tail, they flew off the shin as grey slivers in walk (#570).
+    The tails themselves hold vertices wholly on the tail, so they stay."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    _, wid = np.unique(np.asarray(pos), axis=0, return_inverse=True)
+    wid = wid.ravel()
+    n = int(wid.max()) + 1
+    ws = np.full(n, -1)
+    ws[wid] = side                                   # welded copies share their weights, so their side
+    tot = np.where(so + sl > 0, so + sl, 1)
+    pure = {1: np.zeros(n, bool), 0: np.zeros(n, bool)}
+    pure[1][wid[so / tot >= 0.99]] = True
+    pure[0][wid[(sl / tot >= 0.99) & (so + sl > 0)]] = True
+    E = wid[np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])]
+    E = E[E[:, 0] != E[:, 1]]
+    E = np.concatenate([E, E[:, ::-1]])
+    flip = np.zeros(n, bool)
+    for s in (0, 1):
+        m = (ws[E[:, 0]] == s) & (ws[E[:, 1]] == s)
+        _, lab = connected_components(coo_matrix((np.ones(m.sum()), (E[m, 0], E[m, 1])), shape=(n, n)), directed=False)
+        lab = np.where(ws == s, lab, -1)
+        out_e = E[(lab[E[:, 0]] >= 0) & (lab[E[:, 1]] < 0)]       # edges leaving a region
+        keep = set(lab[out_e[ws[out_e[:, 1]] != 1 - s, 0]].tolist()) | set(lab[pure[s] & (ws == s)].tolist())
+        for c in set(lab[out_e[:, 0]].tolist()) - keep:
+            flip |= lab == c
+    out = side.copy()
+    f = flip[wid] & (side >= 0)
+    out[f] = 1 - side[f]
+    return out
+
+
 def split_secondary(lod, own, limb):
     """The LOD (dict of pos, nrm, uv, tris, bone_idx, weights, ...) with secondary chains (`own`: tails, wings) cut
     from the limb chains (`limb`: legs, arms) they grew into. Each vertex goes to the side holding more of its weight
@@ -142,6 +177,7 @@ def split_secondary(lod, own, limb):
     o, li = np.isin(I, list(own)), np.isin(I, list(limb))
     so, sl = (W * o).sum(1), (W * li).sum(1)
     side = np.where(so + sl <= 0, -1, (so > sl).astype(int))      # 1 secondary, 0 limb, -1 neither
+    side = absorb_islands(np.asarray(lod["pos"]), T, side, so, sl)
 
     def keep(w, i, s):
         w = w * ~(np.isin(i, list(limb)) if s == 1 else np.isin(i, list(own)))

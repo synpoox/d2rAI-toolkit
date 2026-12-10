@@ -1,4 +1,5 @@
 """Parametric clip library (assetkit.monster3d.clips): pure parts, on a synthetic skeleton."""
+import math
 import unittest
 
 from assetkit.monster3d import clips
@@ -234,6 +235,15 @@ class Calm(unittest.TestCase):
         self.assertEqual([clips.calm_at(clips.calm(m, "death")[1], u) for u in (0, 1)], [1.0, 0.0])
         self.assertEqual(clips.calm({"calm": {"neutral": [0.5, 0.1]}}, "neutral"), (0.5, 0.1))
 
+
+    def test_drape_lays_a_standing_bone_down(self):
+        # #570: Lucion's tails stood in arches over his corpse; draped they lie along the ground
+        d = clips.drape_dir((0.0, 1.0, 2.0), 1.0)
+        self.assertAlmostEqual(math.hypot(*d), math.hypot(1.0, 2.0))
+        self.assertGreater(d[1], 0)
+        self.assertLess(d[2], 0)
+        self.assertEqual(clips.drape_dir((0.0, 1.0, 2.0), 0.0), (0.0, 1.0, 2.0))
+        self.assertEqual(clips.drape_dir((0.0, 0.0, 1.0), 1.0), (0.0, 0.0, 1.0))
 
 class NativeTiming(unittest.TestCase):
     MON = {"donor": "d", "modes": {

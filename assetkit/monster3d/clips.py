@@ -530,6 +530,22 @@ def calm_at(f, u):
     return float(f) if not isinstance(f, (list, tuple)) else float(f[0]) + (float(f[1]) - float(f[0])) * u
 
 
+def drape_dir(d, k, droop=0.25):
+    """Bone direction `d` (world, z up) turned a fraction `k` toward lying on the ground: its horizontal part, tipped
+    `droop` down. A chain's rest curve carried by a body lying on its back stands up in arches (#570: Lucion's tails
+    in death); draped bone by bone from the root, the chain lies down. A vertical bone has no heading: kept."""
+    n = math.sqrt(sum(x * x for x in d))
+    hn = math.hypot(d[0], d[1])
+    if k <= 0 or hn < 1e-6 * n:
+        return tuple(d)
+    t = (d[0] / hn, d[1] / hn, -droop)
+    tn = math.sqrt(sum(x * x for x in t))
+    k = min(float(k), 1.0)
+    out = [a + (b * n / tn - a) * k for a, b in zip(d, t)]
+    on = math.sqrt(sum(x * x for x in out))
+    return tuple(x * n / on for x in out)
+
+
 def chain_donor_clip(clip, have):
     """The donor clip that drives a chain role (native.chains) in `clip`: the same name, else by kind (fidget and idle
     -> neutral, block -> gethit, attack/run attack -> attack1, cast/skill -> skill1, else attack1), else neutral."""

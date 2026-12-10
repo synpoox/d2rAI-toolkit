@@ -521,7 +521,8 @@ def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
     parent. Loops simulate two cycles first and key the third, so the seam meets; one-shots settle on the first pose
     first. Keys every 1/25 s over the action's frame range: the chains' own keys (native wing beats) are the base the
     springs and waves ride on, written back with them. `calm` (clips.calm: a number or (start, end) over the clip)
-    scales the waves and the spring swing: 0 leaves the clip's own keys."""
+    scales the waves and the spring swing: 0 leaves the clip's own keys. A role's "drape" ({clip: factor or (start,
+    end)}) turns each bone toward the ground (clips.drape_dir), so a chain lies down with a body lying in death."""
     sc = bpy.context.scene
     f0, f1 = act.frame_range
     hz, key_hz = 60.0, 25.0
@@ -587,6 +588,11 @@ def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
                 state[(ch["name"], b)] = (xn, x)
                 sw = d0.rotation_difference(d1)
                 F[b] = Matrix.Translation(head) @ sw.to_matrix().to_4x4() @ Matrix.Translation(-head) @ T
+                k_drape = clips.calm_at(c.get("drape", {}).get(act.name, 0.0), u)
+                if k_drape > 0:                               # lying down: the chain lies on the ground, not in arches
+                    d = F[b] @ Vector((0, ln, 0)) - head
+                    q = d.rotation_difference(Vector(clips.drape_dir(tuple(d), k_drape)))
+                    F[b] = Matrix.Translation(head) @ q.to_matrix().to_4x4() @ Matrix.Translation(-head) @ F[b]
                 if record:
                     rec[ch["name"]][b].append(base0.inverted() @ F[b])     # the pose basis: playback starts from base0
     nk = len(key_times)
