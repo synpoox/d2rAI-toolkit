@@ -18,6 +18,11 @@ clips   makes (and saves into the master) an action per clip name in "modes" (an
         "span" and "from_event" timing it (clips.native_plan). "secondary": {"chains": [role_side, ...]} then adds spring
         follow-through and a travelling wave to those chains in every clip (key_secondary; settings per role in
         clip_templates.json "secondary").
+        native.bind_lock [bone, ...]: in native clips each listed bone (a weapon modelled at rest in the fist) stays at its
+        bind and its parent (the hand) turns so the bone keeps the donor's world pose. native.ground [clip, ...]: those
+        clips are lifted frame by frame so the posed mesh (all but its lowest GROUND_PCT percent) stays on z = 0, keyed on
+        the root's direct children (the game ignores the root's translation, knowledge/hd-graphics.md E1): a bulkier
+        master's native death no longer sinks into the floor.
 dump    writes the master's actions as a reapply source; reapply keys them onto this master's own bind
         (assetkit/monster3d/reapply.py: world-space motion per bone, the target's bone lengths, every whole and keyed frame).
 sheet   renders every mode's frames (3/4 view, frame i at i / frames of the action like the classic render) into
@@ -100,6 +105,81 @@ def key_pose(rig, t, pose, ground, meshes, cog):
         pb.keyframe_insert("location", frame=t * 100, group=pb.name)
 
 
+GROUND_PCT = 0.3     # percent of the posed mesh's lowest vertices native.ground lets under the floor (stray tips)
+
+
+def _frames(act):
+    return sorted({round(kp.co[0], 4) for fc in act.fcurves for kp in fc.keyframe_points})
+
+
+def _at(f):
+    fi = math.floor(f)
+    bpy.context.scene.frame_set(fi, subframe=f - fi)
+
+
+def bind_lock(rig, act, bones):
+    """native.bind_lock (module docstring): every keyed frame, each bone back to its bind and its parent turned
+    (reapply.lock_at_bind) so the bone keeps its world orientation. Every frame is read before any key is written: a
+    bone without a key of its own on a frame would otherwise read the keys just written (see ground_native)."""
+    use_action(rig, act)
+    frames, prev = _frames(act), {}
+    seen = []
+    for f in frames:
+        _at(f)
+        seen.append({n: (np.array(rig.pose.bones[n].parent.matrix), np.array(rig.pose.bones[n].matrix)) for n in bones})
+    for f, mats in zip(frames, seen):
+        _at(f)
+        for n in bones:
+            pb = rig.pose.bones[n]
+            par = pb.parent
+            rel = np.array(par.bone.matrix_local.inverted() @ pb.bone.matrix_local)
+            M = reapply.lock_at_bind(*mats[n], rel)
+            pb.rotation_quaternion, pb.location, pb.scale = (1, 0, 0, 0), (0, 0, 0), (1, 1, 1)
+            s0 = par.scale.copy()
+            par.matrix = Matrix(M.tolist())
+            par.scale = s0
+            bpy.context.view_layer.update()
+            q = par.rotation_quaternion.copy()
+            if n in prev and q.dot(prev[n]) < 0:      # one hemisphere: no flip between keys
+                q.negate()
+                par.rotation_quaternion = q
+            prev[n] = q
+            for b in (par, pb):
+                b.keyframe_insert("rotation_quaternion", frame=f, group=b.name)
+                b.keyframe_insert("location", frame=f, group=b.name)
+
+
+def ground_native(rig, act, meshes):
+    """native.ground (module docstring); returns the largest lift. Two passes: every frame's lowest point and root-child
+    matrices are read before any key is written. Frames are the union of all keys (secondary keys its chains every 1/25 s);
+    a root child without its own key there would read the lift just keyed on its neighbours and stack another on it."""
+    use_action(rig, act)
+    frames, lows, seen = _frames(act), [], []
+    kids = [pb for pb in rig.pose.bones if pb.parent and pb.parent.parent is None]
+    for f in frames:
+        _at(f)
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get()
+        z = []
+        for ob in meshes:
+            ev = ob.evaluated_get(dg)
+            me = ev.to_mesh()
+            z += [(ev.matrix_world @ v.co).z for v in me.vertices]
+            ev.to_mesh_clear()
+        lows.append(float(np.percentile(z, GROUND_PCT)))
+        seen.append([(pb.matrix.copy(), pb.scale.copy()) for pb in kids])
+    lift = clips.ground_lift(lows)
+    up = rig.matrix_world.inverted().to_3x3() @ Vector((0, 0, 1))      # world z in the rig's pose space
+    for f, dz, mats in zip(frames, lift, seen):
+        _at(f)
+        for pb, (m, s0) in zip(kids, mats):
+            pb.matrix = Matrix.Translation(up * dz) @ m
+            pb.scale = s0
+            pb.keyframe_insert("location", frame=f, group=pb.name)
+        bpy.context.view_layer.update()
+    return max(lift, default=0.0)
+
+
 def describe_rig(rig, cls, present=None):
     parents = {b.name: (b.parent.name if b.parent else None) for b in rig.data.bones}
     heads = {b.name: tuple(rig.matrix_world @ b.head_local) for b in rig.data.bones}
@@ -170,6 +250,13 @@ def cmd_clips(a):
         report["clips"][name] = {"kind": clips.clip_kind(T, name), "keys": [round(k[0], 4) for k in keys]}
         print("clip", name, report["clips"][name], flush=True)
     native = mc.get("native", {})
+    lock = native.get("bind_lock", [])
+    bad = [b for b in lock if b not in rig.data.bones or not rig.data.bones[b].parent]
+    if bad:
+        raise SystemExit("clips: native.bind_lock: %s not a bone with a parent" % ", ".join(bad))
+    for name in (n for n in names if n in plan and lock):
+        bind_lock(rig, bpy.data.actions[name], lock)
+        print("bind_lock", name, lock, flush=True)
     role_donors = native.get("chains", {})
     unknown = sorted(set(native.get("chain_clips", {})) - set(role_donors))
     if unknown:
@@ -213,6 +300,13 @@ def cmd_clips(a):
         for md, v in mods:
             md.show_viewport = v
         report["secondary"] = [c["name"] for c in chains]
+    ground = mc.get("native", {}).get("ground", [])
+    if set(ground) - set(names):
+        raise SystemExit("clips: native.ground: no clip %s" % ", ".join(sorted(set(ground) - set(names))))
+    if ground:
+        rig.data.pose_position = "POSE"
+        report["grounded"] = {n: round(ground_native(rig, bpy.data.actions[n], meshes), 4) for n in ground}
+        print("grounded", report["grounded"], flush=True)
     for mode, m in mc["modes"].items():          # every event frame lies inside its clip
         for f in m.get("events", {}):
             clips.event_check(int(f), int(m["frames"]), m["clip"])

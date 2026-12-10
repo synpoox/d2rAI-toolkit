@@ -300,7 +300,8 @@ fidelity weights master.blend --save out.blend [--object NAME] [--report weights
    different bones stretch the faces between them when the bones part (a robe between the legs, a collar between neck
    and chest). The wrist guard's and envelopes' vertices, and vertices mainly (over 0.5) on a `--rigid` bone, keep their
    weights. Measure the result per clip (`s5_stretch`): 20 to 30 passes took an authored boss's worst walk stretch from
-   82x to 11x.
+   82x to 11x. The passes spread weight back onto far bones (an arm onto the robe flank beside it), so with
+   `--max-hops` the far-weight trim of step 4 runs again on the smoothed vertices (`trimmed_after_smooth`).
 
 Last, always: every vertex keeps its top 4 influences, normalised (what the export ships).
 
@@ -339,8 +340,13 @@ After the main hand is seated, puts the off hand on the grip in every integer fr
 
 ```
 fidelity grip master.blend --two-hand --hand R_Wrist --off-hand L_Wrist --weapon-material sword --spacing 0.34
-              --toward x,y,z --actions walk,attack1 [--pole dx,dy,dz] [--pole-angle 0] [--tol 0.02] [--save out.blend]
+              --toward x,y,z --actions walk,attack1 [--weapon-bone B] [--pole dx,dy,dz] [--pole-angle 0] [--tol 0.02]
+              [--save out.blend]
 ```
+
+`--weapon-bone` names the bone that carries the weapon when the clips key it apart from the hand (a staff bone under
+the wrist); the axis then follows that bone. Without it the axis follows `--hand`, and a weapon bone the clips turn in
+the fist puts the axis off by that turn (one donor's staff: about 90 degrees).
 
 The weapon axis comes from the weapon's vertices at bind pose, oriented toward `--toward` (a bind-pose point: the
 pommel when the off hand goes below the main hand, the tip when above). In each frame (every integer frame and every

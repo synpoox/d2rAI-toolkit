@@ -733,6 +733,10 @@ and the source names through the phase handoff. Render Legacy from that authored
   should keep the donor's pacing (donor native length x this monster's classic duration / the donor's classic
   duration), not the classic frames' length. `native.posture` scales the donor's posture by role (`axial` 0.5 keeps
   half of a stooped donor's lean). Bones whose rig words are in `rig_ignore` keep the template motion.
+  `native.bind_lock: ["<weapon bone>"]` keeps a weapon modelled at rest in the fist at its bind in every native clip
+  and turns its parent (the hand) instead, so the weapon keeps the donor's world pose. `native.ground: ["death",
+  "dead"]` lifts those clips frame by frame so the posed mesh stays on the floor (a bulkier master's native death sank
+  about one unit), keyed on the root's direct children since the game ignores the root's translation.
 - Pick each source by watching it: the donor's death may not fall (Diablo's crouches and rises), and some
   donors have no gethit. Look at each candidate's grid on the master before choosing it.
 - Secondary motion runs after the clips, on the chains named in `"secondary": {"chains": [...], "follow": {...},

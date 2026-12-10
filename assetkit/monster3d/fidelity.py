@@ -760,6 +760,25 @@ def cmd_material(a):
 
 
 # ---------------------------------------------------------------- Blender tools
+def trim_hops(W, names, parent: dict, K: int, limb_words=LIMB_WORDS, rows=None) -> int:
+    """`weights --max-hops K` on a weight matrix W (vertices x groups, column j the group `names[j]`), in place: weights on
+    bones more than K hops from the vertex's main bone are dropped and the row renormalised. `weights` runs it again after
+    --smooth, whose passes spread weight back onto far bones (an arm onto the robe beside it). rows: the vertices to trim
+    (default all). Returns how many rows lost a weight."""
+    n = 0
+    for i in (range(len(W)) if rows is None else rows):
+        nz = np.flatnonzero(W[i])
+        if len(nz) < 2:
+            continue
+        main = names[nz[np.argmax(W[i, nz])]]
+        far = [j for j in nz if main in parent and names[j] in parent and hops(main, names[j], parent, limb_words) > K]
+        if far:
+            W[i, far] = 0
+            W[i] /= max(W[i].sum(), 1e-9)
+            n += 1
+    return n
+
+
 def hops(x: str, y: str, parent: dict, limb_words=LIMB_WORDS) -> int:
     """Steps between bones x and y through their nearest common ancestor; 0 unless one of them is a limb bone (spine,
     neck and head bones move together in the clips, so they never count). parent: bone -> parent bone or None."""
