@@ -10,7 +10,8 @@ python -m assetkit.monster3d donor_advisor --root <extracted-data-dir> --chain w
 Pass a local `monster.json` with `--requirements` to check its `modes`, `hd_clips`, `skills`, `aliases` and
 `legacy.wclass`. Use repeatable `--chain role=count` arguments for the anatomy the concept needs. Roles include
 `axial`, `arm`, `leg`, `wing` and `tail`. Each comparison treats that candidate as the brief's base donor.
-Explicit clip sources and `native.chains` retain their own donors. The report checks source name and role coverage.
+Explicit clip sources and `native.chains` retain their own donors. Chain selectors can name a role (`wing`) or a role
+and side (`wing_L`). The report checks source clip names and matching chains.
 Motion, timing and fit still need review on the assembled rig.
 
 - **Rig.** Review the classified roles, chain IDs and unweighted extra bones. With chain counts supplied, surplus counts
@@ -19,8 +20,9 @@ Motion, timing and fit still need review on the assembled rig.
   extreme joints can influence these measurements. The brief's `rig_ignore` applies to the candidates' classification.
 - **Clips and states.** Native clips include duration and viewer decodability. States list their weapon bindings, mode,
   skill index and step. Unbound clips and empty sequence states are visible separately from slots the brief could reuse.
-  An authored clip without a matching native name can use a slot left over after the brief's required action names and
-  aliases. A sequence skill can reuse a state through the author's explicit-ID, native-skill and fallback rules. Check
+  A mode or HD-only action without a matching native name can use a spare slot. The count reserves action names, alias
+  slot names and actions generated from alias values. Sequence skills that name a slot outside the mode and HD-only
+  actions need that slot in the native file. A sequence skill can reuse a state through the author's explicit-ID, native-skill and fallback rules. Check
   the original state's transitions if it is being reused.
 - **LODs.** Read each declared model's native LOD coverage and the torso or base body used by authoring. A missing higher
   LOD can reuse an earlier native model as the template for a new mesh. `null` in the report means the relevant source

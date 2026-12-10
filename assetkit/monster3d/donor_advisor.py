@@ -2,6 +2,7 @@
 import argparse
 import json
 from collections import Counter
+from copy import deepcopy
 from pathlib import Path, PurePosixPath
 
 import numpy as np
@@ -84,6 +85,10 @@ def inspect(fs, unit, ignore=()):
             "missing_inspection_data": missing, "notes": notes}, state_doc, native
 
 
+def matching_chains(chains, selector):
+    return [c for c in chains if selector in (c["role"], f"{c['role']}_{c['side']}")]
+
+
 def compare(inventory, state_doc, native, brief, chains):
     from assetkit.monster3d.author import MODE_IDS, bind_states
 
@@ -92,7 +97,7 @@ def compare(inventory, state_doc, native, brief, chains):
     inventory["states"] = None if states is None else [
         {"name": s.get("_name", s.get("name")), "state_id": s["stateId"], "mode_id": s["modeId"],
          "mode": player.MODE_TOKENS.get(s["modeId"]), "skill_index": s.get("skillIndex"),
-         "step_index": s.get("stepIndex"), "weapon_bindings": s.get("animationBindings") or {}}
+         "step_index": s.get("stepIndex"), "weapon_bindings": deepcopy(s.get("animationBindings") or {})}
         for s in states]
     inventory["native_clips"] = None if native is None else [
         {"name": name, "duration": round(c.duration, 4), "decodable": c.decodable(), "track_count": len(c.tracks)}
@@ -106,6 +111,8 @@ def compare(inventory, state_doc, native, brief, chains):
 
     modes = brief.get("modes", {})
     needed = {mode["clip"] for mode in clips.hd_modes(brief).values()}
+    aliases = brief.get("aliases", {})
+    actions = needed | set(aliases.values())
     skills = brief.get("skills", {})
     skill_clips = {clip for skill in skills.values() for clip in skill["clips"]}
     mode_states = {} if states is None else {
@@ -115,21 +122,32 @@ def compare(inventory, state_doc, native, brief, chains):
     wclass = brief.get("legacy", {}).get("wclass", "hth")
     rig = inventory["rig"]
     rig_chains = rig["chains"] if rig else None
-    counts = Counter(c["role"] for c in rig_chains or [])
+    selectors = brief.get("native", {}).get("chains", {})
+    required = {**chains, **{s: max(1, chains.get(s, 0)) for s in selectors}}
+    shortfalls, surplus = None, None
+    if rig_chains is not None:
+        coverage = {s: len(matching_chains(rig_chains, s)) for s in required}
+        shortfalls = {s: n - coverage[s] for s, n in required.items() if n > coverage[s]}
+        if required:
+            bound_chains = {c["id"] for s in selectors for c in matching_chains(rig_chains, s)}
+            surplus = {}
+            for role in sorted({c["role"] for c in rig_chains}):
+                group = matching_chains(rig_chains, role)
+                available = [c["id"] for c in group if c["id"] not in bound_chains]
+                excess = min(len(available), len(group) - required.get(role, 0))
+                if excess > 0:
+                    surplus[role] = {"count": excess, "candidate_ids": available}
     inventory["brief"] = {
-        "chain_shortfalls": ({role: n - counts[role] for role, n in chains.items() if n > counts[role]}
-                             if rig_chains is not None else None),
-        "surplus_chain_options": ({role: {"count": count - chains.get(role, 0),
-                                          "candidate_ids": [c["id"] for c in rig_chains if c["role"] == role]}
-                                   for role, count in sorted(counts.items()) if count > chains.get(role, 0)}
-                                  if rig_chains is not None and chains else None),
+        "chain_shortfalls": shortfalls,
+        "surplus_chain_options": surplus,
         "modes_without_state": None if states is None else sorted(m for m, hit in mode_states.items() if not hit),
         "modes_without_native_weapon_binding": None if states is None else sorted(
             m for m, hit in mode_states.items()
             if hit and not any((s.get("animationBindings") or {}).get(wclass) for s in hit)),
-        "skill_clips_without_actions": sorted(skill_clips - needed),
+        "skill_clips_without_actions": sorted(skill_clips - actions - aliases.keys()),
+        "skill_clips_without_slot": sorted(skill_clips - needed - native.keys()) if native is not None else None,
         "clips_without_named_slot": sorted(needed - native.keys()) if native is not None else None,
-        "reusable_clip_slots": sorted(native.keys() - needed - brief.get("aliases", {}).keys())
+        "reusable_clip_slots": sorted(native.keys() - actions - aliases.keys())
                               if native is not None else None,
     }
     fit = inventory["brief"]
@@ -144,8 +162,10 @@ def compare(inventory, state_doc, native, brief, chains):
         fit["sequence_state_shortfall"] = max(0, len(skills) - len(sequence))
         if not fit["sequence_state_shortfall"]:
             # Run the author's native-ID reservation and fallback on copies to show which slots it would reuse.
-            draft = {"states": [{**s, "skillIndex": s.get("skillIndex", -1), "_name": s.get("_name", "")}
-                                for s in sequence]}
+            draft = {"states": deepcopy(sequence)}
+            for st in draft["states"]:
+                st.setdefault("skillIndex", -1)
+                st.setdefault("_name", "")
             tagged = {idx: {**skill, "name": object()} for idx, skill in skills.items()}
             bind_states(draft, wclass, {}, {}, tagged)
             fit["skill_state_plan"] = {
@@ -176,7 +196,7 @@ def main(argv=None):
     candidates = []
     candidate_units = {logical_unit(candidate) for candidate in args.candidates}
     role_sources = brief.get("native", {}).get("chains", {})
-    required_chains = {**dict.fromkeys(role_sources, 1), **dict(args.chain)}
+    required_chains = dict(args.chain)
     for candidate in args.candidates:
         unit = logical_unit(candidate)
         candidate_brief = {**brief, "donor": candidate}
@@ -202,7 +222,7 @@ def main(argv=None):
             rig = source[0]["rig"] if source is not None else None
             result["native_chain_sources"][role] = {
                 "donor": logical_unit(donor),
-                "candidate_chains": [c["id"] for c in rig["chains"] if c["role"] == role] if rig else None}
+                "candidate_chains": [c["id"] for c in matching_chains(rig["chains"], role)] if rig else None}
         candidates.append(result)
     print(json.dumps({"candidates": candidates}, indent=2))
     return 0

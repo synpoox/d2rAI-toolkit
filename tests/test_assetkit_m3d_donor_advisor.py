@@ -19,8 +19,9 @@ def state(state_id, mode_id, name, binding=None, skill=-1):
 
 
 def inventory():
-    return {"rig": {"chains": [{"id": "wing_L", "role": "wing"}, {"id": "wing_R", "role": "wing"},
-                              {"id": "tail_C", "role": "tail"}]},
+    return {"rig": {"chains": [{"id": "wing_L", "role": "wing", "side": "L"},
+                              {"id": "wing_R", "role": "wing", "side": "R"},
+                              {"id": "tail_C", "role": "tail", "side": "C"}]},
             "author_body_template": {"lods": [0, 2]}}
 
 
@@ -29,7 +30,7 @@ class DonorAdvisorTests(unittest.TestCase):
         states = {"states": [
             state(2, 100, "Walk", {"1hs": ["walk"]}),
             state(7, 7, "Cast", {"hth": ["missing"]}),
-            state(31, 14, "NativeSkill", {"hth": ["reserved"]}, skill=8),
+            state(31, 14, "NativeSkill", {"1hs": ["reserved"]}, skill=8),
             state(32, 14, "Placeholder"),
         ]}
         native = {n: gr2.Clip(n, 1.0, {}) for n in ("walk", "reserved", "spare")}
@@ -41,6 +42,8 @@ class DonorAdvisorTests(unittest.TestCase):
         self.assertEqual(result["bindings_without_native_clip"], ["missing"])
         self.assertEqual(result["unbound_sequence_states"], [32])
         self.assertEqual(result["states"][2]["skill_index"], 8)
+        self.assertEqual(result["states"][2]["weapon_bindings"], {"1hs": ["reserved"]})
+        self.assertEqual(states["states"][2]["animationBindings"], {"1hs": ["reserved"]})
         self.assertEqual(result["states"][0]["weapon_bindings"], {"1hs": ["walk"]})
         fit = result["brief"]
         self.assertEqual(fit["chain_shortfalls"], {"wing": 1})
@@ -54,6 +57,19 @@ class DonorAdvisorTests(unittest.TestCase):
         self.assertEqual(fit["skill_state_plan"], {"9": 32, "8": 31})
         self.assertEqual(fit["lods_without_native_body_model"], [1, 3, 4])
         self.assertEqual(states["states"][3]["animationBindings"], {})
+
+    def test_alias_actions_and_slot_names_are_reserved_for_sequence_skills(self):
+        native = {n: gr2.Clip(n, 1.0, {}) for n in ("neutral", "special", "skill2")}
+        brief = {"modes": {"NU": {"clip": "neutral"}, "SC": {"clip": "cast"}},
+                 "aliases": {"skill2": "special", "orphan": "special"},
+                 "skills": {"9": {"clips": ["special", "skill2", "orphan"]}}}
+        states = {"states": [state(31, 14, "Placeholder")]}
+        fit = donor_advisor.compare(inventory(), states, native, brief, {})["brief"]
+        self.assertEqual(fit["clips_without_named_slot"], ["cast"])
+        self.assertEqual(fit["reusable_clip_slots"], [])
+        self.assertEqual(fit["clip_slot_shortfall"], 1)
+        self.assertEqual(fit["skill_clips_without_actions"], [])
+        self.assertEqual(fit["skill_clips_without_slot"], ["orphan"])
 
     def test_missing_assets_leave_coverage_unknown_and_empty_sequence_is_a_gap(self):
         brief = {"modes": {"WL": {"clip": "walk"}}, "skills": {"9": {"clips": ["walk"]}}}
@@ -91,12 +107,17 @@ class DonorAdvisorTests(unittest.TestCase):
                 "modes": {"WL": {"clip": "walk", "from": "native_walk", "frames": 8, "speed": 256},
                           "A1": {"clip": "attack", "from": "native_attack", "donor": "second",
                                  "frames": 8, "speed": 256}},
-                "native": {"chains": {"wing": "second"}},
+                "native": {"chains": {"wing_L": "second", "wing_R": "first"}},
             }), encoding="utf-8")
 
             def inspect(_fs, unit, _ignore=()):
-                clips = ["native_walk"] if unit.endswith("first.json") else ["native_attack"]
-                return {**inventory(), "unit": unit}, {"states": []}, {n: gr2.Clip(n, 1.0, {}) for n in clips}
+                first_donor = unit.endswith("first.json")
+                clips = ["native_walk"] if first_donor else ["native_attack"]
+                gathered = inventory()
+                gathered["unit"] = unit
+                if first_donor:
+                    gathered["rig"]["chains"] = [c for c in gathered["rig"]["chains"] if c["id"] != "wing_R"]
+                return gathered, {"states": []}, {n: gr2.Clip(n, 1.0, {}) for n in clips}
 
             output = io.StringIO()
             with patch.object(donor_advisor, "inspect", side_effect=inspect), contextlib.redirect_stdout(output):
@@ -108,7 +129,11 @@ class DonorAdvisorTests(unittest.TestCase):
             self.assertEqual(first["native_animation_sources"]["attack"],
                              second["native_animation_sources"]["attack"])
             self.assertTrue(first["native_animation_sources"]["attack"]["present"])
-            self.assertEqual(first["native_chain_sources"]["wing"]["candidate_chains"], ["wing_L", "wing_R"])
+            self.assertEqual(first["native_chain_sources"]["wing_L"]["candidate_chains"], ["wing_L"])
+            self.assertEqual(second["native_chain_sources"]["wing_R"]["candidate_chains"], [])
+            self.assertEqual(first["brief"]["chain_shortfalls"], {"wing_R": 1})
+            self.assertEqual(second["brief"]["chain_shortfalls"], {})
+            self.assertNotIn("wing", second["brief"]["surplus_chain_options"])
             self.assertEqual(absent["missing_inspection_data"], ["unit JSON"])
             self.assertNotIn(tmp, output.getvalue())
 
