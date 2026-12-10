@@ -613,23 +613,27 @@ def _read_orm(path):
 
 
 def _material_binding(unit, fs, alb, orm):
-    """The supplied pair must belong to one visible group and resolve to the textures that group loads."""
+    """Check the measured pair and any declared textures missing from the visible groups."""
     expected = {"AlbedoTexture": Path(alb).resolve(), "ORMTexture": Path(orm).resolve()}
-    matches = []
+    matched = False
+    missing = set()
     for part in unit.parts:
         if part.track_only:
             continue
-        for i, groups in enumerate(part.mesh_textures):
-            mesh = part.meshes[i]
-            counts = [g[1] for g in (getattr(mesh, "groups", None) or [(0, len(mesh.tris))])]
-            for own, count in zip(groups, counts):
-                bound = {usage: fs.resolve(tex.logical).path.resolve() for usage, tex in own.items() if usage in expected}
-                if count and bound == expected:
-                    matches.append("NormalTexture" in own)
-    if not matches:
+        for mesh, loaded in zip(part.meshes, part.mesh_textures):
+            groups = mesh.groups or [(0, len(mesh.tris), mesh.maps, {})]
+            for (_, count, declared, _), own in zip(groups, loaded):
+                if not count:
+                    continue
+                missing.update((usage, path) for usage, path in declared.items() if usage not in own)
+                if not matched:
+                    bound = {usage: fs.resolve(tex.logical).path.resolve() for usage, tex in own.items() if usage in expected}
+                    matched = bound == expected
+    if not matched:
         return "The supplied packed albedo and ORM did not bind as a pair on any rendered material group."
-    if not all(matches):
-        return "A group using the supplied maps lacks its own NormalTexture. The renderer may substitute a fallback normal."
+    if missing:
+        maps = ", ".join("%s (%s)" % item for item in sorted(missing))
+        return "Drawn material groups are missing declared textures: %s. The renderer may substitute fallback textures." % maps
     return None
 
 

@@ -225,18 +225,23 @@ class MaterialDiagnostics(unittest.TestCase):
             for p, contents in originals.items():
                 self.assertEqual(p.read_bytes(), contents)
 
-    def test_preview_needs_a_bound_pair_and_normal(self):
+    def test_preview_checks_declared_maps_on_every_drawn_group(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             alb = root / "bound_alb.texture"
             orm = root / "bound_orm.texture"
             fs = SimpleNamespace(resolve=lambda logical: SimpleNamespace(path=root / logical))
-            group = {"AlbedoTexture": SimpleNamespace(logical=alb.name), "ORMTexture": SimpleNamespace(logical=orm.name)}
-            part = SimpleNamespace(track_only=False, meshes=[SimpleNamespace(tris=[0])], mesh_textures=[[group]])
+            selected = {"AlbedoTexture": alb.name, "ORMTexture": orm.name, "NormalTexture": "bound_nrm.texture"}
+            other = {"NormalTexture": "missing_nrm.texture"}
+            loaded = {usage: SimpleNamespace(logical=path) for usage, path in selected.items()}
+            mesh = SimpleNamespace(tris=[0, 1], groups=[(0, 1, selected, {}), (1, 1, other, {})])
+            part = SimpleNamespace(track_only=False, meshes=[mesh], mesh_textures=[[loaded, {}]])
             unit = SimpleNamespace(parts=[part])
             self.assertIn("did not bind", F._material_binding(unit, fs, alb, root / "other_orm.texture"))
-            self.assertIn("NormalTexture", F._material_binding(unit, fs, alb, orm))
-            group["NormalTexture"] = SimpleNamespace(logical="bound_nrm.texture")
+            self.assertIn("NormalTexture (missing_nrm.texture)", F._material_binding(unit, fs, alb, orm))
+            mesh.groups[1] = (1, 0, other, {})
+            self.assertIsNone(F._material_binding(unit, fs, alb, orm))
+            mesh.groups[1] = (1, 1, {}, {})
             self.assertIsNone(F._material_binding(unit, fs, alb, orm))
 
     def test_single_channel_orm_is_rejected_before_decode_conversion(self):

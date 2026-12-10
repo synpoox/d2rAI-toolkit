@@ -109,9 +109,9 @@ fidelity material --ref skeleton1 --ref-set skeleton_basebody --root before/over
 2. Inspect `material_views.png` alongside `material_maps.png`. The views share the same game rig, camera scale,
    crop dimensions and facings. Start with whole figures, then focus with equal-size pixel boxes around the same
    feature. Use one facing per invocation if the feature moves out of its box. Pass the actual packed albedo and
-   ORM files from each render root. A missing binding or missing normal map leaves that row unavailable and
-   records the reason in `material.json`. The uncropped views and renderer metadata are in the `before/`,
-   `after/` and `native/` folders for the matching inputs.
+   ORM files from each render root. The preview row is unavailable if those maps fail to bind together or any
+   drawn group is missing a declared texture. The reason appears in `material.json`. The uncropped views and
+   renderer metadata are in the `before/`, `after/` and `native/` folders for the matching inputs.
 3. Read the albedo luminance, AO, roughness and metal percentiles in `material.json`. If the low albedo tail loses
    form in the lit view, inspect the dark texels. Check AO around the feature and the roughness and metal together
    where a nonmetal looks glossy. Black pixels inside the UV footprint are a reason to check the source,
