@@ -666,6 +666,10 @@ clip for its movement and the monster's silhouette at game size. Watch the sourc
 master. Choose a separate chain source when it serves the same intent better. The author keys, poses and tunes the
 result in Blender by eye.
 
+Before building the full clip set, preview representative modes, such as locomotion and a signature action, on the
+hand-fit master at game size. Tune their poses and pacing by eye against the approved motion brief, keeping gameplay
+timing fixed, then build the remaining modes.
+
 | Mode | What to look for |
 | --- | --- |
 | Walk, run, dash | Read the transfer of weight between supports. Keep the loaded foot planted through stance and check the loop seam and silhouette from the game camera. |
