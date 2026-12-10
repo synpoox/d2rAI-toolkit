@@ -20,8 +20,9 @@ Motion, timing and fit still need review on the assembled rig.
   extreme joints can influence these measurements. The brief's `rig_ignore` applies to the candidates' classification.
 - **Clips and states.** Native clips include duration and viewer decodability. States list their weapon bindings, mode,
   skill index and step. Unbound clips and empty sequence states are visible separately from slots the brief could reuse.
-  A mode or HD-only action without a matching native name can use a spare slot. The count reserves action names, alias
-  slot names and actions generated from alias values. Sequence skills that name a slot outside the mode and HD-only
+  A mode or HD-only action without a matching native name can use a spare slot. The count reserves mode and HD-only
+  action names, skill clips and alias slot names, the same rule as `author hd` (`clips.reserved_slots`). A slot named
+  only by an alias's source action, such as `walk` for a monster without a WL mode, stays spare. Sequence skills that name a slot outside the mode and HD-only
   actions need that slot in the native file. A sequence skill can reuse a state through the author's explicit-ID, native-skill and fallback rules. Check
   the original state's transitions if it is being reused.
 - **LODs.** Read each declared model's native LOD coverage and the torso or base body used by authoring. A missing higher
