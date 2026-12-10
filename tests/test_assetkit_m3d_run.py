@@ -95,6 +95,8 @@ class Spec(unittest.TestCase):
             self.assertEqual(s["modes"], {"NU": {"clip": "neutral", "frames": 4, "speed": 128},
                                           "A1": {"clip": "attack1", "frames": 6, "speed": 200, "events": {"3": 1}}})
             self.assertEqual((s["token"], s["donor"], s["scale"]), ("zz", "dn", 0.5))
+            self.assertNotIn("rig_ignore", s)
+            self.assertEqual(run.build_spec({**brief, "rig_ignore": "spirit, bendy"})["rig_ignore"], ["spirit", "bendy"])
             (d / "excel/monstats2.txt").write_text("Id\tBaseW\tmNU\tmWL\nfoo\thth\t1\t1\n")
             with self.assertRaises(SystemExit):                # WL is on but has no COF: never invented
                 run.build_spec(brief)

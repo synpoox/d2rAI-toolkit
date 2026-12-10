@@ -196,6 +196,8 @@ def load_spec(brief: dict, extra_roots=()):
         spec["body_material"] = brief["body_material"]
     if brief.get("absent"):   # chain roles the monster does not have ("wing, tail"): the rig fit leaves them at rest
         spec["absent"] = [w.strip().lower() for w in brief["absent"].split(",") if w.strip()]
+    if brief.get("rig_ignore"):   # bone-name words the rig fit leaves out ("spirit, bendy"): a brief key, or spec drops it
+        spec["rig_ignore"] = [w.strip() for w in brief["rig_ignore"].split(",") if w.strip()]
     legacy = {**LEGACY, "wclass": wclass}
     for k in ("canvas", "anchor"):
         if k in brief:
