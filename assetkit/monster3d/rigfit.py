@@ -95,7 +95,11 @@ def classify(rig):
     for i in range(n):
         visit(i)
     role, ws = [None] * n, [words(b["name"]) for b in bones]
-    own = [next((r for r, w in ROLE_WORDS if set(ws[i]) & w), None) for i in range(n)]
+    # rig.json "ignore" (monster.json `rig_ignore`): words of bones the fit leaves out, such as a second rig in the same
+    # skeleton (diablo's spirit copy) or twist helpers; they stay in the export, unchained and unweighted
+    ignore = {w.lower() for w in rig.get("ignore", ())}
+    own = [next((r for r, w in ([("extra", ignore)] if ignore else []) + ROLE_WORDS if set(ws[i]) & w), None)
+           for i in range(n)]
     trunk_below = [False] * n   # a bone named as trunk somewhere under this one
     for i in reversed(order):
         trunk_below[i] = any(own[c] == "axial" or trunk_below[c] for c in kids[i])
