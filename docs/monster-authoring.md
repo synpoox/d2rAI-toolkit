@@ -344,7 +344,8 @@ session holds the phase in [the orchestrated run](#the-orchestrated-run).
    in `concept/` and refuses a folder without a `hold*` sheet (unless the brief says `holds: nothing`) or a
    `readability*` sheet.
 4. **Mesh.** The approved concept and its part close-ups go through the `[monster3d.gen]` mesh generator (the `image3d`
-   phase, `image3d.json`). Which generator, and how to compare them, is in [generator choice](#generator-choice).
+   phase, `image3d.json`). See [generator choice](#generator-choice) to compare them. [Inspect before rigging](#inspect-before-rigging)
+   while the suspect parts can still be generated separately, fitted and baked.
 5. **Fit, rig, texture, animate, export, by hand.** From here the agent does everything, with the scripts and gates as
    tools. A complete run to copy from, every script in order: [the King Leoric reference run](../examples/monster_author/leoric/README.md). It writes `refine.json` and `texture.json` in `<work>` (formats in `refine.py`, `texproj.py`) and uses
    [the runner](#the-runner) phase by phase,
@@ -452,9 +453,50 @@ owner reviews on the Leoric remake were for calibrating the pipeline, not part o
   crop of the approved concept (`gen image` with the crop as `--ref`), then run each through the generator.
 - Generate the weapon too. Do not hand-build it: a hand-built prop loses the concept's ornament and style.
 - Mask the weapon out of the body's input image so the body run does not fuse it into the hand.
-- Tails, wings and limbs must stand apart from the body and each other. The generator fuses what overlaps in its input
-  (on Lucion, tails into legs), and every clip then tears it; the rig + clips phase is the wrong place to cut it apart.
-  Check before rigging: generate such a part on its own, like the head, or reroll the body with it posed clear.
+- Tails, wings and limbs need clear separation wherever they should move independently. Start with separate
+  parts when the concept overlaps them or thin sheets disappear from the generator's input view.
+
+#### Inspect before rigging
+
+Inspect each independently moving limb, tail, wing or weapon while the mesh is still easy to change. Use the
+front, side, three-quarter and back views from [the stage review](#the-stage-gate). Compare full views and
+close-ups in clay and with the unlit source colour. Orbit the joins and check the back of thin parts. A
+silhouette overlap in one view can hide a gap, a shared bridge or intersecting sheets.
+
+For a suspect join, pick one vertex on each surface and a small box around the contact, away from the intended
+attachment. Read world-space coordinates in Blender by snapping the 3D cursor to each selected vertex. Use the
+same origin and scale as the file on disk. The probe takes a raw GLB (converted to Blender axes) or refine's
+`verts`/`faces` NPZ. Bounds are the lower XYZ corner followed by the upper XYZ corner. For example
+
+```text
+python -m assetkit.monster3d meshinspect geometry body.glb --region -0.4 -0.2 0.3 0.4 0.2 1.0 --part -0.2 0 0.6 --limb 0.2 0 0.6
+python -m assetkit.monster3d meshinspect texture wing-baked.png --reference wing-source.png
+```
+
+- **Shared surface or intersection.** The geometry probe reports the snapped vertices, their distance from the
+  supplied points, and whether the local surfaces connect along edges or cross. If an anchor selects a corner
+  shared by separate surfaces, move it onto one surface. Confirm both snaps in the viewport. The probe uses
+  complete triangles inside the box and looks for a non-coplanar crossing between the selected disconnected
+  surfaces. Move or expand the box if the crop cut off the contact. Inspect coplanar sheets and self-intersections
+  on one connected surface by isolating the suspect faces in Blender. A confirmed bridge away from the attachment
+  is a reason to regenerate the part separately or replace it with a graft. For separate surfaces that cross,
+  first try trimming or reseating the parts.
+- **Projection smear or dark bake.** Use matching unlit crops of the same part at the same size, angle and scale.
+  Use transparent backgrounds or tight, padding-free crops. The probe flags coarse detail loss against the source
+  and very dark colour, with or without a reference. It matches average luminance before comparing detail and skips
+  that comparison on nearly black crops. Check another view before acting. If colour streaks are present on the raw part, regenerate that part with clearer separation in the input. If they appear only after
+  projection or baking, inspect that part's UVs, source alignment and ray reach. Try an isolated bake with a
+  corrected cage or ray distance. If the unlit colour is intact and only the lit preview is dark, inspect AO
+  and normals first.
+- **Choose the modular route early.** When the approved concept overlaps parts that need independent motion, or
+  a thin membrane disappears edge-on, make a close-up with a clear silhouette and generate that piece
+  separately. Use [placement](monster-fidelity-tools.md#place-seating-a-separately-generated-part) as a starting
+  point, then hand-fit and trim the join. Keep the original high-poly pieces for the
+  [bake](#reduction-and-bake). Check the isolated piece and the assembled result before full rigging.
+
+Keep the marked views and the probe output with the stage notes. Recheck the same region after each targeted
+fix. After two attempts, record the unresolved symptom, evidence and attempted fixes under the two-attempt
+rule. Use the evidence and artist judgment to decide whether to regenerate, graft, refit or proceed.
 
 ### Graft
 
