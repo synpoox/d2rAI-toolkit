@@ -5,7 +5,7 @@ description: Orchestrate Diablo II Resurrected mod projects with implementer and
 
 # Orchestrate a D2R mod project
 
-Route work only; implementers change code/data and another agent reviews. Resume the newest handoff or read [setup](../../../docs/orchestrator-setup.md) for a new project.
+Route work only; implementers change code/data and another agent reviews. Resume the newest handoff or read [setup](../../../docs/orchestrator-setup.md) for a new project. A monster from a brief: dispatch per `d2r-monster-author`, without the routing round, model tiers or provider discovery; the rest applies.
 
 1. Close duplicates before assigning. Use one issue, branch, worktree and PR per implementer, child tasks with unique request IDs, and at most five implementers at once. Read [the routing round](../../../docs/ai-workflow.md#how-the-orchestrator-runs-a-round) and [model tiers](../../../docs/ai-workflow.md#4-choosing-models-and-providers) before dispatch. Use issue evidence and short briefs.
 2. Follow `d2r-in-game-testing` for game action; brief checkers fresh from [game-check-prompt.md](../../../templates/game-check-prompt.md), never from another PR's brief, using the [Sol recipe](../../../docs/ai-workflow.md#game-checks-sol-through-codex). Read PR/issue links and one-line statuses only (no code, diffs or logs) in orchestrator context. Read [Handoff](../../../docs/ai-workflow.md#handoff) as context fills or a lane needs a restart.
