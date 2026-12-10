@@ -13,7 +13,7 @@ Every command writes into <work>/review/<n>/: a new round n unless --round names
 look: the unit at game size (x1, shown x4 without smoothing) and at x4, the given facings, next to a native unit
   (`--native`, e.g. hd/character/enemy/skeleton1.json) with the same rig, light and background: look.png.
 clips: per clip (monster.json modes, by clip name or mode code; default all; each mode's clip as the exported state
-  machine binds it), every gameplay frame at the game's time (frame x 256 / (25 x speed), as the game plays the mode)
+  machine binds it; an "hd_length" clip at its classic frame count over that length), every gameplay frame at the game's time (frame x 256 / (25 x speed), as the game plays the mode)
   for each facing: <clip>_grid.png (a row per facing, cropped to the figure) and <clip>.gif at game speed (the facings
   side by side). A mode the state machine does not bind, a clip missing from the animations, and a frame that touches
   the canvas edge are printed.
@@ -160,8 +160,10 @@ def look_form(out, image):
 
 def clip_plan(monster, wanted=None):
     """[(mode code, clip, times)] from monster.json's modes, picked by clip name or mode code (case ignored): times are
-    the seconds the review samples, every gameplay frame (i x 256 / (25 x speed)), or every 1/25 s of an "hd_length"
-    clip (an idle the donor paces slower than its classic frames plays its whole HD length in game)."""
+    the seconds the review samples, every gameplay frame (i x 256 / (25 x speed)), or for an "hd_length" clip (an idle
+    the donor paces slower than its classic frames plays its whole HD length in game) the mode's classic frame count
+    spread over that length (12.5 per second for an HD-only clip). Every 1/25 s rendered 157 frames a facing for five of
+    Lucion's clips (#570), more than a reviewer needs to judge the motion."""
     from assetkit.monster3d.clips import hd_modes
     modes = hd_modes(json.loads(Path(monster).read_text(encoding="utf-8")))
     want = {w.lower() for w in wanted} if wanted else None
@@ -171,7 +173,8 @@ def clip_plan(monster, wanted=None):
         if want is None or code.lower() in want or clip.lower() in want:
             if "hd_length" in m:
                 L = float(m["hd_length"])
-                times = [i / 25.0 for i in range(max(1, math.ceil(L * 25 - 1e-6)))] + [L]
+                n = int(m.get("frames") or 0) or max(2, math.ceil(L * 12.5 - 1e-6))
+                times = [i * L / n for i in range(n)] + [L]
             else:
                 n, speed = int(m["frames"]), int(m.get("speed", 256))
                 times = [frame_time(i, speed) for i in range(n + 1)]

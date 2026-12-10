@@ -57,7 +57,9 @@ class ClipPlan(unittest.TestCase):
             self.assertEqual(review.clip_plan(m, ["wl"]), [wl])
             self.assertEqual(review.clip_plan(m, ["neutral"]), [nu])
             m.write_text(json.dumps({"modes": {"NU": dict(MONSTER["modes"]["NU"], hd_length=0.1)}}), encoding="utf-8")
-            self.assertEqual(review.clip_plan(m), [("NU", "neutral", [0.0, 0.04, 0.08, 0.1])])   # the whole HD clip at 25 fps
+            self.assertEqual(review.clip_plan(m)[0][2], [i * 0.1 / 4 for i in range(4)] + [0.1])  # 4 classic frames over the HD length
+            m.write_text(json.dumps({"hd_clips": {"dash": {"from": "run", "hd_length": 0.6}}, "modes": {}}), encoding="utf-8")
+            self.assertEqual(len(review.clip_plan(m, ["dash"])[0][2]) - 1, 8)                      # HD-only: 12.5 a second
             with self.assertRaises(SystemExit):
                 review.clip_plan(m, ["attack9"])
         self.assertAlmostEqual(review.frame_time(5, 256), 0.2)

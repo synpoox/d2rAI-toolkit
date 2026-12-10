@@ -681,8 +681,8 @@ is reported as such (advice), never as a review.
   speed). Judge them yourself before the final export and record them in the provenance.
 - `python -m assetkit.monster3d review clips --work <run> --unit <unit json> --monster <monster.json> --root <stage
   overlay> [--clips walk,A1]` writes both per clip into `<run>/review/<n>/`: `<clip>_grid.png` (a row per facing) and
-  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at every 1/25 s of
-  its HD length). `--unit` is the logical path (`hd/character/enemy/<unit>.json`). Run it after every animation change,
+  `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at its classic frame count
+  spread over its HD length, an HD-only clip at 12.5 a second: enough for the reviewer, half the renders). `--unit` is the logical path (`hd/character/enemy/<unit>.json`). Run it after every animation change,
   before any game run.
 - A mesh's `ExtendedData.MaterialSets` are alternative looks over the same triangles (diablo's body and body_burned);
   the game draws one set, set 0 by default. A donor's sets left on a mesh split into texture-set part groups hid every
