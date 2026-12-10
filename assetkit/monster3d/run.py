@@ -205,7 +205,25 @@ def load_spec(brief: dict, extra_roots=()):
     if "palette" in brief:
         legacy["palette"] = brief["palette"]
     spec.update(scale=float(brief["size"]), modes=modes, aliases=ALIASES, legacy=legacy)
+    skills = project_skills(data / spec["folder"], wclass)
+    if skills:
+        spec["skills"] = skills
     return spec, files
+
+
+def project_skills(unit_dir: Path, wclass: str) -> dict:
+    """The monster's own sequence-mode skill states in the project's current state machine (PD2's LucionDash,
+    PrimeBolt): {skill index: {"name", "clips", "state", "loop"}}. The new export starts from the donor's machine,
+    which has none of them; without these the unit glides through the skill. A skill shown by a locomotion clip
+    (run, walk) wants an "hd_clips" clip of its own (a dash: docs/monster-authoring.md)."""
+    out = {}
+    for f in sorted(Path(unit_dir).glob("*_state_machine.json")):
+        for st in json.loads(f.read_text(encoding="utf-8-sig"))["states"]:
+            b = st.get("animationBindings") or {}
+            if st.get("modeId") == 14 and st.get("skillIndex", -1) >= 0 and b:
+                out[str(st["skillIndex"])] = {"name": st["_name"], "clips": list(b.get(wclass) or next(iter(b.values()))),
+                                              "state": st["stateId"], "loop": st.get("loopCount") == 0}
+    return out
 
 
 def _project(w: Work) -> Path:

@@ -283,13 +283,6 @@ def material_params(material) -> dict:
     return out
 
 
-def is_material_set(mesh_name) -> bool:
-    """A mesh named materialset_*: its groups are alternative material sets over the same triangles (diablo's body and
-    body_burned), and the game draws only the active one, the first (lucion #570: a head put in group 1 was not drawn).
-    Every vanilla mesh with two groups or more and this name has them over the same triangles."""
-    return str(mesh_name).lower().startswith("materialset")
-
-
 def load_meshes(data: bytes):
     """([Mesh], Skeleton of the file or None) of a .model."""
     _g, tree = load_tree(data)
@@ -303,8 +296,6 @@ def load_meshes(data: bytes):
                 gm = {k: v for k, v in hd_gltf._maps(m["MaterialBindings"][mat]["Material"]).items() if v}
                 gp = material_params(m["MaterialBindings"][mat]["Material"])
             groups.append((int(first), int(count), gm, gp))
-        if is_material_set(m["Name"]):
-            groups = groups[:1]
         maps, prm = (groups[0][2], groups[0][3]) if groups else ({}, {})
         meshes.append(Mesh(m["Name"], d["pos"], d["nrm"], d["tan"], d["uv"].astype(float), d["tris"], maps,
                            [b["BoneName"] for b in m["BoneBindings"]],

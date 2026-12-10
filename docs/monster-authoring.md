@@ -684,10 +684,19 @@ is reported as such (advice), never as a review.
   `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at every 1/25 s of
   its HD length). `--unit` is the logical path (`hd/character/enemy/<unit>.json`). Run it after every animation change,
   before any game run.
-- A mesh named `materialset_*` holds alternative material sets over the same triangles (diablo's body and
-  body_burned); the game draws only its first group. The HD export renames a donor mesh it splits into texture-set
-  groups, and the viewer draws only group 0 of such a mesh. Lucion's head, in texture set 1, was missing in game
-  while every review showed it: the in-game check must look at the head and every texture set.
+- Every material a mesh group draws, and every texture of it, must also be in the model file's root `Materials` /
+  `Textures` lists, as in every vanilla model. The texture-set split once put its copies only in the mesh's binding:
+  the viewer drew Lucion's head (set 1), the game did not. `author hd` adds them and `author check` fails on a group
+  that is not listed. The in-game check must look at the head and every texture set.
+- A donor's model skeleton holds only the bones its own mesh uses (Diablo's torso has no spirit wings). `author hd`
+  copies every bone the master skins to into each LOD's skeleton; before that, Lucion's wing and side-tail weights fell
+  back to the root and the wings rode the body rigidly however their bones were keyed. Measure the mesh, not the bones.
+- A skill the monster plays in sequence mode (PD2's LucionDash, PrimeBolt) needs a state of its own: the export starts
+  from the donor's state machine, which has none of them, so the unit glides through the skill. `"skills"`
+  ({skill index: {"name", "clips", "state"?, "loop"?}}) takes one of the donor's sequence states per skill; the spec
+  phase fills it from the project's current state machine. A skill shown by a locomotion clip wants its own clip:
+  `"hd_clips"` ({clip: {"from", "donor"?, "hd_length"}}) are native-driven clips no classic mode plays (Lucion's dash:
+  Venom Lord's run, looping while he charges). Review renders them as `hd:<clip>`.
 - Compare secondary chains with a native monster that has them (wing-tip travel per clip, same skeleton): Lucion's
   wings first moved a few degrees while Venom Lord's beat.
 - Read the GIFs: break each one into its frames (the grid is that), look at every frame, and judge quality, not only

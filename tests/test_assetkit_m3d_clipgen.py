@@ -210,6 +210,21 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class HdClips(unittest.TestCase):
+    def test_hd_clips_join_the_hd_modes_only(self):
+        m = {"donor": "diablo", "modes": {"RN": {"clip": "run", "frames": 13, "speed": 256, "from": "run"}},
+             "hd_clips": {"dash": {"from": "run", "donor": "megademon1", "hd_length": 0.6}}}
+        self.assertEqual(clips.hd_modes(m)["hd:dash"]["clip"], "dash")
+        self.assertEqual(list(m["modes"]), ["RN"])
+        self.assertEqual(clips.native_plan(m)["dash"]["donor"], "megademon1")
+        self.assertNotIn("fit", clips.native_plan(m)["dash"])
+        self.assertAlmostEqual(clips.clip_length(m, "dash"), 0.6)
+        self.assertEqual(clips.native_donors(m), ["diablo", "megademon1"])
+        self.assertEqual(clips.chain_donor_clip("dash", {"run", "walk", "neutral"}), "run")
+        with self.assertRaises(ValueError):
+            clips.hd_modes({"hd_clips": {"dash": {"from": "run"}}})
+
+
 class NativeTiming(unittest.TestCase):
     MON = {"donor": "d", "modes": {
         "A1": {"clip": "attack1", "frames": 10, "speed": 256, "events": {"4": 1}, "from": "attack1", "from_event": 0.6},

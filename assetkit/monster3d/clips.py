@@ -399,6 +399,18 @@ def clip_keys(T, rig, name, modes=None, style=None, notes=None):
 
 # --- native donor clips (clips_bl.py clips --native) ---------------------------------------------------------------------
 
+def hd_modes(monster):
+    """monster.json's modes plus its "hd_clips" ({clip: {"from", "hd_length", "donor"?, "span"?}}), HD-only clips no
+    classic mode plays (a skill's sequence state, such as Lucion's dash, binds one through "skills"), keyed "hd:<clip>".
+    Classic tools (legacy, check, sheet) read "modes" only."""
+    out = dict(monster.get("modes", {}))
+    for clip, v in monster.get("hd_clips", {}).items():
+        if "hd_length" not in v:
+            raise ValueError("hd_clips %s: an HD-only clip needs \"hd_length\" (it has no classic frames)" % clip)
+        out["hd:" + clip] = {**v, "clip": clip}
+    return out
+
+
 def native_plan(monster):
     """{clip: {"from", "span", "anchor", "donor"}} for every clip a mode plays from a native clip ("from"; "donor"
     names another monster whose clip it is, retargeted by chains, default the monster's donor): the native
@@ -407,7 +419,7 @@ def native_plan(monster):
     fraction) when the mode has an event and "from_event" says where the donor's contact is (the donor's own event
     frame / frames), so the contact lands on the mode's event frame; None keeps the donor's timing."""
     plan = {}
-    for mode, m in monster.get("modes", {}).items():
+    for mode, m in hd_modes(monster).items():
         if "from" not in m:
             continue
         span = [float(x) for x in m.get("span", (0.0, 1.0))]
@@ -485,7 +497,7 @@ def mode_length(m):
 def clip_length(monster, clip):
     """The HD length of a clip: the first mode playing it (an alias plays its source's)."""
     src = monster.get("aliases", {}).get(clip, clip)
-    for m in monster["modes"].values():
+    for m in hd_modes(monster).values():
         if m["clip"] == src:
             return mode_length(m)
     raise ValueError("no mode plays clip %s" % clip)
@@ -508,14 +520,15 @@ def chain_donor_clip(clip, have):
     c = clip.lower()
     want = (["neutral"] if c.startswith(("fidget", "neutral")) else ["gethit"] if c in ("block", "knockback")
             else ["dead", "death"] if c == "dead" else ["skill1", "attack1"] if c.startswith(("skill", "cast"))
-            else ["attack1", "skill1"] if "attack" in c else [])
+            else ["attack1", "skill1"] if "attack" in c else ["run", "walk"] if c.startswith(("run", "dash", "charge"))
+            else [])
     return next((w for w in want + ["neutral"] if w in have), sorted(have)[0])
 
 
 def native_donors(monster):
     """The donors whose native clips the modes use: the monster's own donor (name-matched) and others (by chains),
     and the donors that drive whole chain roles (native.chains, such as {"wing": "megademon1"})."""
-    ds = {m.get("donor", monster.get("donor")) for m in monster.get("modes", {}).values() if "from" in m}
+    ds = {m.get("donor", monster.get("donor")) for m in hd_modes(monster).values() if "from" in m}
     ds |= set(monster.get("native", {}).get("chains", {}).values())
     if None in ds:
         raise ValueError("a mode plays a native clip (\"from\") but neither it nor the monster names a \"donor\"")

@@ -52,6 +52,28 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(by["Walk"], {"1hs": ["walk_a"], "hth": ["walk_a"]})
         self.assertEqual(by["Hit"], {"1hs": ["hit_a"], "hth": ["hit_a"]})
 
+    def test_skills_take_the_donors_sequence_states(self):
+        # #570: the donor's machine had no state for Lucion's dash, so he glided through it
+        sq = lambda i, k: {"stateId": i, "modeId": 14, "skillIndex": k, "stepIndex": 0, "_name": "d%d" % i,  # noqa: E731
+                           "loopCount": 1, "animationBindings": {}}
+        sm = {"states": [sq(15, 194), sq(16, 195), sq(20, 199), sq(21, 198)]}
+        skills = {"644": {"name": "Skill_LucionDash", "clips": ["dash"], "state": 20, "loop": True},
+                  "186": {"name": "Skill_PrimeBolt", "clips": ["cast", "attack2"]}}
+        author.bind_states(sm, "hth", {}, {"skill5": "dash"}, skills)
+        by = {st["stateId"]: st for st in sm["states"]}
+        self.assertEqual((by[20]["skillIndex"], by[20]["loopCount"], by[20]["animationBindings"]), (644, 0, {"hth": ["skill5"]}))
+        self.assertEqual((by[15]["skillIndex"], by[15]["_name"], by[15]["animationBindings"]),
+                         (186, "Skill_PrimeBolt", {"hth": ["cast", "attack2"]}))
+        with self.assertRaises(SystemExit):
+            author.bind_states(sm, "hth", {}, {}, {str(k): {"clips": ["x"]} for k in range(10)})
+
+    def test_add_bones_brings_skinned_bones_and_their_ancestors(self):
+        O = lambda n, p: dm.Obj(None, {"Name": n, "ParentIndex": p})  # noqa: E731
+        full = [O("root", -1), O("spine", 0), O("wing_clav", 1), O("wing_arm", 2), O("head", 1)]
+        model = [O("root", -1), O("spine", 0), O("head", 1)]
+        self.assertEqual(author.add_bones(model, full, ["wing_arm", "head", "nope"]), ["wing_clav", "wing_arm"])
+        self.assertEqual([(b["Name"], b["ParentIndex"]) for b in model[3:]], [("wing_clav", 1), ("wing_arm", 3)])
+
     def test_mode_length_is_classic_timing(self):
         self.assertAlmostEqual(author.mode_length({"frames": 14, "speed": 200}), 14 / (25 * 200 / 256))
         self.assertAlmostEqual(author.mode_length({"frames": 8, "speed": 256}), 0.32)
@@ -161,18 +183,19 @@ class AuthorTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             author.split_sets(me, np.array([1, 0, 0, 1, 2]), 3, "hd/x", "boss")
 
-    def test_split_sets_drops_the_material_set_name(self):
-        # the game draws one group of a materialset_ mesh (alternative sets): split parts must not keep the name (#570)
+    def test_split_sets_lists_its_copies_in_the_file(self):
+        # the game draws a group only through the file's root lists (#570: Lucion's head, set 1, was not drawn)
         O = lambda **f: dm.Obj(None, f)  # noqa: E731
-        mk = lambda: O(Name="materialset_Diablo_Body_burnedShape",  # noqa: E731
-                       PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=3)]),
-                       MaterialBindings=[O(Material=O(Name="body", Maps=[]))])
-        me = mk()
+        tex = O(FromFileName="donor_alb")
+        mt = O(Name="body", Maps=[O(Usage="AlbedoTexture", Map=O(Texture=tex))])
+        me = O(Name="m", PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=3)]),
+               MaterialBindings=[O(Material=mt)])
+        tree = O(Materials=[mt], Textures=[tex], Meshes=[me])
+        self.assertEqual(author.unlisted(tree), [])
         author.split_sets(me, np.array([0, 0, 1]), 2, "hd/x", "boss")
-        self.assertEqual(me["Name"], "Diablo_Body_burnedShape")
-        me = mk()
-        author.split_sets(me, np.array([0, 0, 0]), 2, "hd/x", "boss")      # one group drawn: the name may stay
-        self.assertEqual(me["Name"], "materialset_Diablo_Body_burnedShape")
+        self.assertEqual(len(author.unlisted(tree)), 4)              # both copies and their textures: unlisted
+        author.split_sets(me, np.array([0, 0, 1]), 2, "hd/x", "boss", tree)
+        self.assertEqual(author.unlisted(tree), [])
 
     def test_split_sets_skips_empty_groups(self):
         O = lambda **f: dm.Obj(None, f)  # noqa: E731

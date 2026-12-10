@@ -162,7 +162,8 @@ def clip_plan(monster, wanted=None):
     """[(mode code, clip, times)] from monster.json's modes, picked by clip name or mode code (case ignored): times are
     the seconds the review samples, every gameplay frame (i x 256 / (25 x speed)), or every 1/25 s of an "hd_length"
     clip (an idle the donor paces slower than its classic frames plays its whole HD length in game)."""
-    modes = json.loads(Path(monster).read_text(encoding="utf-8"))["modes"]
+    from assetkit.monster3d.clips import hd_modes
+    modes = hd_modes(json.loads(Path(monster).read_text(encoding="utf-8")))
     want = {w.lower() for w in wanted} if wanted else None
     plan = []
     for code, m in modes.items():
@@ -196,10 +197,16 @@ def resolve_clips(unit, roots, plan):
         if anims is None and (d / "animation" / "combined.animations").is_file():
             from assetkit.view import gr2
             anims = set(gr2.load_clips((d / "animation" / "combined.animations").read_bytes()))
+    hosted = {}
+    for r in roots:
+        f = Path(r.split("=", 1)[-1]).parent / "author.json"
+        if f.is_file():
+            hosted = json.loads(f.read_text(encoding="utf-8")).get("clips", {})
+            break
     out, notes = [], []
     for code, clip, times in plan:
         bound = None
-        if sm is not None:
+        if sm is not None and not code.startswith("hd:"):    # an HD-only clip has no mode state: a skill's binds it
             try:
                 bound = sm.clip_name(code) or None
             except KeyError:
@@ -207,6 +214,8 @@ def resolve_clips(unit, roots, plan):
         if bound and bound != clip:
             notes.append("%s: monster.json says %s, the exported state machine plays %s" % (code, clip, bound))
         name = bound or clip
+        if code.startswith("hd:") and anims is not None and name not in anims:   # carried in a spare slot (author hd)
+            name = next((slot for slot, v in hosted.items() if v.get("from") == clip), name)
         if anims is not None and name not in anims:
             notes.append("%s: no clip %s in combined.animations: the render shows the rest pose" % (code, name))
         out.append((code, name, times))

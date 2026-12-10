@@ -131,6 +131,34 @@ def cmd_rig(a):
 
 # --- hd --------------------------------------------------------------------------------------------------------------
 
+def add_bones(bones, full, want) -> list:
+    """Append to a model's skeleton (list of bone Objs) the bones named in `want` that it lacks, ancestors first, copied
+    from the unit's full skeleton `full`. A donor's model skeleton holds only the bones its own mesh uses (Diablo's torso
+    has no spirit wings): without them the master's wing weights fell back to the root and the wings rode the body
+    rigidly whatever their keys did (#570). Returns the names added."""
+    from assetkit.formats import d2r_model as dm
+    idx = {b["Name"]: i for i, b in enumerate(bones)}
+    fidx = {b["Name"]: i for i, b in enumerate(full)}
+    added = []
+
+    def need(n):
+        if n in idx:
+            return idx[n]
+        b = full[fidx[n]]
+        p = int(b["ParentIndex"])
+        pi = need(full[p]["Name"]) if p >= 0 else -1
+        c = dm.Obj(b.td, dict(b.f))
+        c["ParentIndex"] = pi
+        idx[n] = len(bones)
+        bones.append(c)
+        added.append(n)
+        return idx[n]
+    for n in want:
+        if n in fidx:
+            need(n)
+    return added
+
+
 def set_bind(bones, worlds: dict) -> list:
     """Rewrite a GR2 skeleton (list of bone Objs) to bind world matrices `worlds` {name: 4x4 column-vector}: every bone
     whose own or parent's matrix changed gets a new rest Transform (rigid: position + orientation) and inverse world
@@ -175,8 +203,12 @@ def body_mesh(tree, material=None) -> str:
     return max(meshes, key=lambda me: len(me["PrimaryVertexData"]["Vertices"].obj or []))["Name"]
 
 
-def bind_states(sm, wclass, modes, host):
-    """Bind every state to the monster's weapon class, and a mode's state to its clip for every class."""
+def bind_states(sm, wclass, modes, host, skills=None):
+    """Bind every state to the monster's weapon class, and a mode's state to its clip for every class. `skills`
+    ({skill index: {"name", "clips", "loop"?, "state"?}}, monster.json): the monster's own sequence-mode skills (PD2's
+    LucionDash, PrimeBolt). Each takes a sequence state (its "state" id, else one of the donor's own that no skill
+    entry keeps): the donor's states carry the transitions, so none is added. A skill state left unbound plays
+    nothing: the unit glides through the skill (#570: Lucion's dash)."""
     for st in sm["states"]:
         # the game looks a state up by the monster's weapon class (monstats2 BaseW): a donor bound to another class
         # (skeleton1: 1hs) leaves the monster with no animation state at all
@@ -187,6 +219,19 @@ def bind_states(sm, wclass, modes, host):
             if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
                 bound = next((h for h, c in host.items() if c == mm["clip"]), mm["clip"])
                 st["animationBindings"] = {k: [bound] for k in st["animationBindings"]}
+    seq = [st for st in sm["states"] if st["modeId"] == MODE_IDS["SQ"]]
+    taken = {int(v["state"]) for v in (skills or {}).values() if "state" in v}
+    for idx, v in sorted((skills or {}).items(), key=lambda kv: "state" not in kv[1]):
+        free = [s for s in seq if s["stateId"] not in taken]
+        st = (next((s for s in seq if s["stateId"] == int(v["state"])), None) if "state" in v else
+              next((s for s in free if s["skillIndex"] == int(idx)), None) or
+              next((s for s in free if s["skillIndex"] not in {int(k) for k in skills}), None))
+        if st is None:
+            raise SystemExit("hd: no sequence state left for skill %s (%s)" % (idx, v.get("name")))
+        taken.add(st["stateId"])
+        st.update(skillIndex=int(idx), stepIndex=0, _name=v.get("name", st["_name"]),
+                  loopCount=0 if v.get("loop") else 1)
+        st["animationBindings"] = {wclass: [next((h for h, c in host.items() if c == x), x) for x in v["clips"]]}
 
 
 def set_stem(name: str, i: int) -> str:
@@ -201,10 +246,33 @@ def _clone(x):
     return [_clone(v) for v in x] if isinstance(x, list) else x
 
 
-def split_sets(me, mat, n, folder, name):
+def listed(tree, key, obj):
+    """obj added to the file's root list `key` (Materials, Textures) unless that list already holds it."""
+    if not any(x is obj for x in tree[key]):
+        tree[key].append(obj)
+
+
+def unlisted(tree):
+    """[(mesh, group's material, what)] for every material group whose material, or a texture of it, is missing from
+    the file's root Materials / Textures lists. Lucion (#570): a split texture set whose copies were only in the mesh's
+    binding was never drawn in game (his head), while the viewer, reading the binding, drew it."""
+    bad = []
+    for me in tree["Meshes"]:
+        for g in me["PrimaryTopology"]["Groups"]:
+            mat = me["MaterialBindings"][g["MaterialIndex"]]["Material"]
+            if not any(x is mat for x in tree["Materials"]):
+                bad.append((me["Name"], mat["Name"], "material"))
+            for mp in mat["Maps"]:
+                t = mp["Map"].get("Texture")
+                if t is not None and not any(x is t for x in tree["Textures"]):
+                    bad.append((me["Name"], mat["Name"], "texture " + str(t["FromFileName"]).split("/")[-1]))
+    return bad
+
+
+def split_sets(me, mat, n, folder, name, tree=None):
     """Mesh `me` (its triangles sorted by texture set, `mat` each triangle's set) -> one topology group and one material
     binding per set; binding i is a copy of the donor's material with its maps on set i's textures (as vanilla scarab1's
-    body and gore groups)."""
+    body and gore groups). With `tree` (the model file), every copy and its textures join the file's root lists."""
     topo = me["PrimaryTopology"]
     g0, b0 = topo["Groups"][0], me["MaterialBindings"][0]
     groups, binds, first = [], [], 0
@@ -224,10 +292,12 @@ def split_sets(me, mat, n, folder, name):
     if first != len(mat) or np.any(np.diff(mat) < 0):
         raise SystemExit("hd: the triangles are not sorted by texture set")
     topo["Groups"], me["MaterialBindings"] = groups, binds
-    from assetkit.view.gr2 import is_material_set
-    if len(groups) > 1 and is_material_set(me.get("Name", "")):
-        # the game draws only the first group of a materialset_ mesh (alternative sets): ours are parts of the body
-        me["Name"] = me["Name"][len("materialset"):].lstrip("_") or "body"
+    if tree is not None:     # the engine binds a group through the file's own lists (vanilla: the very same objects)
+        for bb in binds:
+            listed(tree, "Materials", bb["Material"])
+            for mp in bb["Material"]["Maps"]:
+                if mp["Map"].get("Texture"):
+                    listed(tree, "Textures", mp["Map"]["Texture"])
 
 
 def write_set(folder_dir, stem, exp, maps, size, specular, usages, report):
@@ -298,15 +368,20 @@ def cmd_hd(a):
         dep["skeletons"] = [{"path": "data/" + sk_rel}]
         unit_path.write_text(json.dumps(unit, separators=(",", ":")), encoding="utf-8")
         print("skeleton: %d bones moved -> %s" % (len(moved), sk_rel))
+    full = d2r_mesh.load_model(common.D2R / "hd/character/enemy" / m["donor"] / "skeleton" / (m["donor"] + ".skeleton"))[1]
+    full = full["Skeletons"][0]["Bones"]
     for k in range(5):
         lod = np.load(exp / ("lod%d.npz" % k))
         path = out / folder / ("torso_lod%d.model" % k)
         g, tree = d2r_mesh.load_model(path)
+        I, Wt = lod["bone_idx"].copy(), lod["weights"]
+        used = sorted(set(I[Wt > 0].ravel().tolist()))
+        added = add_bones(tree["Skeletons"][0]["Bones"], full, [names[b] for b in used])
+        if added:
+            print("lod %d: %d skinned bones added to the model skeleton (%s ...)" % (k, len(added), ", ".join(added[:4])))
         if moved:
             set_bind(tree["Skeletons"][0]["Bones"], worlds)
         have = {b["Name"] for b in tree["Skeletons"][0]["Bones"]}
-        I, Wt = lod["bone_idx"].copy(), lod["weights"]
-        used = sorted(set(I[Wt > 0].ravel().tolist()))
         sub = {}
         for b in used:      # a bone this LOD's skeleton lacks: its nearest ancestor that it has
             j = b
@@ -322,7 +397,10 @@ def cmd_hd(a):
         d2r_mesh.replace_with_mesh(tree, body, lod["pos"], lod["nrm"], lod["uv"], lod["tris"], bone_idx=I2, weights=Wt,
                                    bones=[names[b] for b in binding])
         if len(sets) > 1:
-            split_sets(next(me for me in tree["Meshes"] if me["Name"] == body), lod["mat"], len(sets), folder, name)
+            split_sets(next(me for me in tree["Meshes"] if me["Name"] == body), lod["mat"], len(sets), folder, name, tree)
+        bad = unlisted(tree)
+        if bad:
+            raise SystemExit("lod %d: groups the game would not draw (not in the file's lists): %s" % (k, bad))
         size = d2r_mesh.write_model(g, tree, path)
         report["lods"].append({"lod": k, "vertices": len(lod["pos"]), "triangles": len(lod["tris"]),
                                "bindings": len(binding), "bytes": size})
@@ -348,7 +426,8 @@ def cmd_hd(a):
     g = dm.Gr2File.read(anim.read_bytes())
     tree = dm.parse_tree(g)
     cw = ClipWriter(tree)
-    length = {mm["clip"]: mode_length(mm) for mm in m["modes"].values()}
+    from assetkit.monster3d.clips import hd_modes
+    length = {mm["clip"]: mode_length(mm) for mm in hd_modes(m).values()}
     aliases = m.get("aliases", {})
     clips = {p.stem[5:]: p for p in exp.glob("clip_*.npz")}
     if "neutral" not in clips:
@@ -360,7 +439,7 @@ def cmd_hd(a):
     spare = [s for s in slots if s not in clips and s not in aliases and s not in length]
     spare.sort(key=lambda s: not s.startswith("skill"))
     host = {}
-    for clip in sorted({mm["clip"] for mm in m["modes"].values()} - set(slots)):
+    for clip in sorted({mm["clip"] for mm in hd_modes(m).values()} - set(slots)):
         if not spare:
             raise SystemExit("hd: the donor's animations have no slot for %s and no spare one" % clip)
         host[spare.pop(0)] = clip
@@ -385,7 +464,7 @@ def cmd_hd(a):
     # state machine: a mode's state plays its clip only (the donor's walk picks between walk and walk2)
     sm_path = out / folder / ("%s_state_machine.json" % name)
     sm = json.loads(sm_path.read_text(encoding="utf-8"))
-    bind_states(sm, m.get("legacy", {}).get("wclass", "hth"), m["modes"], host)
+    bind_states(sm, m.get("legacy", {}).get("wclass", "hth"), m["modes"], host, m.get("skills"))
     sm_path.write_text(json.dumps(sm, indent=1), encoding="utf-8")
 
     # unit scale: the torso entity carries the master's d2r_scale
@@ -534,6 +613,16 @@ def cmd_check(a):
                   "hd length": abs(dur.get(mm["clip"], -1) - mode_length(mm)) < 1e-3}
         bad += ["%s: %s" % (mode, k) for k, ok in checks.items() if not ok]
         print(mode, " ".join("%s=%s" % (k, "ok" if ok else "BAD") for k, ok in checks.items()))
+    have = set(dur)
+    for f in (stage / "overlay" / common.FOLDER).glob("*_state_machine.json"):    # every skill state plays a clip
+        for st in json.loads(f.read_text(encoding="utf-8-sig"))["states"]:
+            if str(st["skillIndex"]) in m.get("skills", {}):
+                got = [c for cs in (st.get("animationBindings") or {}).values() for c in cs]
+                if not got or [c for c in got if c not in have]:
+                    bad.append("skill %s state %s: binds %s (clips: %s)" % (st["skillIndex"], st["_name"], got, "missing" if got else "none"))
+    for f in sorted((stage / "overlay" / common.FOLDER).glob("*.model")):    # every group drawable in game
+        for mesh, matn, what in unlisted(dm.parse_tree(dm.Gr2File.read(f.read_bytes()))):
+            bad.append("%s %s: %s %s is not in the file's root list" % (f.name, mesh, matn, what))
     if bad:
         raise SystemExit("check failed: " + ", ".join(bad))
     print("check: all modes agree")

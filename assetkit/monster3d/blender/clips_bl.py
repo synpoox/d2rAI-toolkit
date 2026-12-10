@@ -114,7 +114,7 @@ def cmd_clips(a):
     present = json.loads(Path(a[a.index("--landmarks") + 1]).read_text(encoding="utf-8"))["chains"] if "--landmarks" in a else None
     desc = describe_rig(rig, cls, present)
     meshes = body_meshes()
-    names = sorted({m["clip"] for m in mc["modes"].values()} | set(mc.get("aliases", {}).values()))
+    names = sorted({m["clip"] for m in clips.hd_modes(mc).values()} | set(mc.get("aliases", {}).values()))
     for old in list(bpy.data.actions):
         bpy.data.actions.remove(old)
     rig.animation_data_create()
@@ -146,7 +146,7 @@ def cmd_clips(a):
             report["clips"][name] = {"kind": clips.clip_kind(T, name), "native": plan[name]}
             print("clip", name, "native", plan[name], flush=True)
             continue
-        keys = clips.clip_keys(T, desc, name, mc["modes"], mc.get("style"), report["moved_events"])
+        keys = clips.clip_keys(T, desc, name, clips.hd_modes(mc), mc.get("style"), report["moved_events"])
         act = bpy.data.actions.new(name)
         act.use_fake_user = True
         rig.animation_data.action = act
