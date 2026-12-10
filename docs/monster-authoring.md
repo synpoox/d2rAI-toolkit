@@ -726,8 +726,9 @@ The Lucion run (#570) sent the owner sheets its agent had not read: a dash clip 
 had printed so in its first line), and a tail fused into a leg stretched into a sheet across every walk frame. The owner
 found both. The sheets exist so the agent finds these first, by eye. Rules:
 
-- Read every line `review clips` prints, then every frame of every facing of every grid, full size, before sending a
-  GIF, asking for a look or starting a game check. Cropping a few frames is not reading them.
+- Read every line `review clips` prints and, full size, the frames your fix targets. Then a fresh reviewer agent ([the
+  look review](#the-look-review)) reads every frame of every facing of every grid, before a GIF goes out or a game check
+  starts. A full read by the author first changes nothing the reviewer will not catch (owner, #570).
 - Judge the mesh you see, not bone numbers: a wing bone that turns 60 degrees proves nothing when the mesh is skinned
   elsewhere (Lucion's wings rode the root).
 - No gates: the run is driven by eye. The Lucion agent, caught missing a defect, added a stretch threshold and spent
