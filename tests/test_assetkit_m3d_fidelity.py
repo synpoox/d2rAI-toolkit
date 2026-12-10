@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 try:
@@ -173,7 +174,6 @@ class MaterialDiagnostics(unittest.TestCase):
                      weights=np.ones((9, 1)), tris=[[0, 1, 2], [3, 4, 5], [6, 7, 8]], mat=[0, 0, 1],
                      materials=["body", "helmet"],
                      uv=[[0, 0], [.25, 0], [0, .25]] + [[.5, .5], [1, .5], [.5, 1]] * 2)
-            (root / "chains.json").write_text(json.dumps({"chains": [{"role": "head", "bones": ["head"]}]}), encoding="utf-8")
             alb = np.full((8, 8, 3), 180, dtype=np.uint8)
             alb[:3, :3] = 0
             Image.fromarray(alb).save(root / "before.png")
@@ -190,20 +190,22 @@ class MaterialDiagnostics(unittest.TestCase):
             out = root / "out"
             args = ["material", "--ref", "native", "--ref-set", "skin", "--ref-root", str(root / "native"),
                     "--out", str(out), "--albedo", str(root / "before.png"), "--orm", str(root / "orm.png"),
-                    "--lod", str(root / "lod.npz"), "--material", "body", "--role", "head",
-                    "--classification", str(root / "chains.json"), "--nonmetal", "--bake", str(bake),
+                    "--lod", str(root / "lod.npz"), "--material", "body", "--bones", "head",
+                    "--nonmetal", "--bake", str(bake),
                     "--bake-set", "1", "--after-albedo", str(root / "after.png"), "--after-orm", str(root / "after_orm.png"),
                     "--asset", "candidate.json", "--root", "before", "--after-root", "after",
                     "--dir64", "16", "--scale", "1.25", "--box", "0,0,4,4", "--ref-box", "2,2,6,6"]
             image = np.full((8, 8, 4), 128, dtype=np.uint8)
             image[0, 0, 3] = 0
-            with mock.patch.object(F, "render", return_value={16: image}) as render:
+            with (mock.patch("assetkit.view.scene.load_unit"),
+                  mock.patch.object(F, "_material_binding", side_effect=[None, None, "missing NormalTexture"]),
+                  mock.patch.object(F, "render", return_value={16: image}) as render):
                 self.assertEqual(F.main(args), 0)
-            self.assertEqual([call.args[2] for call in render.call_args_list], ["before", "after", "native"])
+            self.assertEqual([call.args[2] for call in render.call_args_list], ["before", "after"])
             for call in render.call_args_list:
                 self.assertEqual(call.args[4:6], ("16", 1.25))
                 self.assertFalse(call.kwargs["casc_fallback"])
-            self.assertEqual(render.call_args_list[2].args[3], [str(root / "native")])
+            self.assertEqual(render.call_args_list[1].args[3], ["after", str(root / "native")])
             report = json.loads((out / "material.json").read_text(encoding="utf-8"))
             maps = report["maps"]
             self.assertEqual(maps["before"]["texels"], 6)
@@ -215,11 +217,44 @@ class MaterialDiagnostics(unittest.TestCase):
             self.assertEqual(maps["after"]["black_texel_share"], 0)
             self.assertEqual(maps["bake"]["albedo_neighbor_L_delta_mean"], 1)
             self.assertEqual(report["views"]["before"]["16"]["figure_px"], 15)
-            self.assertEqual(report["views"]["native"]["16"]["figure_px"], 16)
+            self.assertEqual(report["views"]["after"]["16"]["figure_px"], 15)
+            self.assertNotIn("native", report["views"])
+            self.assertIn("NormalTexture", report["incomplete_views"]["native"])
             self.assertTrue((out / "material_maps.png").exists())
             self.assertTrue((out / "material_views.png").exists())
             for p, contents in originals.items():
                 self.assertEqual(p.read_bytes(), contents)
+
+    def test_preview_needs_a_bound_pair_and_normal(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            alb = root / "bound_alb.texture"
+            orm = root / "bound_orm.texture"
+            fs = SimpleNamespace(resolve=lambda logical: SimpleNamespace(path=root / logical))
+            group = {"AlbedoTexture": SimpleNamespace(logical=alb.name), "ORMTexture": SimpleNamespace(logical=orm.name)}
+            part = SimpleNamespace(track_only=False, meshes=[SimpleNamespace(tris=[0])], mesh_textures=[[group]])
+            unit = SimpleNamespace(parts=[part])
+            self.assertIn("did not bind", F._material_binding(unit, fs, alb, root / "other_orm.texture"))
+            self.assertIn("NormalTexture", F._material_binding(unit, fs, alb, orm))
+            group["NormalTexture"] = SimpleNamespace(logical="bound_nrm.texture")
+            self.assertIsNone(F._material_binding(unit, fs, alb, orm))
+
+    def test_single_channel_orm_is_rejected_before_decode_conversion(self):
+        from assetkit.formats import d2r_texture
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            png, bc4 = root / "single.png", root / "single.texture"
+            Image.new("L", (4, 4), 170).save(png)
+            d2r_texture.write_bc4(bc4, np.full((4, 4), 170, np.uint8))
+            for path in (png, bc4):
+                with self.subTest(path=path.name), self.assertRaisesRegex(SystemExit, "separate RGB channels"):
+                    F._read_orm(path)
+
+    def test_tiled_uvs_are_rejected_for_statistics(self):
+        lod = {"tris": np.array([[0, 1, 2]]), "uv": np.array([[0, 0], [1.5, 0], [0, .5]])}
+        with self.assertRaisesRegex(SystemExit, "Repack the selected charts"):
+            F.role_mask(lod, [], None, (8, 8), reject_tiled=True)
 
     def test_profile_without_uv_coverage_does_not_count_padding_as_black(self):
         alb = np.zeros((4, 4, 3), np.float32)

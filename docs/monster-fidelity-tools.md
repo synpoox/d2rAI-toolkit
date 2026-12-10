@@ -91,24 +91,32 @@ Use the maps that the candidate overlay actually loads for the most faithful com
 
 ```
 fidelity material --ref skeleton1 --ref-set skeleton_basebody --root before/overlay \
-    --asset data/hd/character/enemy/example.json --albedo before/body_alb.texture --orm before/body_orm.texture \
-    --lod export/lod0.npz --material body --classification rig/classification.json --role head \
+    --asset data/hd/character/enemy/example.json \
+    --albedo before/overlay/hd/character/enemy/example/body_alb.texture \
+    --orm before/overlay/hd/character/enemy/example/body_orm.texture \
+    --lod export/lod0.npz --material body --bones Head,Jaw \
     --nonmetal --dir64 0 --size 400x400 --box 150,100,230,170 --ref-box 156,115,236,185 --out review/head
 ```
 
 1. Use `--lod` and `--material` for the entire material's UV footprint. Add `--classification` and `--role`
-   to select the triangles whose bone weights belong mostly to the chosen chain, just as `tint` does. The mask
-   includes covered black texels so an unpainted patch remains visible in the statistics. Without an export the
-   report uses the complete set with the `calib` nonblack-coverage heuristic. The native statistics describe the
-   chosen complete texture set. Use a second run for another material or role.
+   to select the triangles whose bone weights belong mostly to the chosen chain, just as `tint` does. For a feature
+   within a chain, use `--bones` with exact export names for the bones that drive it. The standard axial chain
+   contains spine, neck and head, so head and jaw bones can select the face on a shared atlas. The mask includes
+   covered black texels so an unpainted patch remains visible in the statistics. Selected UVs must fit in one
+   0–1 tile. For repeated UVs, repack the selected charts or omit the filter to inspect the whole set. Without an
+   export the report uses the complete set with the `calib` nonblack-coverage heuristic. The native statistics
+   describe the chosen complete texture set. Use a second run for another material or role.
 2. Inspect `material_views.png` alongside `material_maps.png`. The views share the same game rig, camera scale,
    crop dimensions and facings. Start with whole figures, then focus with equal-size pixel boxes around the same
-   feature. Use one facing per invocation if the feature moves out of its box. The uncropped views and renderer
-   metadata are in the `before/`, `after/` and `native/` folders for the inputs supplied.
+   feature. Use one facing per invocation if the feature moves out of its box. Pass the actual packed albedo and
+   ORM files from each render root. A missing binding or missing normal map leaves that row unavailable and
+   records the reason in `material.json`. The uncropped views and renderer metadata are in the `before/`,
+   `after/` and `native/` folders for the matching inputs.
 3. Read the albedo luminance, AO, roughness and metal percentiles in `material.json`. If the low albedo tail loses
    form in the lit view, inspect the dark texels. Check AO around the feature and the roughness and metal together
    where a nonmetal looks glossy. Black pixels inside the UV footprint are a reason to check the source,
-   projection cage, ray distance and seams. A smooth-looking part can also come from normal detail, UV density,
+   projection cage, ray distance and seams. ORM needs separate RGB channels in AO, roughness, metal order.
+   A smooth-looking part can also come from normal detail, UV density,
    filtering, compression, the mesh or lighting. For pre-bake mesh checks use the mesh inspection workflow.
 4. Compare against the original `pbrbake` folder with `--bake pbr` and optionally `--bake-set N` for
    `setN_albedo.png`, `setN_roughness.png` and `setN_metal.png`. Pass the original bake maps and retain them
@@ -116,7 +124,7 @@ fidelity material --ref skeleton1 --ref-set skeleton_basebody --root before/over
    by the separate apply phase. A drop in average adjacent-texel luminance contrast from a same-size original bake
    is a prompt to inspect detail. The metric depends on UV scale and material design.
 5. Paint or rebake the affected area in a working copy, re-export it, and rerun with
-   `--after-albedo after/body_alb.texture --after-orm after/body_orm.texture --after-root after/overlay`.
+   `--after-albedo <revised packed albedo> --after-orm <revised packed ORM> --after-root after/overlay`.
    Provide a complete revised overlay or repeat `--after-root` in lookup order. Keep the same LOD UV layout for
    this comparison. `material` reads its inputs and records the map hashes. The advice depends on the chosen
    native set and expected material and has no artistic pass/fail threshold.

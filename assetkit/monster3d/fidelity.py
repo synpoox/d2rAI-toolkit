@@ -454,18 +454,25 @@ def cmd_lift(a):
             p.name, f, np.median(luma(c)[cov]), np.median(luma(out)[cov]), int((out >= 0.999).any(-1).sum()), base.name))
 
 
-def role_mask(lod: dict, chains: list, role: str | None, size, material=None):
+def role_mask(lod: dict, chains: list, role: str | None, size, material=None, *, bones=(), reject_tiled=False):
     """Texels (h, w bool) of the triangles skinned mostly (> half their weight) to a rig chain role ("wing", or
     "wing_L" for one side) in an export LOD (lod*.npz: uv with row = v x height, tris, mat, bones, bone_idx, weights);
     `material` limits it to one material's triangles (its texture set). With no role, use all selected material triangles."""
     from PIL import Image, ImageDraw
     T = np.asarray(lod["tris"])
     sel = np.ones(len(T), dtype=bool)
-    if role is not None:
+    if role is not None or bones:
         idx = {str(n): i for i, n in enumerate(lod["bones"])}
-        want = {idx[b] for c in chains if role in (c["role"], "%s_%s" % (c["role"], c.get("side"))) for b in c["bones"] if b in idx}
-        if not want:
-            raise SystemExit("no chain of role %s in the rig" % role)
+        if bones:
+            missing = set(bones) - idx.keys()
+            if missing:
+                raise SystemExit("material: unknown export bones: %s" % ", ".join(sorted(missing)))
+            want = {idx[b] for b in bones}
+        else:
+            want = {idx[b] for c in chains if role in (c["role"], "%s_%s" % (c["role"], c.get("side")))
+                    for b in c["bones"] if b in idx}
+            if not want:
+                raise SystemExit("no chain of role %s in the rig" % role)
         share = (np.asarray(lod["weights"]) * np.isin(lod["bone_idx"], list(want))).sum(1)
         sel = share[T].mean(1) > 0.5
     if material is not None:
@@ -476,8 +483,11 @@ def role_mask(lod: dict, chains: list, role: str | None, size, material=None):
     w, h = size
     im = Image.new("L", (w, h), 0)
     d = ImageDraw.Draw(im)
-    for t in T[sel]:
-        d.polygon([(float(u * w), float(v * h)) for u, v in np.asarray(lod["uv"])[t]], fill=255)
+    triangles = np.asarray(lod["uv"])[T[sel]]
+    if reject_tiled and (not np.isfinite(triangles).all() or ((triangles < 0) | (triangles > 1)).any()):
+        raise SystemExit("material: selected UVs must lie in 0..1. Repack the selected charts or profile the complete texture set.")
+    for uv in triangles:
+        d.polygon([(float(u * w), float(v * h)) for u, v in uv], fill=255)
     return np.asarray(im) > 0
 
 
@@ -586,17 +596,66 @@ def _crop_box(value):
     raise argparse.ArgumentTypeError("expected x0,y0,x1,y1 with nonnegative origin and positive width and height")
 
 
-def _material_views(a, out):
-    from assetkit.view import sheets
+def _read_orm(path):
+    from PIL import Image
+    from assetkit.formats import d2r_texture
+
+    path = Path(path)
+    if path.suffix.lower() == ".texture":
+        fmt, w, h, mips = d2r_texture.parse_texture(path.read_bytes())
+        if fmt == d2r_texture.FMT_RGBA8 or (fmt in d2r_texture.BCN and fmt != d2r_texture.FMT_BC4):
+            return d2r_texture.decode(fmt, w, h, mips[0]).astype(np.float32) / 255
+    else:
+        with Image.open(path) as im:
+            if im.mode in ("RGB", "RGBA"):
+                return np.asarray(im, dtype=np.float32) / 255
+    raise SystemExit("material: %s needs separate RGB channels for occlusion, roughness and metal" % path.name)
+
+
+def _material_binding(unit, fs, alb, orm):
+    """The supplied pair must belong to one visible group and resolve to the textures that group loads."""
+    expected = {"AlbedoTexture": Path(alb).resolve(), "ORMTexture": Path(orm).resolve()}
+    matches = []
+    for part in unit.parts:
+        if part.track_only:
+            continue
+        for i, groups in enumerate(part.mesh_textures):
+            mesh = part.meshes[i]
+            counts = [g[1] for g in (getattr(mesh, "groups", None) or [(0, len(mesh.tris))])]
+            for own, count in zip(groups, counts):
+                bound = {usage: fs.resolve(tex.logical).path.resolve() for usage, tex in own.items() if usage in expected}
+                if count and bound == expected:
+                    matches.append("NormalTexture" in own)
+    if not matches:
+        return "The supplied packed albedo and ORM did not bind as a pair on any rendered material group."
+    if not all(matches):
+        return "A group using the supplied maps lacks its own NormalTexture. The renderer may substitute a fallback normal."
+    return None
+
+
+def _material_views(a, out, inputs):
+    from assetkit.view import scene, sheets, vfs
+    from assetkit.view.cli import parse_size
 
     ref_asset = "data/hd/character/enemy/%s.json" % a.ref
     versions = [("before", _unit(a), a.root), ("native", ref_asset, [])]
     if a.after_root:
         versions.insert(1, ("after", _unit(a), a.after_root))
-    cells, labels, results = [], [], {}
+    cells, labels, results, incomplete = [], [], {}, {}
+    directions = [int(d) for d in a.dir64.split(",")]
     for version, asset, roots in versions:
         box = (a.ref_box or a.box) if version == "native" else a.box
-        images = render(asset, out / version, version, [*roots, *a.ref_root], a.dir64, a.scale, size=a.size,
+        roots = [*roots, *a.ref_root]
+        fs = vfs.Layered(vfs.parse_roots(roots if a.ref_root else [*roots, "casc"]))
+        gap = _material_binding(scene.load_unit(fs, asset), fs, *inputs[version])
+        if gap:
+            incomplete[version] = gap
+            print("%s preview omitted: %s" % (version, gap))
+            w, h = (box[2] - box[0], box[3] - box[1]) if box else parse_size(a.size)
+            cells.extend([np.zeros((h, w, 4), np.uint8)] * len(directions))
+            labels.extend("%s d%02d unavailable" % (version, direction) for direction in directions)
+            continue
+        images = render(asset, out / version, version, roots, a.dir64, a.scale, size=a.size,
                         casc_fallback=not a.ref_root)
         results[version] = {}
         for direction, image in images.items():
@@ -611,14 +670,14 @@ def _material_views(a, out):
             results[version][direction] = result
             cells.append(image)
             labels.append("%s d%02d" % (version, direction))
-    sheets.grid(cells, len(images), labels=labels, cell_bg=sheets.BG).save(out / "material_views.png")
-    return results
+    sheets.grid(cells, len(directions), labels=labels, cell_bg=sheets.BG).save(out / "material_views.png")
+    return results, incomplete
 
 
 def cmd_material(a):
     from assetkit.view import sheets, vfs
 
-    if bool(a.lod) != bool(a.material) or bool(a.role) != bool(a.classification) or (a.role and not a.lod):
+    if bool(a.lod) != bool(a.material) or bool(a.role) != bool(a.classification) or ((a.role or a.bones) and not a.lod):
         raise SystemExit("material: use --lod with --material and add --role with --classification for a rig part")
     if bool(a.after_albedo) != bool(a.after_orm) or bool(a.after_root) != bool(a.after_albedo and not a.maps_only):
         raise SystemExit("material: after needs both --after-albedo and --after-orm, plus --after-root for renders")
@@ -641,20 +700,23 @@ def cmd_material(a):
     chains = json.loads(Path(a.classification).read_text(encoding="utf-8"))["chains"] if a.classification else []
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    report = {"selection": {"material": a.material, "role": a.role, "nonmetal": a.nonmetal,
+    bones = [b.strip() for b in a.bones.split(",")] if a.bones else []
+    report = {"selection": {"material": a.material, "role": a.role, "bones": bones, "nonmetal": a.nonmetal,
                             "native_unit": a.ref, "native_texture_set": a.ref_set},
               "maps": {}}
-    rows, tiles = [], []
+    rows, tiles, inputs = [], [], {}
 
     def selection(alb):
-        return role_mask(lod, chains, a.role, alb.shape[:2][::-1], a.material) if lod is not None else None
+        if lod is not None:
+            return role_mask(lod, chains, a.role, alb.shape[:2][::-1], a.material, bones=bones, reject_tiled=True)
 
     for version, alb_path, orm_path in (("before", a.albedo, a.orm), ("after", a.after_albedo, a.after_orm),
                                         ("native", native["alb"], native["orm"])):
         if alb_path is None:
             continue
         alb = _img(alb_path)
-        orm = _img(orm_path, "RGBA" if Path(orm_path).suffix.lower() == ".texture" else "RGB")
+        orm = _read_orm(orm_path)
+        inputs[version] = (alb_path, orm_path)
         mask = selection(alb) if version != "native" else None
         report["maps"][version] = {
             **material_profile(alb, orm, mask),
@@ -687,7 +749,7 @@ def cmd_material(a):
     if not a.maps_only:
         report["render_settings"] = {"dir64": a.dir64, "scale": a.scale, "size": a.size, "rig": "game",
                                      "box": a.box, "native_box": a.ref_box or a.box}
-        report["views"] = _material_views(a, out)
+        report["views"], report["incomplete_views"] = _material_views(a, out, inputs)
     (out / "material.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Material diagnostics in %s" % out)
     return report
@@ -749,8 +811,11 @@ def main(argv=None):
     m = s.add_parser("material", help="advisory material statistics and matched before/after game-rig views")
     for opt in ("ref", "ref-set", "albedo", "orm", "out"):
         m.add_argument("--" + opt, required=True)
-    for opt in ("asset", "lod", "material", "role", "classification", "after-albedo", "after-orm", "bake"):
+    for opt in ("asset", "lod", "material", "classification", "after-albedo", "after-orm", "bake"):
         m.add_argument("--" + opt)
+    mask = m.add_mutually_exclusive_group()
+    mask.add_argument("--role")
+    mask.add_argument("--bones", help="comma-separated exact export bone names, for example Head,Jaw")
     for opt in ("root", "ref-root", "after-root"):
         m.add_argument("--" + opt, action="append", default=[])
     m.add_argument("--nonmetal", action="store_true", help="the selected part is intended to read as nonmetal")
