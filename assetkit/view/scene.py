@@ -8,7 +8,7 @@ pattern: the skinned model drawn a second time, additive, through a mask in the 
 strip; docs/monster-sprite-to-3d.md). The layer's PopcornFX scripts are not run: of the textures the effect names, the last
 one-channel (BC4) texture is taken as its mask and the last RGBA strip (at most 16 rows) as its gradient, and the choice is
 reported. An effect entity whose own model is a part's mesh with only some of its material groups (one glow entity per
-texture set of a multi-set body, `s5_glow --sets`) is a layer on that part over those groups only (`subset_host`).
+texture set of a multi-set body: `s5_glow --sets`, entities `vfx_glow_s<K>`) is a layer on that part over those groups only (`subset_host`).
 A part's `<name>.model` is looked up as `<name>_lod<N>.model` when the plain name does not exist.
 Textures: per mesh and per material group (`Part.mesh_textures`, `Part.draw_groups`), as the game binds them for each
 group's draw; `Part.textures` is the first mesh's set, the fallback for a map a group does not name.
@@ -341,8 +341,9 @@ def _load_definition(vfs, logical, u, lod, track_effect, equipment=False):
             part.layers.append(Layer(lname, eff, read_texture(vfs, mask), read_texture(vfs, strip, srgb=True),
                                      {"mask": mask, "strip": strip, "named": len(names)}))
     keys = {getattr(p, "model_key", "") for p in unit.parts}
-    for key, fx in layers_for.items():   # an effect model that is some of a part's material groups (subset_host)
-        if key in keys:
+    for key, fx in layers_for.items():   # s5_glow --sets entities: some of a part's material groups (subset_host)
+        fx = [x for x in fx if re.fullmatch(r"vfx_glow_s\d+", x[0])]   # only these: stock shells stay effects, unloaded
+        if key in keys or not fx:
             continue
         try:
             hit = subset_host(unit.parts, load_model_part(vfs, key, "layer", lod))
