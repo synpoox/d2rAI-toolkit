@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import numpy as np
@@ -113,10 +114,32 @@ class Lift(unittest.TestCase):
             Image.fromarray(sheet).save(c)
             F.main(["lift", str(p), "--to-concept", str(c)])
             self.assertEqual(np.asarray(Image.open(p))[0, 0, 0], 100)
+            shutil.copy2(p, p.with_name("albedo.tintbase.png"))
             Image.fromarray(np.full((4, 4, 3), 90, np.uint8)).save(p)               # as tint would write it ...
             (Path(d) / "albedo.tint.json").write_text(json.dumps({"out_sha256": F._sha(p)}))
             F.main(["lift", str(p), "--to-concept", str(c)])                         # ... the re-lift starts from the bake
             self.assertEqual(np.asarray(Image.open(p.with_name("albedo.base.png")))[0, 0, 0], 50)
+
+    def test_relift_after_tint_uses_the_new_bake(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            p, lod, classification = d / "albedo.png", d / "lod.npz", d / "classification.json"
+            np.savez(lod)
+            classification.write_text('{"chains": []}', encoding="utf-8")
+            lift = ["lift", str(p), "--factor", "1.25"]
+            Image.new("RGB", (4, 4), (100, 100, 100)).save(p)
+            F.main(lift)
+            Image.new("RGB", (4, 4), (80, 80, 80)).save(p)  # rebake
+            with mock.patch.object(F, "role_mask", return_value=np.ones((4, 4), dtype=bool)):
+                F.main(["tint", str(p), "--lod", str(lod), "--classification", str(classification),
+                        "--role", "wing=903020", "--mix", "1"])
+            with Image.open(p) as tinted:
+                self.assertNotEqual(tinted.getpixel((0, 0)), (80, 80, 80))
+
+            F.main(lift)
+            with Image.open(p.with_name("albedo.base.png")) as base, Image.open(p) as lifted:
+                self.assertEqual(base.getpixel((0, 0)), (80, 80, 80))
+                self.assertEqual(lifted.getpixel((0, 0)), (100, 100, 100))
 
 
 class Tint(unittest.TestCase):
