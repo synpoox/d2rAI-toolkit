@@ -808,7 +808,7 @@ and the source names through the phase handoff so integration can check the same
    source reads well, inspect the master's affected chain in pose, its attachment and the deformed mesh's weights.
    Use `review stretch` at the suspect time to locate deformation. Check what the skin does as the joint turns.
 3. Make one targeted edit to the source choice, retargeted pose, keys or weights. Keep timing and unaffected tracks fixed
-   for the comparison. Re-export and re-render only the affected clips. Give the new grids to the independent
+   for the comparison. Re-export, then re-render only the affected clips. Give the new grids to the independent
    reviewer. After two targeted attempts on the same defect, carry what remains, both attempts and the supporting
    frames into provenance and the phase handoff.
 
@@ -823,14 +823,15 @@ run can regenerate each with `author run <work> --only clips` and then `--only e
 used the exported `skill5` slot from `stage/author.json` with only its 32 wing tracks replaced.
 
 Open the native donor's poses and the retargeted grids at the same facing. Run the first command for
-`run`, `attack1` and `neutral` at representative source times (0, 0.3 and 0.6 s below). For each complete
+`run`, `attack1` and `neutral` at 0, 0.3 and 0.6 seconds. Give each clip and time its own `--out` directory,
+such as `'<scratch>/source/run-0.3'`, so its render and metrics stay available for comparison. For each complete
 scratch overlay, run the remaining commands. `review clips` accepts the source action name `dash`, while
 `review stretch` takes the exported clip name `skill5`. Grid frame 5 is at `5 × 0.67 / 9` seconds.
 
 ```text
-python -m assetkit.view render hd/character/enemy/megademon1.json --root <game data> --clip run --time 0.3 --dir64 0 --rig game --scale 1 --size 440x440 --out <scratch>
-python -m assetkit.monster3d review clips --work <scratch> --monster <scratch>/monster.json --root <overlay> --root <game data> --unit hd/character/enemy/lucion.json --clips dash --facings 0 --scale 1 --size 440 --round 1
-python -m assetkit.monster3d review stretch <overlay> --work <scratch> --folder hd/character/enemy/lucion --clip skill5 --reference-clip neutral --time 0.372222 --facings 0 --round 1
+python -m assetkit.view render hd/character/enemy/megademon1.json --root '<game data>' --clip run --time 0.3 --dir64 0 --rig game --scale 1 --size 440x440 --out '<scratch>/source/run-0.3'
+python -m assetkit.monster3d review clips --work '<scratch>' --monster '<scratch>/monster.json' --root '<overlay>' --root '<game data>' --unit hd/character/enemy/lucion.json --clips dash --facings 0 --scale 1 --size 440 --round 1
+python -m assetkit.monster3d review stretch '<overlay>' --work '<scratch>' --folder hd/character/enemy/lucion --clip skill5 --reference-clip neutral --time 0.372222 --facings 0 --round 1
 ```
 
 The sampled native poses show `run` sweeping the wings behind the body, `attack1` lifting them through a wider
