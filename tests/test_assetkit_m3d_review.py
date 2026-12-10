@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -188,6 +189,50 @@ class Stretch(unittest.TestCase):
         blue = (im[..., 2] > 180) & (im[..., 0] < 80)
         self.assertGreater(red.sum(), 100)
         self.assertGreater(blue.sum(), 0)
+
+
+class Batching(unittest.TestCase):
+    def test_run_all_splits_the_commands_into_batch_processes_and_reports_a_failure(self):
+        cmds = [review.render_cmd("a.json", [], "out", "f%02d" % i, [0]) for i in range(10)]
+        seen = []
+
+        class Proc:
+            returncode = 0
+
+            def __init__(self, argv, **kw):
+                seen.append((argv[1:4], json.loads(Path(argv[4]).read_text(encoding="utf-8"))))
+
+            def communicate(self):
+                return b"", b"boom"
+
+            def poll(self):
+                return self.returncode
+
+        with mock.patch.object(review.subprocess, "Popen", Proc):
+            review.run_all(cmds, jobs=4)
+        self.assertEqual(len(seen), 4)
+        self.assertEqual(seen[0][0], ["-m", "assetkit.view", "batch"])
+        self.assertEqual([c for _, chunk in seen for c in chunk], [c[3:] for c in cmds])
+        Proc.returncode = 1
+        with mock.patch.object(review.subprocess, "Popen", Proc), self.assertRaisesRegex(SystemExit, "boom"):
+            review.run_all(cmds, jobs=4)
+
+    def test_batch_loads_each_unit_once(self):
+        from assetkit.view import cli
+        made, ran = [], []
+
+        class Session:
+            def __init__(self, a, log):
+                made.append(a.asset)
+
+        argvs = [["render", n, "--time", str(i)] for i, n in enumerate(["a", "a", "b", "a"])]
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "b.json"
+            f.write_text(json.dumps(argvs), encoding="utf-8")
+            with mock.patch.object(cli, "Session", Session),                     mock.patch.dict(cli.COMMANDS, {"render": lambda a, log, S: ran.append((a.asset, S.a.time))}):
+                cli.batch_cmd(f)
+        self.assertEqual(made, ["a", "b"])
+        self.assertEqual(ran, [("a", 0.0), ("a", 1.0), ("b", 2.0), ("a", 3.0)])
 
 
 if __name__ == "__main__":

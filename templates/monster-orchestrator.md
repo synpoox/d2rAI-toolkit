@@ -48,6 +48,7 @@ rule that replaces an older one says so. Copy the ones in force into every brief
 - A new rule: add it verbatim above first, then send the same words to the running sessions it binds.
 - Feedback on a phase's work: quote it to that phase's author; start a new one from `HANDOFF.md` when the old one has
   ended or its context is long.
+- A defect still open after two fix attempts: show it to the owner with what was tried; do not start a third on your own.
 - A tool or toolkit problem: the toolkit lane. A question about status: answer it yourself from the table.
 - Except the concept set, which goes straight to the owner, the owner sees a round only after a reviewer looked and the author answered each note in `provenance.md`. Reviews
   advise; the owner's view does not wait for a score, and no step is gated on one.

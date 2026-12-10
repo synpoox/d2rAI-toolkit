@@ -2,6 +2,7 @@
 
 Commands:
   render <asset>      one image per facing (and per pass with --passes; a contact sheet passes x facings when more than one)
+  batch <file.json>   many render command lines in one process, each unit loaded once
   sheet <asset>       contact sheet of modes x facings (--modes nu,a1,dt; one pass)
   turntable <asset>   --frames N images over one full turn, their contact sheet, and a GIF and/or APNG (--anim gif,apng)
   watch <command> <asset> [options]   run the command, then again whenever an input file (every file the render read,
@@ -109,6 +110,21 @@ def add_common(r):
                    help="outputs of at least this size move into the content store by hash (ASSETKIT_STORE / site store)")
 
 
+def batch_cmd(path, log=print):
+    """Run a JSON list of `render` command lines in this process; those on one unit share a Session, so the unit is
+    parsed once (a process per frame spends about 9 s a frame re-reading it)."""
+    sessions = {}
+    for argv in json.loads(Path(path).read_text(encoding="utf-8")):
+        a = build_parser().parse_args(argv)
+        if a.cmd != "render":
+            raise SystemExit("batch takes render commands, not %s" % a.cmd)
+        key = (a.asset, tuple(a.root), a.lod, a.msaa, a.aniso, a.rig, a.glow_gain)
+        if key not in sessions:
+            sessions[key] = Session(a, log)
+        sessions[key].a = a
+        COMMANDS[a.cmd](a, log, sessions[key])
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="python -m assetkit.view", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -116,6 +132,8 @@ def build_parser():
     add_common(r)
     r.add_argument("--passes", default=None, help="comma list of passes (overrides --pass); >1 adds a contact sheet")
     r.add_argument("--stream", action="store_true")
+    b = sub.add_parser("batch", help="run many render command lines, loading each unit once")
+    b.add_argument("file", help="JSON list of argument lists, each starting with `render`")
     s = sub.add_parser("sheet", help="contact sheet modes x facings")
     add_common(s)
     s.add_argument("--modes", default="nu", help="comma list of mode codes or clip names (rows)")
@@ -505,7 +523,9 @@ def main(argv=None) -> int:
     if a.cmd == "compare":
         print(json.dumps(compare_cmd(a), indent=1, default=str))
         return 0
-    if a.cmd in COMMANDS:
+    if a.cmd == "batch":
+        batch_cmd(a.file)
+    elif a.cmd in COMMANDS:
         COMMANDS[a.cmd](a)
     elif a.cmd == "watch":
         watch_cmd(a)
