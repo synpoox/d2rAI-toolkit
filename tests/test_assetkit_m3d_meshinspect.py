@@ -12,20 +12,22 @@ from assetkit.monster3d import meshinspect
 
 class Geometry(unittest.TestCase):
     def test_bridge_with_duplicate_seam_vertices(self):
-        verts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0]])
+        verts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 0, 0], [0, 1, 0], [2, 1, 0]])
         faces = np.array([[0, 1, 2], [3, 4, 5]])
-        report = meshinspect.geometry(verts, faces, [-1, -1, -1, 3, 2, 1], verts[0], verts[4])
+        report = meshinspect.geometry(verts, faces, [-1, -1, -1, 3, 2, 1], verts[0], verts[5])
         self.assertTrue(report["shared_surface"])
         self.assertIsNone(report["crossing"])
         self.assertIn("fused/shared", report["flags"][0])
 
     def test_attachment_outside_region_does_not_join_the_patches(self):
         verts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [2, 0, 0], [3, 0, 0], [3, 1, 0], [1, 3, 0]])
-        faces = np.array([[0, 1, 2], [3, 4, 5], [1, 3, 6]])
+        faces = np.array([[0, 1, 2], [3, 4, 5], [1, 2, 6], [2, 6, 3], [6, 3, 5]])
         report = meshinspect.geometry(verts, faces, [-1, -1, -1, 4, 2, 1], verts[0], verts[4])
         self.assertFalse(report["shared_surface"])
         self.assertIsNone(report["crossing"])
         self.assertEqual(report["flags"], [])
+        whole = meshinspect.geometry(verts, faces, [-1, -1, -1, 4, 4, 1], verts[0], verts[4])
+        self.assertTrue(whole["shared_surface"])
 
     def test_separate_patches_can_intersect(self):
         verts = np.array([[0, 0, 0], [3, 0, 0], [0, 3, 0], [1, 1, -1], [1, 1, 1], [1, 2, 1]])
@@ -34,6 +36,19 @@ class Geometry(unittest.TestCase):
         self.assertFalse(report["shared_surface"])
         np.testing.assert_allclose(report["crossing"], [1, 1, 0])
         self.assertIn("intersection", report["flags"][0])
+
+    def test_shared_corner_does_not_hide_crossing(self):
+        verts = np.array([[0, 0, 0], [3, 0, 0], [0, 3, 0], [0, 0, 0], [1, 1, -1], [1, 1.5, 1]])
+        faces = np.array([[0, 1, 2], [3, 4, 5]])
+        bounds = [-1, -1, -2, 4, 4, 2]
+        report = meshinspect.geometry(verts, faces, bounds, verts[1], verts[4])
+        self.assertFalse(report["shared_surface"])
+        np.testing.assert_allclose(report["crossing"], [1, 1.25, 0])
+        with self.assertRaisesRegex(ValueError, "corner shared by separate surfaces"):
+            meshinspect.geometry(verts, faces, bounds, verts[0], verts[4])
+        verts[5, 2] = -1
+        report = meshinspect.geometry(verts, faces, bounds, verts[1], verts[4])
+        self.assertEqual(report["flags"], [])
 
     def test_bad_region_and_ambiguous_anchor(self):
         verts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
@@ -73,6 +88,18 @@ class Texture(unittest.TestCase):
         baked = source.copy()
         baked[..., :3] = 100
         self.assertIn("Very dark", meshinspect.texture(baked, source)["flags"][0])
+
+    def test_darkening_preserves_gain_matched_detail(self):
+        dark = self.clean.copy()
+        dark[..., :3] //= 4
+        report = meshinspect.texture(dark, self.clean)
+        self.assertEqual(report["flags"], ["Very dark unlit colour; check the source and bake"])
+        detail = report["edge_strength"]["horizontal"]
+        self.assertAlmostEqual(detail["candidate_gain_matched"], detail["reference"])
+        dark[..., :3] = 1
+        report = meshinspect.texture(dark, self.clean)
+        self.assertEqual(report["flags"], ["Very dark unlit colour; check the source and bake"])
+        self.assertIsNone(report["edge_strength"]["horizontal"]["candidate_gain_matched"])
 
     def test_mismatched_and_fully_transparent_crops(self):
         with self.assertRaisesRegex(ValueError, "same dimensions"):

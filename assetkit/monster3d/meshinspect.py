@@ -58,6 +58,21 @@ def _crossing(a, b):
     return None
 
 
+def _face_components(faces):
+    """Label faces connected by full welded edges, ignoring point contact."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    edges = np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
+    order = np.lexsort(edges.T)
+    ordered = edges[order]
+    same_edge = (ordered[:-1] == ordered[1:]).all(axis=1) & (ordered[:-1, 0] != ordered[:-1, 1])
+    a = order[:-1][same_edge] // 3
+    b = order[1:][same_edge] // 3
+    graph = csr_matrix((np.ones(len(a), bool), (a, b)), shape=(len(faces), len(faces)))
+    return connected_components(graph, directed=False)[1]
+
+
 def geometry(verts, faces, bounds, part, limb):
     """Trace two surface points inside a box that excludes the intended attachment."""
     lo, hi = np.asarray(bounds, float).reshape(2, 3)
@@ -75,17 +90,20 @@ def geometry(verts, faces, bounds, part, limb):
     welded = meshmath.weld_indices(v)
     local_indices = indices.reshape(local.shape)
     f = welded[local_indices]
-    labels, counts = meshmath.islands(f, int(welded.max()) + 1)
+    labels = _face_components(f)
+    counts = np.bincount(labels)
     distance = np.linalg.norm(anchors[:, None] - v, axis=2)
     nearest = distance.argmin(axis=1)
     part_vertex, limb_vertex = welded[nearest]
     if part_vertex == limb_vertex:
         raise ValueError("both anchors select the same local vertex; choose points farther apart")
-    part_label, limb_label = labels[[part_vertex, limb_vertex]]
+    components = [np.unique(labels[(f == vertex).any(axis=1)]) for vertex in (part_vertex, limb_vertex)]
+    if any(len(component) != 1 for component in components):
+        raise ValueError("anchor lands on a corner shared by separate surfaces; choose a vertex on one surface")
+    part_label, limb_label = (component[0] for component in components)
     shared = bool(part_label == limb_label)
-    face_labels = labels[f[:, 0]]
     # shortcut: coplanar contact and crossings within one connected surface still need viewport inspection.
-    crossing = None if shared else _crossing(v[local_indices[face_labels == part_label]], v[local_indices[face_labels == limb_label]])
+    crossing = None if shared else _crossing(v[local_indices[labels == part_label]], v[local_indices[labels == limb_label]])
     flags = []
     if shared:
         flags.append("Possible fused/shared surface inside the region")
@@ -129,16 +147,21 @@ def texture(rgba, reference=None):
         if not matched.any():
             raise ValueError("crops have no opaque pixels in common")
         ref_brightness = fidelity.luma(ref)[matched]
+        baked_brightness = brightness[matched]
         ref_median = float(np.median(ref_brightness))
-        dark |= ref_median >= 0.18 and np.median(brightness[matched]) < ref_median * 0.5
+        dark |= ref_median >= 0.18 and np.median(baked_brightness) < ref_median * 0.5
+        baked_mean = float(baked_brightness.mean())
+        # Below this floor, quantization can dominate a brightness-matched contrast measurement.
+        gain = float(ref_brightness.mean()) / baked_mean if baked_mean >= 8 / 255 else None
         summary["compared_texels"] = int(matched.sum())
         summary["reference_luminance"] = fidelity.pct(ref_brightness)
         detail = {}
         for name, axis in (("horizontal", 1), ("vertical", 0)):
             source = _edge_strength(ref, matched, axis)
             baked = _edge_strength(rgb, matched, axis)
-            detail[name] = {"reference": source, "candidate": baked}
-            if source is not None and source >= 0.03 and baked < source * 0.35:
+            matched_detail = baked * gain if baked is not None and gain is not None else None
+            detail[name] = {"reference": source, "candidate": baked, "candidate_gain_matched": matched_detail}
+            if source is not None and source >= 0.03 and matched_detail is not None and matched_detail < source * 0.35:
                 flags.append(f"Possible projection smear: much less {name} detail than the reference")
         summary["edge_strength"] = detail
     if dark:

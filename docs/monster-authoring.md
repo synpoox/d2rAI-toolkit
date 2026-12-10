@@ -474,7 +474,8 @@ python -m assetkit.monster3d meshinspect texture wing-baked.png --reference wing
 ```
 
 - **Shared surface or intersection.** The geometry probe reports the snapped vertices, their distance from the
-  supplied points, and whether the local surfaces connect or cross. Confirm both snaps in the viewport. It uses
+  supplied points, and whether the local surfaces connect along edges or cross. If an anchor selects a corner
+  shared by separate surfaces, move it onto one surface. Confirm both snaps in the viewport. The probe uses
   complete triangles inside the box and looks for a non-coplanar crossing between the selected disconnected
   surfaces. Move or expand the box if the crop cut off the contact. Inspect coplanar sheets and self-intersections
   on one connected surface by isolating the suspect faces in Blender. A confirmed bridge away from the attachment
@@ -482,8 +483,8 @@ python -m assetkit.monster3d meshinspect texture wing-baked.png --reference wing
   first try trimming or reseating the parts.
 - **Projection smear or dark bake.** Use matching unlit crops of the same part at the same size, angle and scale.
   Use transparent backgrounds or tight, padding-free crops. The probe flags coarse detail loss against the source
-  and very dark colour, with or without a reference. Check another view before acting. If both flags appear,
-  compare at similar brightness as well, since darkening can hide detail. If colour streaks are present on the raw part, regenerate that part with clearer separation in the input. If they appear only after
+  and very dark colour, with or without a reference. It matches average luminance before comparing detail and skips
+  that comparison on nearly black crops. Check another view before acting. If colour streaks are present on the raw part, regenerate that part with clearer separation in the input. If they appear only after
   projection or baking, inspect that part's UVs, source alignment and ray reach. Try an isolated bake with a
   corrected cage or ray distance. If the unlit colour is intact and only the lit preview is dark, inspect AO
   and normals first.
