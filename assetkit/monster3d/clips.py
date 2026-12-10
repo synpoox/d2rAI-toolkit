@@ -525,13 +525,17 @@ def calm(monster, clip):
     return tuple(v) if v else (1.0, 1.0)
 
 
+def by_clip(table, aliases, clip, default):
+    """A per-clip setting ({clip: value}) for `clip`, else for the clip it aliases (monster.json "aliases"), else
+    `default`."""
+    return table.get(clip, table.get((aliases or {}).get(clip, clip), default))
+
+
 def chain_rest_pull(monster, clip):
     """How much of a chain donor's mean pose (native.chains) `clip` keeps, the rest turned back to the master's rest:
     monster.json "native": {"chain_pose": {clip: f}}, default 1. Venom Lord's run sweeps the wings far behind the
     body; on Lucion's dash, seen from the game camera, they hung above his shoulders as if cut off (#570)."""
-    src = monster.get("aliases", {}).get(clip, clip)
-    cp = monster.get("native", {}).get("chain_pose", {})
-    return float(cp.get(clip, cp.get(src, 1.0)))
+    return float(by_clip(monster.get("native", {}).get("chain_pose", {}), monster.get("aliases"), clip, 1.0))
 
 
 def calm_at(f, u):

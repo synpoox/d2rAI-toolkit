@@ -201,7 +201,7 @@ def cmd_clips(a):
             use_action(rig, act)
             length = clips.clip_length(mc, name)
             loop = bool(T["clips"][clips.clip_kind(T, name) or "neutral"].get("loop"))
-            key_secondary(rig, act, chains, length, loop, mc["secondary"], clips.calm(mc, name)[1])
+            key_secondary(rig, act, chains, length, loop, mc["secondary"], clips.calm(mc, name)[1], mc.get("aliases"))
             print("secondary", name, "%.2fs" % length, "loop" if loop else "", [c["name"] for c in chains], flush=True)
         for md, v in mods:
             md.show_viewport = v
@@ -519,7 +519,7 @@ def _chain_order(rig, bones):
     return out, roots
 
 
-def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
+def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0, aliases=None):
     """Spring follow-through plus a travelling idle wave on each chain (wings, tails, cloth) of action `act`: every
     chain bone's tail is a damped point pulled toward where its parent carries it (inertia, drag and settling), the
     swing soft-clamped (clips.soft_clamp); amp and limit are the chain's tip totals, split down its depth growing
@@ -539,7 +539,7 @@ def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
     for ch in chains:
         rec[ch["name"]] = {b: [] for b in ch["bones"]}
     rest = {b.name: b.matrix_local for b in rig.data.bones}
-    floor = min((rig.matrix_world @ b.head_local).z for b in rig.data.bones)   # the feet at rest
+    floor = min(b.head_local.z for b in rig.data.bones)   # the feet at rest, in armature space like the pose
     state = {}
     key_times = [k / key_hz for k in range(int(math.floor(length * key_hz + 1e-6)) + 1)]
     if key_times[-1] < length - 1e-6:
@@ -595,7 +595,7 @@ def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
                 state[(ch["name"], b)] = (xn, x)
                 sw = d0.rotation_difference(d1)
                 F[b] = Matrix.Translation(head) @ sw.to_matrix().to_4x4() @ Matrix.Translation(-head) @ T
-                k_drape = clips.calm_at(c.get("drape", {}).get(act.name, 0.0), u)
+                k_drape = clips.calm_at(clips.by_clip(c.get("drape", {}), aliases, act.name, 0.0), u)
                 if k_drape > 0:                               # lying down: the chain lies on the ground, not in arches
                     d = F[b] @ Vector((0, ln, 0)) - head
                     q = d.rotation_difference(Vector(clips.drape_dir(tuple(d), k_drape, head.z - floor)))

@@ -249,6 +249,7 @@ class Calm(unittest.TestCase):
     def test_chain_rest_pull_per_clip(self):
         m = {"aliases": {"charge": "dash"}, "native": {"chain_pose": {"dash": 0.4}}}
         self.assertEqual([clips.chain_rest_pull(m, c) for c in ("dash", "charge", "walk")], [0.4, 0.4, 1.0])
+        self.assertEqual(clips.by_clip({"death": 1.0}, {"dying": "death"}, "dying", 0.0), 1.0)   # drape reads aliases too
 
 class NativeTiming(unittest.TestCase):
     MON = {"donor": "d", "modes": {
