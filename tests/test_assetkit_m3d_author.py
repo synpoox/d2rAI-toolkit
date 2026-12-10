@@ -77,12 +77,15 @@ class AuthorTest(unittest.TestCase):
             unit = Path(tmp)
             project = {"states": [state(70, 42, "dash"), state(71, 43, "cast"), state(15, 44, "strike")]}
             (unit / "unit_state_machine.json").write_text(json.dumps(project), encoding="utf-8")
+            variant = {"states": [state(15, 45, "slam")]}
+            (unit / "variant_state_machine.json").write_text(json.dumps(variant), encoding="utf-8")
             skills = run.project_skills(unit, "hth")
 
-        donor = {"states": [state(15, 90, "donor1"), state(16, 42, "donor2"), state(20, 99, "donor3")]}
+        donor = {"states": [state(15, 90, "donor1"), state(16, 42, "donor2"),
+                            state(20, 44, "donor3"), state(21, 45, "donor4")]}
         author.bind_states(donor, "hth", {}, {"host_dash": "dash"}, skills)
         self.assertEqual([(st["stateId"], st["skillIndex"], st["animationBindings"]["hth"]) for st in donor["states"]],
-                         [(15, 44, ["strike"]), (16, 42, ["host_dash"]), (20, 43, ["cast"])])
+                         [(15, 44, ["strike"]), (16, 42, ["host_dash"]), (20, 43, ["cast"]), (21, 45, ["slam"])])
 
     def test_split_secondary_cuts_a_tail_from_the_leg_it_grew_into(self):
         # #570: Lucion's side tail fused into his leg; bone 0 tail, 1 knee, 2 spine

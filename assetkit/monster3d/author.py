@@ -307,20 +307,28 @@ def bind_states(sm, wclass, modes, host, skills=None):
             if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
                 bound = next((h for h, c in host.items() if c == mm["clip"]), mm["clip"])
                 st["animationBindings"] = {k: [bound] for k in st["animationBindings"]}
-    seq = {st["stateId"]: st for st in sm["states"] if st["modeId"] == MODE_IDS["SQ"]}
     skills = skills or {}
-    preferred = {idx: int(v["state"]) for idx, v in skills.items() if "state" in v}
-    taken = set(preferred.values())
-    skill_ids = {int(idx) for idx in skills}
+    free = {st["stateId"]: st for st in sm["states"] if st["modeId"] == MODE_IDS["SQ"]}
+    assigned = {}
     for idx, v in skills.items():
-        st = seq.get(preferred.get(idx))
-        if st is None:
-            free = [s for state_id, s in seq.items() if state_id not in taken]
-            st = (next((s for s in free if s["skillIndex"] == int(idx)), None) or
-                  next((s for s in free if s["skillIndex"] not in skill_ids), None))
+        if "state" in v:
+            st = free.pop(int(v["state"]), None)
+            if st is not None:
+                assigned[idx] = st
+
+    for idx in skills:
+        if idx in assigned:
+            continue
+        st = next((s for s in free.values() if s["skillIndex"] == int(idx)), None)
+        if st is not None:
+            assigned[idx] = free.pop(st["stateId"])
+
+    skill_ids = {int(idx) for idx in skills}
+    remaining = iter(sorted(free.values(), key=lambda st: st["skillIndex"] in skill_ids))
+    for idx, v in skills.items():
+        st = assigned.get(idx) or next(remaining, None)
         if st is None:
             raise SystemExit("hd: no sequence state left for skill %s (%s)" % (idx, v.get("name")))
-        taken.add(st["stateId"])
         st.update(skillIndex=int(idx), stepIndex=0, _name=v.get("name", st["_name"]),
                   loopCount=0 if v.get("loop") else 1)
         st["animationBindings"] = {wclass: [next((h for h, c in host.items() if c == x), x) for x in v["clips"]]}
