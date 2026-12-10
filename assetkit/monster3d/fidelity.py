@@ -5,6 +5,7 @@ monsters after assembly. docs/monster-fidelity-tools.md is the guide (what each 
                                                 [--recal --gen-ao AO --gen-rough R --gen-metal M --out orm.png [...]]
   python -m assetkit.monster3d fidelity lumcmp  --ref skeleton1 --root <stage>/overlay [--asset A] [--dir64 0,16,32,48]
                                                 [--scale 1] [--bg #202020] [--out dir]
+  python -m assetkit.monster3d fidelity material --ref skeleton1 --ref-set SET --albedo A --orm O --out dir [--role ROLE ...]
   python -m assetkit.monster3d fidelity lift    <albedo.png> [...] (--factor F | --to-concept a.png[,b.png]) [--knee 0.85]
   python -m assetkit.monster3d fidelity tint    <albedo.png> --lod lod0.npz --classification c.json --role wing=561e20 [...]
                                                 [--material NAME] [--mix 0.75]
@@ -24,7 +25,7 @@ monsters after assembly. docs/monster-fidelity-tools.md is the guide (what each 
   python -m assetkit.monster3d fidelity place   --part part.npz|.glb --body body.npz|.glb --out xf.npz [--box x0,y0,z0,x1,y1,z1]
                                                 [--no-scale] [--iters 60] [--init xf.npz] [--json r.json]
 
-calib, lumcmp, lift, tint, headcheck and place run here (numpy); islands, weights, grip, gripframes, colbake and pbrbake run
+calib, lumcmp, material, lift, tint, headcheck and place run here (numpy); islands, weights, grip, gripframes, colbake and pbrbake run
 blender/fidelity_bl.py.
 """
 from __future__ import annotations
@@ -72,10 +73,10 @@ def fit(x, hw):
     return x[np.arange(hw[0]) * x.shape[0] // hw[0]][:, np.arange(hw[1]) * x.shape[1] // hw[1]]
 
 
-def measure(alb, orm) -> dict:
-    """Albedo luminance and ORM channel ranges over the covered texels (albedo not black). alb (h, w, 3+) and orm (h, w, 3|4)
+def measure(alb, orm, coverage=None) -> dict:
+    """Albedo luminance and ORM channel ranges over the covered texels (default: albedo not black). alb (h, w, 3+) and orm (h, w, 3|4)
     in 0..1, same size. ORM: R occlusion, G roughness, B metal, A specular level (absent = not measured)."""
-    cov = np.asarray(alb)[..., :3].max(-1) > 0.004
+    cov = (np.asarray(alb)[..., :3].max(-1) > 0.004) if coverage is None else coverage
     L = luma(alb)
     orm = None if orm is None else fit(orm, cov.shape)
     out = {"texels": int(cov.sum()), "albedo_L": pct(L[cov])}
@@ -118,15 +119,22 @@ def _casc():
 def ref_textures(name: str, root=None) -> dict:
     """{set stem: {kind: path}} of a native monster's HD textures (alb, nrm, orm), from its unit json's dependencies."""
     root = root or _casc()
-    unit = root.find("data/hd/character/enemy/%s.json" % name)
+
+    def find(logical):
+        if hasattr(root, "find"):
+            return root.find(logical)
+        hit = root.resolve(logical)
+        return hit.path if hit else None
+
+    unit = find("data/hd/character/enemy/%s.json" % name)
     if unit is None:
-        raise SystemExit("no native unit %s (data/hd/character/enemy/%s.json) in the CASC cache" % (name, name))
+        raise SystemExit("no native unit %s (data/hd/character/enemy/%s.json) in the reference roots" % (name, name))
     sets = {}
     for d in json.loads(Path(unit).read_text(encoding="utf-8"))["dependencies"].get("textures", []):
         stem = Path(d["path"]).stem
         base, _, kind = stem.rpartition("_")
         if kind.lower() in KINDS and "/enemy/" in d["path"]:
-            p = root.find(d["path"])
+            p = find(d["path"])
             if p is not None:
                 sets.setdefault(base, {})[kind.lower()] = Path(p)
     return sets
@@ -252,11 +260,12 @@ def _pair(s):
 
 
 # ---------------------------------------------------------------- renders (luminance compare, head check)
-def render(asset, out: Path, name: str, roots=(), dir64="0,16,32,48", scale=1.0, bg="transparent", rig="game", size="300x300"):
-    """assetkit.view render of one asset over `roots` then the game's CASC; returns {dir64: RGBA uint8}."""
+def render(asset, out: Path, name: str, roots=(), dir64="0,16,32,48", scale=1.0, bg="transparent", rig="game", size="300x300",
+           casc_fallback=True):
+    """assetkit.view render of one asset over `roots`, with optional CASC fallback; returns {dir64: RGBA uint8}."""
     cmd = [sys.executable, "-m", "assetkit.view", "render", asset, "--dir64", dir64, "--scale", str(scale), "--rig", rig,
            "--bg", bg, "--size", size, "--out", str(out), "--name", name]
-    for r in [*roots, "casc"]:                            # the game's own files last: a native reference, the donor's
+    for r in [*roots, *(["casc"] if casc_fallback else [])]:
         cmd += ["--root", str(r)]
     from assetkit.monster3d import common
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=common.child_env())
@@ -445,22 +454,24 @@ def cmd_lift(a):
             p.name, f, np.median(luma(c)[cov]), np.median(luma(out)[cov]), int((out >= 0.999).any(-1).sum()), base.name))
 
 
-def role_mask(lod: dict, chains: list, role: str, size, material=None):
+def role_mask(lod: dict, chains: list, role: str | None, size, material=None):
     """Texels (h, w bool) of the triangles skinned mostly (> half their weight) to a rig chain role ("wing", or
     "wing_L" for one side) in an export LOD (lod*.npz: uv with row = v x height, tris, mat, bones, bone_idx, weights);
-    `material` limits it to one material's triangles (its texture set)."""
+    `material` limits it to one material's triangles (its texture set). With no role, use all selected material triangles."""
     from PIL import Image, ImageDraw
-    idx = {str(n): i for i, n in enumerate(lod["bones"])}
-    want = {idx[b] for c in chains if role in (c["role"], "%s_%s" % (c["role"], c.get("side"))) for b in c["bones"] if b in idx}
-    if not want:
-        raise SystemExit("tint: no chain of role %s in the rig" % role)
-    share = (np.asarray(lod["weights"]) * np.isin(lod["bone_idx"], list(want))).sum(1)
     T = np.asarray(lod["tris"])
-    sel = share[T].mean(1) > 0.5
+    sel = np.ones(len(T), dtype=bool)
+    if role is not None:
+        idx = {str(n): i for i, n in enumerate(lod["bones"])}
+        want = {idx[b] for c in chains if role in (c["role"], "%s_%s" % (c["role"], c.get("side"))) for b in c["bones"] if b in idx}
+        if not want:
+            raise SystemExit("no chain of role %s in the rig" % role)
+        share = (np.asarray(lod["weights"]) * np.isin(lod["bone_idx"], list(want))).sum(1)
+        sel = share[T].mean(1) > 0.5
     if material is not None:
         names = [str(n) for n in lod["materials"]]
         if material not in names:
-            raise SystemExit("tint: material %s not in %s" % (material, names))
+            raise SystemExit("material %s not in %s" % (material, names))
         sel &= np.asarray(lod["mat"]) == names.index(material)
     w, h = size
     im = Image.new("L", (w, h), 0)
@@ -505,6 +516,181 @@ def cmd_tint(a):
 def _sha(p) -> str:
     import hashlib
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+# ---------------------------------------------------------------- material diagnostics
+def material_profile(alb, orm, mask=None):
+    lum = luma(alb)
+    coverage = mask if mask is not None else alb.max(-1) > 0.004
+    edges = np.concatenate([
+        np.abs(np.diff(lum, axis=0))[coverage[:-1] & coverage[1:]],
+        np.abs(np.diff(lum, axis=1))[coverage[:, :-1] & coverage[:, 1:]],
+    ])
+    result = measure(alb, orm, coverage)
+    result["size"] = list(lum.shape[::-1])
+    result["albedo_neighbor_L_delta_mean"] = round(float(edges.mean()), 5) if edges.size else None
+    result["black_texel_share"] = round(float((alb[mask].max(-1) == 0).mean()), 5) if mask is not None and mask.any() else None
+    return result
+
+
+def material_advice(stats, native, bake, nonmetal):
+    if not stats["texels"]:
+        return ["No covered texels. Check the export, material and UV selection."]
+    advice = []
+    if stats["black_texel_share"]:
+        advice.append("Inspect black texels in the selected UV area against the source bake. Check projection rays, cage and UV seams before painting.")
+    if native["texels"] and stats["albedo_L"]["p10"] < native["albedo_L"]["p10"]:
+        advice.append("The low albedo tail is darker than the chosen native set. If the matched view loses form, inspect shadowed texels on this part.")
+    if native["texels"] and stats["occlusion"]["p10"] < native["occlusion"]["p10"]:
+        advice.append("The low AO tail is darker than the chosen native set. Check whether the part's occlusion adds useful contact shading in the lit view.")
+    if (nonmetal and native["texels"] and stats["metal_share"] > native["metal_share"]
+            and stats["roughness"]["p50"] < native["roughness"]["p50"]):
+        advice.append("More texels are packed as metal and median roughness is lower than the native set. Inspect the intended nonmetal locally in both maps.")
+    detail = "albedo_neighbor_L_delta_mean"
+    if (bake and stats["size"] == bake["size"] and stats[detail] is not None
+            and bake[detail] is not None and stats[detail] < bake[detail]):
+        advice.append("Adjacent albedo texels vary less than in the same-size PBR bake. Check this part for lost detail at export and game scale.")
+    return advice
+
+
+def _material_tiles(alb, channels, mask):
+    from PIL import Image
+
+    keep = mask if mask is not None else np.ones(alb.shape[:2], dtype=bool)
+    y, x = keep.nonzero()
+    if not len(x):
+        return [None] * 4
+    box = np.s_[y.min():y.max() + 1, x.min():x.max() + 1]
+    alpha = keep[box]
+    cells = []
+    for pixels in (alb, *channels):
+        if pixels is None:
+            cells.append(None)
+            continue
+        crop = pixels[box]
+        if crop.ndim == 2:
+            crop = np.repeat(crop[..., None], 3, axis=-1)
+        im = Image.fromarray(np.round(np.dstack((crop, alpha)) * 255).astype(np.uint8))
+        im.thumbnail((320, 320), Image.Resampling.NEAREST)
+        cells.append(np.asarray(im))
+    return cells
+
+
+def _crop_box(value):
+    try:
+        x0, y0, x1, y1 = (int(v) for v in value.split(","))
+        if 0 <= x0 < x1 and 0 <= y0 < y1:
+            return x0, y0, x1, y1
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected x0,y0,x1,y1 with nonnegative origin and positive width and height")
+
+
+def _material_views(a, out):
+    from assetkit.view import sheets
+
+    ref_asset = "data/hd/character/enemy/%s.json" % a.ref
+    versions = [("before", _unit(a), a.root), ("native", ref_asset, [])]
+    if a.after_root:
+        versions.insert(1, ("after", _unit(a), a.after_root))
+    cells, labels, results = [], [], {}
+    for version, asset, roots in versions:
+        box = (a.ref_box or a.box) if version == "native" else a.box
+        images = render(asset, out / version, version, [*roots, *a.ref_root], a.dir64, a.scale, size=a.size,
+                        casc_fallback=not a.ref_root)
+        results[version] = {}
+        for direction, image in images.items():
+            if box:
+                x0, y0, x1, y1 = box
+                if x1 > image.shape[1] or y1 > image.shape[0]:
+                    raise SystemExit("material: focus box lies outside the rendered image")
+                image = image[y0:y1, x0:x1]
+            alpha = image[..., 3]
+            result = figure_luma(sheets.over(image), alpha)
+            result["figure_L"] = pct(luma(image[..., :3] / 255)[alpha > 0])
+            results[version][direction] = result
+            cells.append(image)
+            labels.append("%s d%02d" % (version, direction))
+    sheets.grid(cells, len(images), labels=labels, cell_bg=sheets.BG).save(out / "material_views.png")
+    return results
+
+
+def cmd_material(a):
+    from assetkit.view import sheets, vfs
+
+    if bool(a.lod) != bool(a.material) or bool(a.role) != bool(a.classification) or (a.role and not a.lod):
+        raise SystemExit("material: use --lod with --material and add --role with --classification for a rig part")
+    if bool(a.after_albedo) != bool(a.after_orm) or bool(a.after_root) != bool(a.after_albedo and not a.maps_only):
+        raise SystemExit("material: after needs both --after-albedo and --after-orm, plus --after-root for renders")
+    if not a.maps_only and not a.root:
+        raise SystemExit("material: give a candidate --root for views, or use --maps-only")
+    if a.ref_box and (not a.box or tuple(np.subtract(a.ref_box[2:], a.ref_box[:2])) != tuple(np.subtract(a.box[2:], a.box[:2]))):
+        raise SystemExit("material: --ref-box needs a same-size --box")
+    if a.bake_set < 0 or (a.bake_set and not a.bake):
+        raise SystemExit("material: --bake-set needs --bake and a nonnegative material index")
+
+    ref_root = vfs.Layered(vfs.parse_roots(a.ref_root)) if a.ref_root else None
+    sets = ref_textures(a.ref, ref_root)
+    native = sets.get(a.ref_set, {})
+    if not {"alb", "orm"} <= native.keys():
+        raise SystemExit("material: native set %s needs albedo and ORM. Available sets: %s" % (a.ref_set, ", ".join(sets)))
+    lod = None
+    if a.lod:
+        with np.load(a.lod) as data:
+            lod = dict(data)
+    chains = json.loads(Path(a.classification).read_text(encoding="utf-8"))["chains"] if a.classification else []
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    report = {"selection": {"material": a.material, "role": a.role, "nonmetal": a.nonmetal,
+                            "native_unit": a.ref, "native_texture_set": a.ref_set},
+              "maps": {}}
+    rows, tiles = [], []
+
+    def selection(alb):
+        return role_mask(lod, chains, a.role, alb.shape[:2][::-1], a.material) if lod is not None else None
+
+    for version, alb_path, orm_path in (("before", a.albedo, a.orm), ("after", a.after_albedo, a.after_orm),
+                                        ("native", native["alb"], native["orm"])):
+        if alb_path is None:
+            continue
+        alb = _img(alb_path)
+        orm = _img(orm_path, "RGBA" if Path(orm_path).suffix.lower() == ".texture" else "RGB")
+        mask = selection(alb) if version != "native" else None
+        report["maps"][version] = {
+            **material_profile(alb, orm, mask),
+            "inputs": {k: {"name": Path(p).name, "sha256": _sha(p)}
+                       for k, p in (("albedo", alb_path), ("orm", orm_path))},
+            "coverage": "export UV selection" if mask is not None else "nonblack texels in complete set",
+        }
+        rows.append(version)
+        tiles.extend(_material_tiles(alb, np.moveaxis(fit(orm, alb.shape[:2]), -1, 0)[:3], mask))
+
+    if a.bake:
+        prefix = "set%d_" % a.bake_set if a.bake_set else ""
+        files = [Path(a.bake) / (prefix + kind + ".png") for kind in ("albedo", "roughness", "metal")]
+        alb = _img(files[0])
+        mask = selection(alb)
+        rough, metal = (fit(_img(path, "L"), alb.shape[:2]) for path in files[1:])
+        stats = material_profile(alb, None, mask)
+        coverage = mask if mask is not None else alb.max(-1) > 0.004
+        report["maps"]["bake"] = {**stats, "roughness": pct(rough[coverage]), "metal": pct(metal[coverage]),
+                                  "inputs": {path.name: _sha(path) for path in files}}
+        rows.append("bake")
+        tiles.extend(_material_tiles(alb, (None, rough, metal), mask))
+
+    maps = report["maps"]
+    for version in ("before", "after"):
+        if version in maps:
+            maps[version]["advice"] = material_advice(maps[version], maps["native"], maps.get("bake"), a.nonmetal)
+    if any(tile is not None for tile in tiles):
+        sheets.grid(tiles, 4, row_labels=rows, col_labels=["Albedo", "AO", "Roughness", "Metal"]).save(out / "material_maps.png")
+    if not a.maps_only:
+        report["render_settings"] = {"dir64": a.dir64, "scale": a.scale, "size": a.size, "rig": "game",
+                                     "box": a.box, "native_box": a.ref_box or a.box}
+        report["views"] = _material_views(a, out)
+    (out / "material.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("Material diagnostics in %s" % out)
+    return report
 
 
 # ---------------------------------------------------------------- Blender tools
@@ -560,6 +746,20 @@ def main(argv=None):
     c.add_argument("--rough-floor", type=float); c.add_argument("--metal-rough", type=float, default=0.40)
     c.add_argument("--metal-band", default="0.45,0.75"); c.add_argument("--metal-lum"); c.add_argument("--occ-floor", type=float)
     c.add_argument("--json")
+    m = s.add_parser("material", help="advisory material statistics and matched before/after game-rig views")
+    for opt in ("ref", "ref-set", "albedo", "orm", "out"):
+        m.add_argument("--" + opt, required=True)
+    for opt in ("asset", "lod", "material", "role", "classification", "after-albedo", "after-orm", "bake"):
+        m.add_argument("--" + opt)
+    for opt in ("root", "ref-root", "after-root"):
+        m.add_argument("--" + opt, action="append", default=[])
+    m.add_argument("--nonmetal", action="store_true", help="the selected part is intended to read as nonmetal")
+    m.add_argument("--maps-only", action="store_true")
+    m.add_argument("--bake-set", type=int, default=0, help="pbrbake material index (default 0)")
+    m.add_argument("--dir64", default="0,16,32,48")
+    m.add_argument("--size", default="300x300")
+    m.add_argument("--scale", type=float, default=1.0)
+    m.add_argument("--box", type=_crop_box); m.add_argument("--ref-box", type=_crop_box)
     for n, h in (("lumcmp", "figure and crop luminance, candidate vs reference"), ("headcheck", "pale / skin pixels in the head region")):
         r = s.add_parser(n, help=h)
         if n == "lumcmp":
@@ -593,7 +793,8 @@ def main(argv=None):
         return cmd_blender(a, a.cmd, extra)
     if extra:
         p.error("unknown arguments: %s" % " ".join(extra))
-    {"calib": cmd_calib, "lumcmp": cmd_lumcmp, "headcheck": cmd_headcheck, "lift": cmd_lift, "tint": cmd_tint, "place": cmd_place}[a.cmd](a)
+    {"calib": cmd_calib, "lumcmp": cmd_lumcmp, "headcheck": cmd_headcheck, "material": cmd_material,
+     "lift": cmd_lift, "tint": cmd_tint, "place": cmd_place}[a.cmd](a)
     return 0
 
 

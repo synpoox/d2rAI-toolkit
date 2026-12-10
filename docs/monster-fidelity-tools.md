@@ -8,7 +8,7 @@ views and was fixed by hand. All of them are one command:
 python -m assetkit.monster3d fidelity <tool> ...
 ```
 
-`calib`, `lumcmp`, `lift`, `headcheck` and `place` run in Python; `islands`, `weights`, `grip`, `gripframes`, `colbake`
+`calib`, `lumcmp`, `material`, `lift`, `tint`, `headcheck` and `place` run in Python. `islands`, `weights`, `grip`, `gripframes`, `colbake`
 and `pbrbake` run
 `assetkit/monster3d/blender/fidelity_bl.py` in Blender (`ASSETKIT_M3D_BLENDER`, or `blender` on PATH) and print one
 `FID <tool> {json}` line. Native references are read from the game through the configured CASC cache (`[game] dir` in
@@ -25,6 +25,7 @@ decides.
 | After the clips are keyed, for a held weapon | `gripframes` | no (exit 1 on fail) |
 | When a colour map is baked from a PBR high-poly | `colbake` | writes `--out` |
 | When the generator's colour, roughness and metal are kept | `pbrbake` | writes `--out` |
+| When a part reads too dark, shiny or blurry in a game view | `material` | writes reports and previews to `--out` |
 | After the texture phase (PNG maps) and after `author hd` (.texture) | `calib` | only with `--recal` |
 | After `author hd`, on the stage | `lumcmp`, `headcheck` | no |
 | Only when the owner approves a brighter albedo | `lift` | yes, keeps a base copy |
@@ -81,6 +82,69 @@ Reports, per facing and averaged: mean luminance of the figure pixels only, and 
 candidate-to-reference figure ratio. `--asset` defaults to the configured monster's unit. A figure well under the
 reference (x0.8 or less) usually means a dark albedo bake (see `colbake`) or an ORM off the native ranges (`calib`)
 before it means the albedo needs a `lift`.
+
+## material diagnostic workflow
+
+Pick one authored texture set and one native set that represents the surface you want to compare. Use the set name
+shown by `calib`, without the unit prefix. Use `--nonmetal` when the chosen part is meant to read as skin, bone or cloth.
+Use the maps that the candidate overlay actually loads for the most faithful comparison.
+
+```
+fidelity material --ref skeleton1 --ref-set skeleton_basebody --root before/overlay \
+    --asset data/hd/character/enemy/example.json --albedo before/body_alb.texture --orm before/body_orm.texture \
+    --lod export/lod0.npz --material body --classification rig/classification.json --role head \
+    --nonmetal --dir64 0 --size 400x400 --box 150,100,230,170 --ref-box 156,115,236,185 --out review/head
+```
+
+1. Use `--lod` and `--material` for the entire material's UV footprint. Add `--classification` and `--role`
+   to select the triangles whose bone weights belong mostly to the chosen chain, just as `tint` does. The mask
+   includes covered black texels so an unpainted patch remains visible in the statistics. Without an export the
+   report uses the complete set with the `calib` nonblack-coverage heuristic. The native statistics describe the
+   chosen complete texture set. Use a second run for another material or role.
+2. Inspect `material_views.png` alongside `material_maps.png`. The views share the same game rig, camera scale,
+   crop dimensions and facings. Start with whole figures, then focus with equal-size pixel boxes around the same
+   feature. Use one facing per invocation if the feature moves out of its box. The uncropped views and renderer
+   metadata are in the `before/`, `after/` and `native/` folders for the inputs supplied.
+3. Read the albedo luminance, AO, roughness and metal percentiles in `material.json`. If the low albedo tail loses
+   form in the lit view, inspect the dark texels. Check AO around the feature and the roughness and metal together
+   where a nonmetal looks glossy. Black pixels inside the UV footprint are a reason to check the source,
+   projection cage, ray distance and seams. A smooth-looking part can also come from normal detail, UV density,
+   filtering, compression, the mesh or lighting. For pre-bake mesh checks use the mesh inspection workflow.
+4. Compare against the original `pbrbake` folder with `--bake pbr` and optionally `--bake-set N` for
+   `setN_albedo.png`, `setN_roughness.png` and `setN_metal.png`. Pass the original bake maps and retain them
+   when testing a paint or calibration change. The PBR preview row has an empty AO cell because AO is packed
+   by the separate apply phase. A drop in average adjacent-texel luminance contrast from a same-size original bake
+   is a prompt to inspect detail. The metric depends on UV scale and material design.
+5. Paint or rebake the affected area in a working copy, re-export it, and rerun with
+   `--after-albedo after/body_alb.texture --after-orm after/body_orm.texture --after-root after/overlay`.
+   Provide a complete revised overlay or repeat `--after-root` in lookup order. Keep the same LOD UV layout for
+   this comparison. `material` reads its inputs and records the map hashes. The advice depends on the chosen
+   native set and expected material and has no artistic pass/fail threshold.
+
+For an offline run pass one or more `--ref-root <extracted data or cache directory>` entries. Explicit reference
+roots replace live CASC fallback for both map reads and renders. Use `--maps-only` when only maps are available.
+An offline game-rig view approximates game lighting and keeps each asset's authored size. UV statistics, screen
+boxes and lit appearances measure different things. Shared UVs may cover multiple parts, the screen boxes may
+include other visible surfaces, and a native set can contain materials outside the focused feature.
+
+### Cached examples
+
+Offline renders from the build 95032 cache used the game rig, 400 × 400 pixels, scale 1 and facings 0 and 16.
+The map columns compare the first packed texture set with the named native set. Lit luminance is the figure-pixel
+mean at facing 0.
+
+| Candidate and native comparison | Median albedo luminance | Median roughness | Low AO (p10) | Metal share | Mean lit luminance |
+| --- | --- | --- | --- | --- | --- |
+| Leoric and `skeleton1/skeleton_basebody` | 0.233 / 0.437 | 0.698 / 0.718 | 0.420 / 0.224 | 0.85% / 0% | 0.128 / 0.125 |
+| Lucion and `megademon1/Body` | 0.253 / 0.285 | 0.573 / 0.596 | 0.259 / 0.451 | 1.61% / 0% | 0.143 / 0.093 |
+
+Leoric's lower albedo median coincided with a similar lit mean at facing 0. Lucion's brighter lit mean still included a
+dark tail (p10 0.024 against 0.026). Its low AO tail and narrower roughness range give the artist localized channels to
+inspect alongside the lit crop. Equal 110 × 55 upper-silhouette crops at facing 0 yielded mean lit luminance of
+0.134 / 0.141 for Leoric and 0.190 / 0.080 for Lucion. Both crops can include several surfaces.
+The retained overlays supplied packed texture sets and one revision per candidate.
+The original bake and rig-role masks were exercised with synthetic fixtures. The comparison used a cached winged
+demon for Lucion because the original donor's complete maps and models were unavailable in the offline cache.
 
 ## lift: opt-in albedo lift
 

@@ -158,6 +158,78 @@ class Tint(unittest.TestCase):
         np.testing.assert_allclose(out[2, 1], (0.2, 0.05, 0.05), atol=1e-6)        # darker texel stays darker
         np.testing.assert_allclose(out[6, 6], 0.5)
 
+class MaterialDiagnostics(unittest.TestCase):
+    def test_part_comparison_uses_uv_coverage_and_preserves_bake(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            enemy = root / "native" / "hd" / "character" / "enemy"
+            enemy.mkdir(parents=True)
+            (enemy / "native.json").write_text(json.dumps({"dependencies": {"textures": [
+                {"path": "data/hd/character/enemy/skin_%s.png" % k} for k in ("alb", "orm")
+            ]}}), encoding="utf-8")
+            Image.new("RGB", (8, 8), (160, 160, 160)).save(enemy / "skin_alb.png")
+            Image.new("RGB", (4, 4), (240, 200, 0)).save(enemy / "skin_orm.png")
+            np.savez(root / "lod.npz", bones=["spine", "head"], bone_idx=[[1]] * 3 + [[0]] * 3 + [[1]] * 3,
+                     weights=np.ones((9, 1)), tris=[[0, 1, 2], [3, 4, 5], [6, 7, 8]], mat=[0, 0, 1],
+                     materials=["body", "helmet"],
+                     uv=[[0, 0], [.25, 0], [0, .25]] + [[.5, .5], [1, .5], [.5, 1]] * 2)
+            (root / "chains.json").write_text(json.dumps({"chains": [{"role": "head", "bones": ["head"]}]}), encoding="utf-8")
+            alb = np.full((8, 8, 3), 180, dtype=np.uint8)
+            alb[:3, :3] = 0
+            Image.fromarray(alb).save(root / "before.png")
+            Image.new("RGB", (4, 4), (20, 5, 200)).save(root / "orm.png")
+            Image.new("RGB", (8, 8), (150, 150, 150)).save(root / "after.png")
+            Image.new("RGB", (4, 4), (240, 200, 0)).save(root / "after_orm.png")
+            bake = root / "bake"
+            bake.mkdir()
+            rows, cols = np.indices((8, 8))
+            Image.fromarray((((rows + cols) % 2) * 255).astype(np.uint8)).save(bake / "set1_albedo.png")
+            Image.new("L", (8, 8), 180).save(bake / "set1_roughness.png")
+            Image.new("L", (8, 8), 0).save(bake / "set1_metal.png")
+            originals = {p: p.read_bytes() for p in root.rglob("*.png")}
+            out = root / "out"
+            args = ["material", "--ref", "native", "--ref-set", "skin", "--ref-root", str(root / "native"),
+                    "--out", str(out), "--albedo", str(root / "before.png"), "--orm", str(root / "orm.png"),
+                    "--lod", str(root / "lod.npz"), "--material", "body", "--role", "head",
+                    "--classification", str(root / "chains.json"), "--nonmetal", "--bake", str(bake),
+                    "--bake-set", "1", "--after-albedo", str(root / "after.png"), "--after-orm", str(root / "after_orm.png"),
+                    "--asset", "candidate.json", "--root", "before", "--after-root", "after",
+                    "--dir64", "16", "--scale", "1.25", "--box", "0,0,4,4", "--ref-box", "2,2,6,6"]
+            image = np.full((8, 8, 4), 128, dtype=np.uint8)
+            image[0, 0, 3] = 0
+            with mock.patch.object(F, "render", return_value={16: image}) as render:
+                self.assertEqual(F.main(args), 0)
+            self.assertEqual([call.args[2] for call in render.call_args_list], ["before", "after", "native"])
+            for call in render.call_args_list:
+                self.assertEqual(call.args[4:6], ("16", 1.25))
+                self.assertFalse(call.kwargs["casc_fallback"])
+            self.assertEqual(render.call_args_list[2].args[3], [str(root / "native")])
+            report = json.loads((out / "material.json").read_text(encoding="utf-8"))
+            maps = report["maps"]
+            self.assertEqual(maps["before"]["texels"], 6)
+            self.assertEqual(maps["before"]["black_texel_share"], 1.0)
+            self.assertEqual(maps["before"]["roughness"]["p50"], 0.02)
+            self.assertEqual(maps["before"]["occlusion"]["p50"], 0.078)
+            self.assertEqual(maps["before"]["metal_share"], 1.0)
+            self.assertEqual(len(maps["before"]["advice"]), 5)
+            self.assertEqual(maps["after"]["black_texel_share"], 0)
+            self.assertEqual(maps["bake"]["albedo_neighbor_L_delta_mean"], 1)
+            self.assertEqual(report["views"]["before"]["16"]["figure_px"], 15)
+            self.assertEqual(report["views"]["native"]["16"]["figure_px"], 16)
+            self.assertTrue((out / "material_maps.png").exists())
+            self.assertTrue((out / "material_views.png").exists())
+            for p, contents in originals.items():
+                self.assertEqual(p.read_bytes(), contents)
+
+    def test_profile_without_uv_coverage_does_not_count_padding_as_black(self):
+        alb = np.zeros((4, 4, 3), np.float32)
+        alb[1:3, 1:3] = .5
+        profile = F.material_profile(alb, None)
+        self.assertEqual(profile["texels"], 4)
+        self.assertIsNone(profile["black_texel_share"])
+        self.assertEqual(profile["albedo_neighbor_L_delta_mean"], 0)
+
+
 class RenderMaths(unittest.TestCase):
     def test_figure_luma(self):
         rgb = np.zeros((4, 4, 3), np.uint8); rgb[:2] = 255
