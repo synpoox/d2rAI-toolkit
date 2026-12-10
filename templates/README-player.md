@@ -59,8 +59,8 @@ No Blizzard files `<or source-mod archives>` are committed here.
 
 ## Contributing
 
-Every pull request links its issue: the body opens with `Closes #<n>` (or `Part of #<n>`). Run the tests before you
-push, and add a `changelog.d/<issue>-<slug>.md` fragment for anything a player would notice. Changes that alter
+Every pull request links its issue: the body opens with `Closes #<n>` (or `Part of #<n>`). Before you
+push, run the tests that cover your change (the full suite is optional; docs-only changes need none), and add a `changelog.d/<issue>-<slug>.md` fragment for anything a player would notice. Changes that alter
 gameplay need an in-game check.
 
 ## Credits and licence

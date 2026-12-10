@@ -662,11 +662,12 @@ reinstall of the slot undoes it. The mod must ship its own `lvlprest.txt`.
 
 ## Targeted tests and the full suite
 
-The full suite is slow and needs the game. Do not run it after every change.
+The full suite is slow and needs the game. Do not run it after every change. No full local suite is ever a condition
+for opening a PR.
 
 | When | Run |
 |---|---|
-| Every change | The build validator (`python -m modkit build <project>`), the unit tests (`python -m unittest discover -s tests`), and `config-sane`. All offline. |
+| Every code or data change | The build validator (`python -m modkit build <project>`), the unit tests that cover the change (`python -m unittest discover -s tests -p "test_<area>*.py"`), and `config-sane`. All offline. Docs-only changes need none unless a test reads the changed file. |
 | A change that could break startup | The `smoke` tag: `config-sane`, `game-starts`, `main-menu-visible`, `no-new-crash-files`. |
 | A change in one area | The checks for that area only. Tag your checks by area (`skills`, `stash`, `ui`), and keep a short table in your project: *source file or data table, then checks that exercise it*. Run those, plus `smoke`. |
 | Something player-facing | The same checks on a slot with the **release install**. |

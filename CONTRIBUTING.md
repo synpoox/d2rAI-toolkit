@@ -28,11 +28,14 @@ per line). The scan then checks your own sensitive words too.
 ## Before you open a pull request
 
 ```powershell
-py -3 -m unittest discover tests        # all tests pass
+py -3 -m unittest discover tests -p "test_<area>*.py"  # the tests that cover your change
 py -3 tools\check_public.py --no-history # prints OK
 py -3 -m modkit build examples\showcase  # if you touched modkit/: 0 errors
 ```
 
+- The full suite (drop `-p`) is optional and never required to open a PR. Docs-only changes need no unit tests unless
+  a test reads the changed file.
+- Open the PR as soon as these pass; CI and review run at the same time.
 - Plugin changes: build `plugin-template` with `build.ps1` without warnings.
 - New Python code gets a test in `tests/` (`unittest`, standard library only, Python 3.12+).
 - Check that every link and relative path in the docs you touched works.

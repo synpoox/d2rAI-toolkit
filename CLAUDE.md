@@ -16,9 +16,12 @@ testing.md, release.md, distribution.md and downloader.md, and the method in ai-
    anything copied from the game stay out of git. Blizzard's files are only read from the user's install.
 2. **Engine facts:** when you learn something new about the engine (a limit, an address, a fix), add it to
    `knowledge/`. Mark build-specific values with the build number.
-3. **Tests:** run `py -3 -m unittest discover tests` before a PR. Also `py -3 -m modkit build examples/showcase`
-   (0 errors) if `modkit/` changed, and build the plugin template if `plugin-template/` changed. Follow
-   `.github/pull_request_template.md`: one topic per pull request, link the issue.
+3. **Tests:** before a PR run the tests that cover your change (`py -3 -m unittest discover tests -p
+   "test_<area>*.py"`); the full suite is optional and never required to open a PR. Docs-only changes need no unit
+   tests unless a test reads the changed file. Also `py -3 -m modkit build examples/showcase` (0 errors) if `modkit/`
+   changed, build the plugin template if `plugin-template/` changed, and run `tools.context_budget` and
+   `tools.context_benchmark` (`py -3 -m`) if skills or templates changed. Then push and open the PR at once: CI and
+   review run at the same time. Follow `.github/pull_request_template.md`: one topic per pull request, link the issue.
 4. **Keep the repo public-clean.** No real names, e-mails, hosts, IPs or tokens; no other projects' names. Keep a
    private-words list outside the repo (`~/.d2r-modkit/private_terms.txt`, one word per line) and run
    `python tools/check_public.py` before every commit. Commit with a noreply identity.
