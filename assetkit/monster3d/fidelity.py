@@ -401,17 +401,22 @@ def concept_luma(paths, tol=40) -> float:
 
 
 def _from_base(p: Path, tag: str):
-    """(base image, mark path, last mark) for a tool that rewrites `p` from a kept original: the file is this tool's own
-    last output -> work from the base again (never compounds); anything else (the first run, a rebake or another tool's
-    output since) is a new original and becomes the base. lift runs first and also knows the later tools' output (tint
-    over its own), so a re-lift starts from the bake again; rerun tint after it."""
+    """Open the saved base and return its path and the mark path. If the tool last wrote the input, reuse its
+    base to avoid compounding edits. For lift, undo a known tint first to recover the latest bake or lift output.
+    """
     from PIL import Image
     base = p.with_name(p.stem + "." + tag + p.suffix)
-    mark = p.with_name(p.stem + "." + ("lift" if tag == "base" else tag.replace("base", "")) + ".json")
-    ours = {json.loads(m.read_text(encoding="utf-8")).get("out_sha256") for m in
-            ([mark] if tag != "base" else p.parent.glob(p.stem + ".*.json")) if m.is_file()}
-    if not base.is_file() or _sha(p) not in ours:
-        shutil.copy2(p, base)
+    mark = p.with_name(p.stem + "." + ("lift" if tag == "base" else "tint") + ".json")
+    previous = json.loads(mark.read_text(encoding="utf-8")).get("out_sha256") if mark.is_file() else None
+    source, source_sha = p, _sha(p)
+    if tag == "base" and source_sha != previous:
+        tint_mark = p.with_name(p.stem + ".tint.json")
+        tint_base = p.with_name(p.stem + ".tintbase" + p.suffix)
+        if (tint_base.is_file() and tint_mark.is_file()
+                and source_sha == json.loads(tint_mark.read_text(encoding="utf-8")).get("out_sha256")):
+            source, source_sha = tint_base, _sha(tint_base)
+    if not base.is_file() or source_sha != previous:
+        shutil.copy2(source, base)
     return Image.open(base), base, mark
 
 

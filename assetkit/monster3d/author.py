@@ -294,8 +294,8 @@ def body_mesh(tree, material=None) -> str:
 def bind_states(sm, wclass, modes, host, skills=None):
     """Bind every state to the monster's weapon class, and a mode's state to its clip for every class. `skills`
     ({skill index: {"name", "clips", "loop"?, "state"?}}, monster.json): the monster's own sequence-mode skills (PD2's
-    LucionDash, PrimeBolt). Each takes a sequence state (its "state" id, else one of the donor's own that no skill
-    entry keeps): the donor's states carry the transitions, so none is added. A skill state left unbound plays
+    LucionDash, PrimeBolt). Each prefers its "state" id among the donor's sequence states, then falls back to a
+    free state. The donor's states carry the transitions, so none is added. A skill state left unbound plays
     nothing: the unit glides through the skill (#570: Lucion's dash)."""
     for st in sm["states"]:
         # the game looks a state up by the monster's weapon class (monstats2 BaseW): a donor bound to another class
@@ -307,13 +307,17 @@ def bind_states(sm, wclass, modes, host, skills=None):
             if st["modeId"] == MODE_IDS[mode] or (mode == "WL" and st["modeId"] == 100 and st["_name"] == "Walk"):
                 bound = next((h for h, c in host.items() if c == mm["clip"]), mm["clip"])
                 st["animationBindings"] = {k: [bound] for k in st["animationBindings"]}
-    seq = [st for st in sm["states"] if st["modeId"] == MODE_IDS["SQ"]]
-    taken = {int(v["state"]) for v in (skills or {}).values() if "state" in v}
-    for idx, v in sorted((skills or {}).items(), key=lambda kv: "state" not in kv[1]):
-        free = [s for s in seq if s["stateId"] not in taken]
-        st = (next((s for s in seq if s["stateId"] == int(v["state"])), None) if "state" in v else
-              next((s for s in free if s["skillIndex"] == int(idx)), None) or
-              next((s for s in free if s["skillIndex"] not in {int(k) for k in skills}), None))
+    seq = {st["stateId"]: st for st in sm["states"] if st["modeId"] == MODE_IDS["SQ"]}
+    skills = skills or {}
+    preferred = {idx: int(v["state"]) for idx, v in skills.items() if "state" in v}
+    taken = set(preferred.values())
+    skill_ids = {int(idx) for idx in skills}
+    for idx, v in skills.items():
+        st = seq.get(preferred.get(idx))
+        if st is None:
+            free = [s for state_id, s in seq.items() if state_id not in taken]
+            st = (next((s for s in free if s["skillIndex"] == int(idx)), None) or
+                  next((s for s in free if s["skillIndex"] not in skill_ids), None))
         if st is None:
             raise SystemExit("hd: no sequence state left for skill %s (%s)" % (idx, v.get("name")))
         taken.add(st["stateId"])

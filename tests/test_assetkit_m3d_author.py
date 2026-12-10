@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 
 from assetkit.formats import d2r_model as dm, dcc
-from assetkit.monster3d import author, common
+from assetkit.monster3d import author, common, run
 from assetkit.view import classic
 
 BL = Path(__file__).resolve().parents[1] / "assetkit" / "monster3d" / "blender" / "author_bl.py"
@@ -67,6 +67,22 @@ class AuthorTest(unittest.TestCase):
                          (186, "Skill_PrimeBolt", {"hth": ["cast", "attack2"]}))
         with self.assertRaises(SystemExit):
             author.bind_states(sm, "hth", {}, {}, {str(k): {"clips": ["x"]} for k in range(10)})
+
+    def test_projected_skills_fall_back_to_available_donor_states(self):
+        def state(state_id, skill, clip):
+            return {"stateId": state_id, "modeId": 14, "skillIndex": skill, "stepIndex": 0,
+                    "_name": clip, "loopCount": 1, "animationBindings": {"hth": [clip]}}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unit = Path(tmp)
+            project = {"states": [state(70, 42, "dash"), state(71, 43, "cast"), state(15, 44, "strike")]}
+            (unit / "unit_state_machine.json").write_text(json.dumps(project), encoding="utf-8")
+            skills = run.project_skills(unit, "hth")
+
+        donor = {"states": [state(15, 90, "donor1"), state(16, 42, "donor2"), state(20, 99, "donor3")]}
+        author.bind_states(donor, "hth", {}, {"host_dash": "dash"}, skills)
+        self.assertEqual([(st["stateId"], st["skillIndex"], st["animationBindings"]["hth"]) for st in donor["states"]],
+                         [(15, 44, ["strike"]), (16, 42, ["host_dash"]), (20, 43, ["cast"])])
 
     def test_split_secondary_cuts_a_tail_from_the_leg_it_grew_into(self):
         # #570: Lucion's side tail fused into his leg; bone 0 tail, 1 knee, 2 spine
