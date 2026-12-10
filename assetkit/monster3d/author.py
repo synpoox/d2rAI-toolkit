@@ -796,8 +796,11 @@ def cmd_check(a):
         bad += ["%s: %s" % (mode, k) for k, ok in checks.items() if not ok]
         print(mode, " ".join("%s=%s" % (k, "ok" if ok else "BAD") for k, ok in checks.items()))
     have = set(dur)
+    from modkit.hd import unresolved_bindings
     for f in (stage / "overlay" / common.FOLDER).glob("*_state_machine.json"):    # every skill state plays a clip
-        for st in json.loads(f.read_text(encoding="utf-8-sig"))["states"]:
+        sm = json.loads(f.read_text(encoding="utf-8-sig"))
+        bad += ["%s: state %s binds undeclared animation '%s'" % (f.name, s, n) for s, n in unresolved_bindings(sm)]
+        for st in sm["states"]:
             if str(st["skillIndex"]) in m.get("skills", {}):
                 got = [c for cs in (st.get("animationBindings") or {}).values() for c in cs]
                 if not got or [c for c in got if c not in have]:

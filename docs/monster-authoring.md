@@ -62,7 +62,7 @@ is `assetkit/monster3d/blender/author_bl.py`.
 | 6 model index | `python -m assetkit.monster3d author index --monster m.json stage/ <mod>/data/hd/model_lod_desc.bin` | the new model path's LOD records |
 | 7 classic frames | `BL -b master.blend -noaudio --python author_bl.py -- render m.json render/ [--ss 2]` | `render/<MODE>/d<dir>_f<frame>.png` |
 | 8 classic files | `python -m assetkit.monster3d author legacy --monster m.json render/ data/` | DCC per mode, COF per mode, palshift.dat |
-| 9 cross-check | `python -m assetkit.monster3d author check --monster m.json stage/ data/` | clip lengths vs COF, events, directions, boxes |
+| 9 cross-check | `python -m assetkit.monster3d author check --monster m.json stage/ data/` | clip lengths vs COF, events, directions, boxes, state-machine bindings to declared animations |
 | 10 compare | `python -m assetkit.monster3d author sheet --monster m.json stage/ data/ sheet.png` | HD row above Legacy row per mode, classic direction order |
 | 11 provenance | `python -m assetkit.monster3d author manifest --monster m.json master.blend export/ stage/ data/ manifest.json` | toolkit commit, Blender version, input hashes, every output file's size and sha256 |
 
