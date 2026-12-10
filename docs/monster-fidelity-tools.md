@@ -97,6 +97,26 @@ still that last output, the run lifts again from the base, so running it twice d
 anything else (the first run, or a rebake since the last lift), it becomes the new base first. To undo, copy the base
 back.
 
+`--to-concept front.png,side.png` (instead of `--factor`) picks the factor per image: the approved concept figure's
+median luminance (the pixels unlike each sheet's corner) over the albedo's. Lucion's bake sat at half the concept's
+(#570) and read near-black in game.
+
+## tint: a part painted the wrong colour
+
+A generator can paint one part off the concept (Lucion's wing membranes came out grey; the concept has dark red). `tint`
+pulls the texels of the triangles skinned mostly to a rig chain role toward a colour, shaded by their own luminance
+about its median there, so folds and veins stay.
+
+```
+fidelity tint texture/albedo.png --lod export/lod0.npz --classification rig/classification.json     --role wing=561e20 [--role tail=...] [--material lucion_body] [--mix 0.75]
+```
+
+- Pick the colour from the approved concept and write it in the provenance. `--material` keeps to the triangles of the
+  image's texture set (the export's material names).
+- Run it after `lift`, and again after every re-lift: it keeps the lifted file as `<stem>.tintbase.png`, and `lift`
+  knows tint's output, so a re-lift starts from the bake.
+- The tint lands on the next `export`.
+
 ## colbake: colour bake through emission
 
 Bakes the high-poly's base colour onto LOD0's UVs (one `albedo.png`, `set<i>_albedo.png` per further material) through
