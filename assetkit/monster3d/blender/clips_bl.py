@@ -119,16 +119,21 @@ def _at(f):
 
 def bind_lock(rig, act, bones):
     """native.bind_lock (module docstring): every keyed frame, each bone back to its bind and its parent turned
-    (reapply.lock_at_bind) so the bone keeps its world orientation."""
+    (reapply.lock_at_bind) so the bone keeps its world orientation. Every frame is read before any key is written: a
+    bone without a key of its own on a frame would otherwise read the keys just written (see ground_native)."""
     use_action(rig, act)
-    prev = {}
-    for f in _frames(act):
+    frames, prev = _frames(act), {}
+    seen = []
+    for f in frames:
+        _at(f)
+        seen.append({n: (np.array(rig.pose.bones[n].parent.matrix), np.array(rig.pose.bones[n].matrix)) for n in bones})
+    for f, mats in zip(frames, seen):
         _at(f)
         for n in bones:
             pb = rig.pose.bones[n]
             par = pb.parent
             rel = np.array(par.bone.matrix_local.inverted() @ pb.bone.matrix_local)
-            M = reapply.lock_at_bind(np.array(par.matrix), np.array(pb.matrix), rel)
+            M = reapply.lock_at_bind(*mats[n], rel)
             pb.rotation_quaternion, pb.location, pb.scale = (1, 0, 0, 0), (0, 0, 0), (1, 1, 1)
             s0 = par.scale.copy()
             par.matrix = Matrix(M.tolist())
@@ -145,9 +150,12 @@ def bind_lock(rig, act, bones):
 
 
 def ground_native(rig, act, meshes):
-    """native.ground (module docstring); returns the largest lift."""
+    """native.ground (module docstring); returns the largest lift. Two passes: every frame's lowest point and root-child
+    matrices are read before any key is written. Frames are the union of all keys (secondary keys its chains every 1/25 s);
+    a root child without its own key there would read the lift just keyed on its neighbours and stack another on it."""
     use_action(rig, act)
-    frames, lows = _frames(act), []
+    frames, lows, seen = _frames(act), [], []
+    kids = [pb for pb in rig.pose.bones if pb.parent and pb.parent.parent is None]
     for f in frames:
         _at(f)
         bpy.context.view_layer.update()
@@ -159,14 +167,13 @@ def ground_native(rig, act, meshes):
             z += [(ev.matrix_world @ v.co).z for v in me.vertices]
             ev.to_mesh_clear()
         lows.append(float(np.percentile(z, GROUND_PCT)))
+        seen.append([(pb.matrix.copy(), pb.scale.copy()) for pb in kids])
     lift = clips.ground_lift(lows)
-    kids = [pb for pb in rig.pose.bones if pb.parent and pb.parent.parent is None]
     up = rig.matrix_world.inverted().to_3x3() @ Vector((0, 0, 1))      # world z in the rig's pose space
-    for f, dz in zip(frames, lift):
+    for f, dz, mats in zip(frames, lift, seen):
         _at(f)
-        for pb in kids:
-            s0 = pb.scale.copy()
-            pb.matrix = Matrix.Translation(up * dz) @ pb.matrix
+        for pb, (m, s0) in zip(kids, mats):
+            pb.matrix = Matrix.Translation(up * dz) @ m
             pb.scale = s0
             pb.keyframe_insert("location", frame=f, group=pb.name)
         bpy.context.view_layer.update()
