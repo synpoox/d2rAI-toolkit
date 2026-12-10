@@ -8,7 +8,8 @@ sees work. You never touch art: no concept, mesh, texture, rig, clip or export, 
 
 ## Run
 
-- Work folder: `<work>` (`brief.md`, `HANDOFF.md`, `provenance.md`)
+- Work folder: `<work>` (`brief.md`, `HANDOFF.md`, `provenance.md`; the concept author writes `brief.md`)
+- Owner's brief (verbatim): "<text>"
 - Mod: `<repo>`, branch `<branch>` from `<base>`. Toolkit: `<path>` at `<commit>`.
 - Game slots allowed: `<slots>`
 
@@ -37,7 +38,9 @@ rule that replaces an older one says so. Copy the ones in force into every brief
 ## Starting a session
 
 - Author: [monster-phase-author.md](monster-phase-author.md), one phase each.
-- Reviewer: [monster-look-reviewer.md](monster-look-reviewer.md), fresh every time.
+- Reviewer: [monster-look-reviewer.md](monster-look-reviewer.md), fresh every time. Start one whenever an author reports a
+  first look sheet, a round of clip changes or that it is ready for the game check; send its report to that author, or to
+  a new author of the same phase if that one ended. The author waits for it.
 - Toolkit fix: [lane-prompt.md](lane-prompt.md), its own branch, worktree and PR.
 
 ## Routing owner messages
@@ -46,5 +49,5 @@ rule that replaces an older one says so. Copy the ones in force into every brief
 - Feedback on a phase's work: quote it to that phase's author; start a new one from `HANDOFF.md` when the old one has
   ended or its context is long.
 - A tool or toolkit problem: the toolkit lane. A question about status: answer it yourself from the table.
-- The owner sees a round only after a reviewer looked and the author answered each note in `provenance.md`. Reviews
+- Except the concept set, which goes straight to the owner, the owner sees a round only after a reviewer looked and the author answered each note in `provenance.md`. Reviews
   advise; the owner's view does not wait for a score, and no step is gated on one.

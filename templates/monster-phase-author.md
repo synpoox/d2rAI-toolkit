@@ -6,8 +6,9 @@ and `docs/monster-fidelity-tools.md`. You start with no memory of earlier phases
 
 ## Read first
 
-`<work>/brief.md`, `<work>/HANDOFF.md` (not there in the concept phase) with its "Process steps owed", and
-`<work>/provenance.md`.
+`<work>/brief.md`, `<work>/HANDOFF.md` with its "Process steps owed", and `<work>/provenance.md`.
+
+<Concept phase only: none of these exist yet. Write `<work>/brief.md` from the owner's text, quoted here: "<text>">
 
 ## Work folder and tools
 
@@ -25,14 +26,15 @@ and `docs/monster-fidelity-tools.md`. You start with no memory of earlier phases
 ## Rules
 
 - You talk to the orchestrator, not the owner.
+- **Stop for review** after the first `review look`, after every round of clip changes and before any game check: report
+  the `review/<n>/` and wait for the notes. The orchestrator starts the reviewer; never start your own.
 - Judge by eye: read every image at full size, every frame of every clip. No gates, and no new pass/fail checks.
 - A toolkit bug or a script a later monster would need: report it to the orchestrator for the toolkit lane and keep
   authoring (work round it in `<work>/src/`).
-- When you report a round for review, name `review/<n>/`. Answer every reviewer note in `provenance.md`: what you
-  changed, or why not.
+- Answer every reviewer note in `provenance.md` before going on: what you changed, or why not.
 
 ## Ending
 
-When the phase is done, or before your context gets long: write `<work>/HANDOFF.md` from
+When the phase is done and its reviews are answered, or before your context gets long: write `<work>/HANDOFF.md` from
 [monster-handoff.md](monster-handoff.md). Fill "Process steps owed": add the steps this phase and the next one owe, tick
 only what was done in this round, with the date. Then report: what is done, what is owed, the `review/<n>/` to look at.

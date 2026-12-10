@@ -251,7 +251,7 @@ A session is an agent that starts with no part of another's conversation (a sub-
 | Role | Starts | Ends | Brief |
 |-|-|-|-|
 | Orchestrator: the only one the owner talks to; never edits art | with the owner's brief | after the mod PR merges | [monster-orchestrator.md](../templates/monster-orchestrator.md), kept as `<work>/ORCHESTRATOR.md` |
-| Author: one per phase | when the phase before it ended | when its phase is done or its context is long, after writing `HANDOFF.md` and reporting | [monster-phase-author.md](../templates/monster-phase-author.md) |
+| Author: one per phase | when the phase before it ended | when its phase is done and its reviews are answered, or its context is long; after writing `HANDOFF.md` and reporting | [monster-phase-author.md](../templates/monster-phase-author.md) |
 | Look reviewer: fresh every time | at the three review points | after its report | [monster-look-reviewer.md](../templates/monster-look-reviewer.md) |
 | Toolkit lane | when a toolkit bug or a reusable script comes up mid-run | when its PR is open and reviewed | [lane-prompt.md](../templates/lane-prompt.md) |
 
@@ -261,7 +261,8 @@ done. A reviewer's holds only the concept and the sheets: no handoff, provenance
 
 ### Author phases
 
-Each starts from the brief and `HANDOFF.md` (the concept session from the brief alone) and ends by writing
+Each starts from `<work>/brief.md` and `HANDOFF.md` (the concept session from the owner's text, which it turns into
+`brief.md`) and ends by writing
 `HANDOFF.md`, with its "Process steps owed" filled in for that phase and the next.
 
 | Phase | Done when |
@@ -269,14 +270,16 @@ Each starts from the brief and `HANDOFF.md` (the concept session from the brief 
 | Concept | [the concept set](#the-concept-set) is in `concept/` and the owner approved it |
 | Model + texture | mesh, graft, bake and texture done; a first export and `review look` sheet (a first rig fit is enough) |
 | Rig + clips | the hand-fit rig and every mode's clip, with `review clips` grids and GIFs read |
-| Integrate + game check | exported, in the mod, every mode seen in HD and Legacy in a slot, game closed, mod PR open |
+| Integrate + game check | exported and in the mod; after the review, every mode seen in HD and Legacy in a slot, game closed, mod PR open |
 
 ### Reviews and the owner
 
 - A reviewer looks at: the first look sheet; the clip grids and GIFs after every round of clip changes; the latest
-  sheets before the game check. The orchestrator starts it, so the author cannot skip it.
-- The reviewer's report goes to the author, who answers each note in `provenance.md` (changed, or why not).
-- The owner sees a round only after that. Concept approval is still the only [owner stop](#owner-stop): later rounds
+  sheets before the game check.
+- At each of these points the author reports the round and stops. The orchestrator starts the reviewer (an author never
+  starts its own) and sends its report back to that author, who answers each note in `provenance.md` (changed, or why
+  not) and only then goes on. If that author has ended, a new one for the same phase takes the notes.
+- The owner sees a round only after that (the concept set has no look review). Concept approval is still the only [owner stop](#owner-stop): later rounds
   are shown, not waited on. The orchestrator runs `author approve` on the owner's explicit yes.
 - No gates and no automated pass/fail: reviews advise and the run is driven by eye.
 
