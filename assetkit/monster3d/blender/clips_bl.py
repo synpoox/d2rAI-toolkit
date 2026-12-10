@@ -183,7 +183,8 @@ def cmd_clips(a):
                 raise SystemExit("clips: native.chains names role %s, which the rig has no chain of" % role)
             for name in names:
                 loop = bool(T["clips"][clips.clip_kind(T, name) or "neutral"].get("loop"))
-                d = key_chain_donor(rig, bones, offs, srcs[donor], bpy.data.actions[name], cb, clips.clip_length(mc, name), loop)
+                d = key_chain_donor(rig, bones, offs, srcs[donor], bpy.data.actions[name], cb, clips.clip_length(mc, name), loop,
+                                    clips.calm_at(clips.calm(mc, name)[0], 0.0))
                 print("chains", role, name, "<-", donor, d, flush=True)
         report["native_chains"] = role_donors
     for n in report["moved_events"]:
@@ -200,7 +201,7 @@ def cmd_clips(a):
             use_action(rig, act)
             length = clips.clip_length(mc, name)
             loop = bool(T["clips"][clips.clip_kind(T, name) or "neutral"].get("loop"))
-            key_secondary(rig, act, chains, length, loop, mc["secondary"])
+            key_secondary(rig, act, chains, length, loop, mc["secondary"], clips.calm(mc, name)[1])
             print("secondary", name, "%.2fs" % length, "loop" if loop else "", [c["name"] for c in chains], flush=True)
         for md, v in mods:
             md.show_viewport = v
@@ -469,10 +470,11 @@ def key_native(rig, bones, offs, src, name, plan, skip, posture):
     return act
 
 
-def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop):
+def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop, scale=1.0):
     """Re-key `chain_bones` of action `act` from the donor clip clips.chain_donor_clip picks, retargeted: a loop plays
     whole donor cycles (the seam meets), a one-shot the donor clip no faster than clips.MAX_RATE around its middle
-    (clips.fit_span). The rest of the action is kept. Returns the donor clip's name."""
+    (clips.fit_span). `scale` < 1 shrinks the motion about its own mean pose (an idle keeps the posture, not the
+    beat). The rest of the action is kept. Returns the donor clip's name."""
     names, _par, _bind, src_clips = src
     dclip = clips.chain_donor_clip(act.name, set(src_clips))
     fr, chans = retarget(rig, bones, offs, src, dclip, {b.name for b in bones} - set(chain_bones))
@@ -488,6 +490,12 @@ def key_chain_donor(rig, bones, offs, src, act, chain_bones, length, loop):
         sf = [fr[0] + clips.warp(u, span) * (fr[-1] - fr[0]) for u in us]
     out = {b: (reapply.hemisphere([_lerp_frames(fr, qs, x, True) for x in sf]), [_lerp_frames(fr, ls, x) for x in sf],
                [_lerp_frames(fr, ss, x) for x in sf]) for b, (qs, ls, ss) in chans.items()}
+    if scale < 1.0:
+        for b, (qs, ls, ss) in out.items():
+            mq = Quaternion(np.mean(np.array(qs, float), 0)).normalized()
+            ml, ms = np.mean(np.array(ls, float), 0), np.mean(np.array(ss, float), 0)
+            out[b] = ([list(mq.slerp(Quaternion(q), scale)) for q in qs], [list(ml + (np.array(x) - ml) * scale) for x in ls],
+                      [list(ms + (np.array(x) - ms) * scale) for x in ss])
     paths = {rig.pose.bones[b].path_from_id(p) for b in out for p in ("rotation_quaternion", "location", "scale")}
     for fc in [f for f in act.fcurves if f.data_path in paths]:
         act.fcurves.remove(fc)
@@ -505,14 +513,15 @@ def _chain_order(rig, bones):
     return out, roots
 
 
-def key_secondary(rig, act, chains, length, loop, cfg):
+def key_secondary(rig, act, chains, length, loop, cfg, calm=1.0):
     """Spring follow-through plus a travelling idle wave on each chain (wings, tails, cloth) of action `act`: every
     chain bone's tail is a damped point pulled toward where its parent carries it (inertia, drag and settling), the
     swing soft-clamped (clips.soft_clamp); amp and limit are the chain's tip totals, split down its depth growing
     toward the tip (clips.whip_share: the root stays with the body, the tip whips); its target sways by clips.wave_deg about body axes carried by the chain's
     parent. Loops simulate two cycles first and key the third, so the seam meets; one-shots settle on the first pose
     first. Keys every 1/25 s over the action's frame range: the chains' own keys (native wing beats) are the base the
-    springs and waves ride on, written back with them."""
+    springs and waves ride on, written back with them. `calm` (clips.calm: a number or (start, end) over the clip)
+    scales the waves and the spring swing: 0 leaves the clip's own keys."""
     sc = bpy.context.scene
     f0, f1 = act.frame_range
     hz, key_hz = 60.0, 25.0
@@ -535,6 +544,7 @@ def key_secondary(rig, act, chains, length, loop, cfg):
         fi = math.floor(fr)
         sc.frame_set(int(fi), subframe=fr - fi)
         record = nxt < len(key_times) and (t >= key_times[nxt] - dt / 2 or st == steps)
+        k_calm = clips.calm_at(calm, u)
         if record:
             nxt += 1
         for ch in chains:
@@ -556,7 +566,7 @@ def key_secondary(rig, act, chains, length, loop, cfg):
                 tt = t if loop else max(t, 0.0)
                 for wv in c.get("waves", ()):
                     cyc = max(1, round(length / wv["period"])) if loop else length / wv["period"]
-                    deg = clips.wave_deg(tt % length if loop else tt, length, cyc, wv["amp"] * ch["amp"] * ch["share"][b],
+                    deg = clips.wave_deg(tt % length if loop else tt, length, cyc, wv["amp"] * ch["amp"] * ch["share"][b] * k_calm,
                                          ch["depth"][b], wv.get("step", 0), ch["phase"] + wv.get("phase", 0))
                     ax = body @ AX[wv["axis"]] * (ch["mirror"] if wv["axis"] in "yz" else 1)
                     R = Quaternion(ax, math.radians(deg)) @ R
@@ -570,7 +580,7 @@ def key_secondary(rig, act, chains, length, loop, cfg):
                 xn = x + (x - xp) * (1 - c["damping"]) + (tgt - x) * c["stiffness"] + Vector((0, 0, -c.get("gravity", 0.0))) * dt * dt
                 d0, d1 = (tgt - head).normalized(), (xn - head).normalized()
                 ang = math.degrees(d0.angle(d1, 0.0))
-                lim = clips.soft_clamp(ang, c["limit"] * ch["share"][b])
+                lim = clips.soft_clamp(ang, c["limit"] * ch["share"][b]) * k_calm
                 if ang > 1e-6:
                     d1 = d0.slerp(d1, lim / ang) if ang < 179 else d0
                 xn = head + d1 * ln
@@ -621,8 +631,10 @@ def secondary_chains(rig, cls, spec, T, ignore=()):
         if fol is None and ignore:      # a root hung on a skipped bone (diablo's spirit spine) stays up when the body falls
             par = rig.data.bones[roots[0]].parent
             if par is not None and set(rigfit.words(par.name)) & ignore:
-                body = [x for cc in cls["chains"] if cc["role"] in ("axial", "leg") for x in cc["bones"]
-                        if x in rig.data.bones and not set(rigfit.words(x)) & ignore]
+                # the body's axial chain first: a side tail rides the pelvis, not a leg (#570: tails stuck to the legs)
+                body = next((bb for bb in ([x for cc in cls["chains"] if cc["role"] == r for x in cc["bones"]
+                                            if x in rig.data.bones and not set(rigfit.words(x)) & ignore]
+                                           for r in ("axial", "leg")) if bb), [])
                 if body:
                     h = rig.data.bones[roots[0]].head_local
                     fol = {"bone": min(body, key=lambda x: (rig.data.bones[x].head_local - h).length), "weight": 1.0}

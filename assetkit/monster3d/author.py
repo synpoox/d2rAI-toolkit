@@ -131,6 +131,21 @@ def cmd_rig(a):
 
 # --- hd --------------------------------------------------------------------------------------------------------------
 
+def isolate_secondary(I, W, own, limb, share=0.25):
+    """Weights (copy) with secondary chains (`own`: tails, wings) and limb chains (`limb`: legs, arms) apart: a vertex
+    whose secondary share is >= `share` keeps none on limb bones, any other keeps none on secondary bones; the rest
+    renormalized. Automatic weights bleed a leg onto a tail hanging beside it: Lucion's side tails rode his knees and
+    hips (#570). Returns (W, vertices changed)."""
+    W = np.array(W, float)
+    o, li = np.isin(I, list(own)), np.isin(I, list(limb))
+    so = (W * o).sum(1)
+    mixed = ((W * o) > 0).any(1) & ((W * li) > 0).any(1)
+    W[mixed & (so >= share)] *= ~li[mixed & (so >= share)]
+    W[mixed & (so < share)] *= ~o[mixed & (so < share)]
+    W[mixed] /= np.maximum(W[mixed].sum(1, keepdims=True), 1e-9)
+    return W, int(mixed.sum())
+
+
 def add_bones(bones, full, want) -> list:
     """Append to a model's skeleton (list of bone Objs) the bones named in `want` that it lacks, ancestors first, copied
     from the unit's full skeleton `full`. A donor's model skeleton holds only the bones its own mesh uses (Diablo's torso
@@ -252,12 +267,31 @@ def listed(tree, key, obj):
         tree[key].append(obj)
 
 
+def hidden_groups(me):
+    """Group indices of mesh `me` the game never draws: its ExtendedData.MaterialSets are alternative looks (diablo's
+    body / body_burned, each set {FirstIndex, Count} a run of groups over the same triangles) and the game draws one
+    set, set 0 by default. A donor's sets kept on a mesh split into part groups hid every group past set 0: Lucion's
+    head (#570). Vanilla: a mesh of disjoint part groups (batdemon1 body / wings) has no sets."""
+    try:
+        sets = me["ExtendedData"].obj["MaterialSets"] or []
+    except (KeyError, TypeError, AttributeError):
+        return []
+    if not sets:
+        return []
+    first = sets[0]
+    shown = set(range(int(first["FirstIndex"]), int(first["FirstIndex"]) + int(first["Count"])))
+    return [i for i in range(len(me["PrimaryTopology"]["Groups"])) if i not in shown]
+
+
 def unlisted(tree):
     """[(mesh, group's material, what)] for every material group whose material, or a texture of it, is missing from
-    the file's root Materials / Textures lists. Lucion (#570): a split texture set whose copies were only in the mesh's
-    binding was never drawn in game (his head), while the viewer, reading the binding, drew it."""
+    the file's root Materials / Textures lists (every vanilla model lists them), or that a material set hides."""
     bad = []
     for me in tree["Meshes"]:
+        if len({(g["TriFirst"], g["TriCount"]) for g in me["PrimaryTopology"]["Groups"]}) > 1:   # part groups
+            for i in hidden_groups(me):
+                bad.append((me["Name"], me["MaterialBindings"][me["PrimaryTopology"]["Groups"][i]["MaterialIndex"]]["Material"]["Name"],
+                            "hidden by the mesh's MaterialSets"))
         for g in me["PrimaryTopology"]["Groups"]:
             mat = me["MaterialBindings"][g["MaterialIndex"]]["Material"]
             if not any(x is mat for x in tree["Materials"]):
@@ -292,7 +326,11 @@ def split_sets(me, mat, n, folder, name, tree=None):
     if first != len(mat) or np.any(np.diff(mat) < 0):
         raise SystemExit("hd: the triangles are not sorted by texture set")
     topo["Groups"], me["MaterialBindings"] = groups, binds
-    if tree is not None:     # the engine binds a group through the file's own lists (vanilla: the very same objects)
+    try:                     # part groups, all drawn: no alternative material sets (the donor's would show set 0 only)
+        me["ExtendedData"].obj["MaterialSets"] = []
+    except (KeyError, TypeError, AttributeError):
+        pass
+    if tree is not None:     # vanilla lists every bound material and texture in the file's root lists
         for bb in binds:
             listed(tree, "Materials", bb["Material"])
             for mp in bb["Material"]["Maps"]:
@@ -368,6 +406,17 @@ def cmd_hd(a):
         dep["skeletons"] = [{"path": "data/" + sk_rel}]
         unit_path.write_text(json.dumps(unit, separators=(",", ":")), encoding="utf-8")
         print("skeleton: %d bones moved -> %s" % (len(moved), sk_rel))
+    own, limb = set(), set()       # secondary chains (tails, wings) and the limbs that must not drag them
+    cls_path = Path(m.get("_source") or ".").parent / "rig" / "classification.json"
+    if m.get("secondary", {}).get("chains") and cls_path.is_file():
+        idx = {n: i for i, n in enumerate(names)}
+        sec = set(m["secondary"]["chains"])
+        for c in json.loads(cls_path.read_text(encoding="utf-8"))["chains"]:
+            key = "%s_%s" % (c["role"], c["side"]) if c.get("side") else c["role"]
+            dst = own if (key in sec or c["role"] in sec) else limb if c["role"] in ("leg", "arm") else None
+            if dst is not None:
+                dst.update(idx[b] for b in c["bones"] if b in idx)
+        limb -= own
     full = d2r_mesh.load_model(common.D2R / "hd/character/enemy" / m["donor"] / "skeleton" / (m["donor"] + ".skeleton"))[1]
     full = full["Skeletons"][0]["Bones"]
     for k in range(5):
@@ -375,6 +424,10 @@ def cmd_hd(a):
         path = out / folder / ("torso_lod%d.model" % k)
         g, tree = d2r_mesh.load_model(path)
         I, Wt = lod["bone_idx"].copy(), lod["weights"]
+        if own:
+            Wt, n_iso = isolate_secondary(I, Wt, own, limb)
+            if n_iso:
+                print("lod %d: %d secondary-chain vertices lose their limb weights" % (k, n_iso))
         used = sorted(set(I[Wt > 0].ravel().tolist()))
         added = add_bones(tree["Skeletons"][0]["Bones"], full, [names[b] for b in used])
         if added:
@@ -400,7 +453,7 @@ def cmd_hd(a):
             split_sets(next(me for me in tree["Meshes"] if me["Name"] == body), lod["mat"], len(sets), folder, name, tree)
         bad = unlisted(tree)
         if bad:
-            raise SystemExit("lod %d: groups the game would not draw (not in the file's lists): %s" % (k, bad))
+            raise SystemExit("lod %d: groups the game would not draw: %s" % (k, bad))
         size = d2r_mesh.write_model(g, tree, path)
         report["lods"].append({"lod": k, "vertices": len(lod["pos"]), "triangles": len(lod["tris"]),
                                "bindings": len(binding), "bytes": size})
@@ -622,7 +675,7 @@ def cmd_check(a):
                     bad.append("skill %s state %s: binds %s (clips: %s)" % (st["skillIndex"], st["_name"], got, "missing" if got else "none"))
     for f in sorted((stage / "overlay" / common.FOLDER).glob("*.model")):    # every group drawable in game
         for mesh, matn, what in unlisted(dm.parse_tree(dm.Gr2File.read(f.read_bytes()))):
-            bad.append("%s %s: %s %s is not in the file's root list" % (f.name, mesh, matn, what))
+            bad.append("%s %s: %s: %s" % (f.name, mesh, matn, what))
     if bad:
         raise SystemExit("check failed: " + ", ".join(bad))
     print("check: all modes agree")

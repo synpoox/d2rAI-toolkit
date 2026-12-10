@@ -512,6 +512,24 @@ def whip_share(depth):
     return {b: (d + 1) / total for b, d in depth.items()}
 
 
+CALM = {"neutral": (0.3, 0.3), "fidget": (0.3, 0.3), "dead": (1.0, 0.0), "death": (1.0, (1.0, 0.0))}
+
+
+def calm(monster, clip):
+    """(donor, secondary) motion factors for `clip`: how much of the chain donors' motion (native.chains) and of the
+    springs and waves it keeps. An idle keeps the posture but not constant flapping (#570: Lucion's wings and tails
+    beat while he stood); death ramps the springs to still and dead holds them. A factor is a number or (start, end)
+    over the clip. monster.json "calm" ({clip: [donor, secondary]}) overrides CALM."""
+    src = monster.get("aliases", {}).get(clip, clip)
+    v = monster.get("calm", {}).get(clip) or monster.get("calm", {}).get(src) or CALM.get(clip) or CALM.get(src)
+    return tuple(v) if v else (1.0, 1.0)
+
+
+def calm_at(f, u):
+    """A calm factor (number or (start, end)) at clip fraction u."""
+    return float(f) if not isinstance(f, (list, tuple)) else float(f[0]) + (float(f[1]) - float(f[0])) * u
+
+
 def chain_donor_clip(clip, have):
     """The donor clip that drives a chain role (native.chains) in `clip`: the same name, else by kind (fidget and idle
     -> neutral, block -> gethit, attack/run attack -> attack1, cast/skill -> skill1, else attack1), else neutral."""

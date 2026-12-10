@@ -1,4 +1,5 @@
 """The authored-monster route (assetkit.monster3d.author): timing, skeleton rewrite, quantising and the classic files."""
+import types
 import ast
 import json
 import re
@@ -66,6 +67,15 @@ class AuthorTest(unittest.TestCase):
                          (186, "Skill_PrimeBolt", {"hth": ["cast", "attack2"]}))
         with self.assertRaises(SystemExit):
             author.bind_states(sm, "hth", {}, {}, {str(k): {"clips": ["x"]} for k in range(10)})
+
+    def test_isolate_secondary_drops_limb_weights_on_tail_vertices(self):
+        I = np.array([[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]])
+        W = np.array([[0.4, 0.6, 0, 0], [0.1, 0.9, 0, 0], [0.5, 0, 0.5, 0]])   # bone 0 tail, 1 knee, 2 spine
+        out, n = author.isolate_secondary(I, W, {0}, {1})
+        self.assertEqual(n, 2)                                     # the third has no limb weight: untouched
+        np.testing.assert_allclose(out[0], [1, 0, 0, 0])           # mostly tail: the knee lets go
+        np.testing.assert_allclose(out[1], [0, 1, 0, 0])           # mostly knee: the tail lets go
+        np.testing.assert_allclose(out[2], W[2])
 
     def test_add_bones_brings_skinned_bones_and_their_ancestors(self):
         O = lambda n, p: dm.Obj(None, {"Name": n, "ParentIndex": p})  # noqa: E731
@@ -190,11 +200,17 @@ class AuthorTest(unittest.TestCase):
         mt = O(Name="body", Maps=[O(Usage="AlbedoTexture", Map=O(Texture=tex))])
         me = O(Name="m", PrimaryTopology=O(Groups=[O(MaterialIndex=0, TriFirst=0, TriCount=3)]),
                MaterialBindings=[O(Material=mt)])
+        ms = lambda a, n: O(FirstIndex=a, Count=n, NameHash=0)  # noqa: E731
+        me["ExtendedData"] = types.SimpleNamespace(obj=O(MaterialSets=[ms(0, 1), ms(1, 1)]))      # the donor's body / burned sets
         tree = O(Materials=[mt], Textures=[tex], Meshes=[me])
         self.assertEqual(author.unlisted(tree), [])
         author.split_sets(me, np.array([0, 0, 1]), 2, "hd/x", "boss")
         self.assertEqual(len(author.unlisted(tree)), 4)              # both copies and their textures: unlisted
+        hidden = dm.Obj(None, dict(me.f))
+        hidden["ExtendedData"] = types.SimpleNamespace(obj=O(MaterialSets=[ms(0, 1), ms(1, 1)]))
+        self.assertEqual(author.hidden_groups(hidden), [1])                   # #570: the head, set 1, never drawn
         author.split_sets(me, np.array([0, 0, 1]), 2, "hd/x", "boss", tree)
+        self.assertEqual(me["ExtendedData"].obj["MaterialSets"], [])
         self.assertEqual(author.unlisted(tree), [])
 
     def test_split_sets_skips_empty_groups(self):

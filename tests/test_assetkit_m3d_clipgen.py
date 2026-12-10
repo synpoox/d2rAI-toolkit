@@ -225,6 +225,16 @@ class HdClips(unittest.TestCase):
             clips.hd_modes({"hd_clips": {"dash": {"from": "run"}}})
 
 
+class Calm(unittest.TestCase):
+    def test_idle_calms_death_settles_dead_holds(self):
+        m = {"aliases": {"fidget": "neutral"}}
+        self.assertEqual(clips.calm(m, "neutral"), (0.3, 0.3))
+        self.assertEqual(clips.calm(m, "attack1"), (1.0, 1.0))
+        self.assertEqual(clips.calm(m, "dead")[1], 0.0)
+        self.assertEqual([clips.calm_at(clips.calm(m, "death")[1], u) for u in (0, 1)], [1.0, 0.0])
+        self.assertEqual(clips.calm({"calm": {"neutral": [0.5, 0.1]}}, "neutral"), (0.5, 0.1))
+
+
 class NativeTiming(unittest.TestCase):
     MON = {"donor": "d", "modes": {
         "A1": {"clip": "attack1", "frames": 10, "speed": 256, "events": {"4": 1}, "from": "attack1", "from_event": 0.6},

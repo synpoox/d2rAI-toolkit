@@ -684,10 +684,18 @@ is reported as such (advice), never as a review.
   `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at every 1/25 s of
   its HD length). `--unit` is the logical path (`hd/character/enemy/<unit>.json`). Run it after every animation change,
   before any game run.
-- Every material a mesh group draws, and every texture of it, must also be in the model file's root `Materials` /
-  `Textures` lists, as in every vanilla model. The texture-set split once put its copies only in the mesh's binding:
-  the viewer drew Lucion's head (set 1), the game did not. `author hd` adds them and `author check` fails on a group
-  that is not listed. The in-game check must look at the head and every texture set.
+- A mesh's `ExtendedData.MaterialSets` are alternative looks over the same triangles (diablo's body and body_burned);
+  the game draws one set, set 0 by default. A donor's sets left on a mesh split into texture-set part groups hid every
+  group past the first: Lucion's head (set 1) was missing in game while the viewer drew it. `author hd` clears the sets
+  on a split mesh (vanilla batdemon1's body and wings groups have none) and lists every material and texture in the
+  file's root lists; `author check` fails on a part group a material set hides. The in-game check must look at the
+  head and every texture set.
+- Automatic weights bleed a limb onto a secondary chain hanging beside it: Lucion's side tails rode his knees.
+  `author hd` keeps them apart (`isolate_secondary`): a vertex mostly on a tail or wing drops its leg and arm weights,
+  a vertex mostly on a limb drops its tail and wing weights. A secondary chain whose root hangs on a skipped bone
+  follows the body's axial chain (the pelvis), never a leg.
+- Idle and death calm the wings and tails (`clips.CALM`, `"calm"` per clip in monster.json: [donor motion, springs]):
+  an idle keeps the donor's wing posture at 0.3 of its beat, death ramps the springs to still, dead holds still.
 - A donor's model skeleton holds only the bones its own mesh uses (Diablo's torso has no spirit wings). `author hd`
   copies every bone the master skins to into each LOD's skeleton; before that, Lucion's wing and side-tail weights fell
   back to the root and the wings rode the body rigidly however their bones were keyed. Measure the mesh, not the bones.
