@@ -5,8 +5,8 @@
   python -m assetkit.monster3d review clips   --work W --unit <asset json> --monster <monster.json> --root R [--root ...]
         [--clips walk,A1,...] [--facings 0,16,40] [--scale 2] [--size 320] [--round N]
   python -m assetkit.monster3d review stages  --work W <stage dir> [<stage dir> ...] [--round N]
-  python -m assetkit.monster3d review stretch --work W <stage overlay> --clip walk [--time T] [--folder F] [--part-bone B]
-        [--facings 0,16,40] [--round N]
+  python -m assetkit.monster3d review stretch --work W <stage overlay> --clip walk [--time T]
+        [--reference-clip CLIP] [--folder F] [--part-bone B] [--facings 0,16,40] [--round N]
 
 Every command writes into <work>/review/<n>/: a new round n unless --round names one, so each round stays as provenance.
 
@@ -19,8 +19,9 @@ clips: per clip (monster.json modes, by clip name or mode code; default all; eac
   the canvas edge are printed.
 stages: the stage-gate contact sheet: a row per stage folder (label = folder name, the loss note from its note.txt),
   a column per view (each PNG's stem, in first-seen order): stages.png.
-stretch: the clip frame with the most stretch (s5_stretch's worst sample, or --time), each vertex coloured by its
-  longest edge's posed / bind ratio, per triangle (blue 1.0, yellow 1.5, red 2.0 and up), seen from the facings: stretch_<clip>.png.
+stretch: the clip frame with the most stretch (s5_stretch's worst sample, or --time), each triangle coloured by its
+  largest posed / reference edge length ratio (blue 1.0, yellow 1.5, red 2.0 and up, gray with no usable edges):
+  stretch_<clip>.png.
 
 Renders go through `python -m assetkit.view render --rig game`; nothing here judges the result.
 """
@@ -334,31 +335,28 @@ def heat(r):
     return np.where(x < 0.5, lo + (mid - lo) * (x * 2), mid + (hi - mid) * (x * 2 - 1)).astype(np.uint8)
 
 
-def tri_stretch(bind, posed, tris):
-    """Per triangle: its longest edge's posed / bind length ratio."""
-    T = np.asarray(tris)
-    r = []
-    for i, j in ((0, 1), (1, 2), (2, 0)):
-        lb = np.linalg.norm(bind[T[:, i]] - bind[T[:, j]], axis=1)
-        lp = np.linalg.norm(posed[T[:, i]] - posed[T[:, j]], axis=1)
-        r.append(np.where(lb > 1e-5, lp / np.maximum(lb, 1e-5), 1.0))
-    return np.max(r, 0)
+def tri_stretch(bind, posed, tris, body=None):
+    """Per triangle: the largest usable posed / reference edge length ratio, or -inf."""
+    from assetkit.monster3d import s5_stretch
+    pairs = np.asarray(tris)[:, [[0, 1], [1, 2], [2, 0]]]
+    lb, lp, usable = s5_stretch.edge_lengths(bind, posed, pairs, body)
+    return np.divide(lp, lb, out=np.full_like(lb, -np.inf), where=usable).max(axis=1)
 
 
 def heat_view(meshes, dir64, size=420):
-    """meshes: [(bind verts, posed verts, tris)]. Orthographic game-camera view of the unit at facing dir64,
-    triangles far to near, each coloured by its own longest edge's stretch."""
+    """Orthographic game-camera view with (reference verts, posed verts, tris[, body mask]) per mesh."""
     from assetkit.view import camera
     R = camera.rot_y(camera.facing_yaw(dir64))
     r, u, w = camera.basis(camera.GAME_AZ, camera.EL_MAPS)
     tri_xy, tri_z, tri_c = [], [], []
-    for B, P, T in meshes:
+    for B, P, T, *body in meshes:
         Q = np.asarray(P) @ R.T
         xy = np.stack([Q @ r, -(Q @ u)], 1)
         T = np.asarray(T)
         tri_xy.append(xy[T])
         tri_z.append((Q @ w)[T].mean(1))
-        tri_c.append(heat(tri_stretch(np.asarray(B), np.asarray(P), T)))
+        ratios = tri_stretch(np.asarray(B), np.asarray(P), T, *body)
+        tri_c.append(np.where(np.isfinite(ratios)[:, None], heat(ratios), (128, 128, 128)))
     xy, z, c = np.concatenate(tri_xy), np.concatenate(tri_z), np.concatenate(tri_c)
     lo, hi = xy.reshape(-1, 2).min(0), xy.reshape(-1, 2).max(0)
     k = (size - 20) / max(float((hi - lo).max()), 1e-6)
@@ -371,23 +369,32 @@ def heat_view(meshes, dir64, size=420):
 
 
 def stretch(a):
-    from assetkit.monster3d import s5_stretch
+    from assetkit.monster3d import common, s5_stretch
     from assetkit.view import gr2
     out = round_dir(a.work, a.round)
     meshes, sk, clip_set = s5_stretch.load(a.overlay, a.folder)
     if a.clip not in clip_set:
         raise SystemExit("no clip %s; clips: %s" % (a.clip, ", ".join(sorted(clip_set))))
+    part_bone = a.part_bone if a.part_bone is not None else common.MONSTER.get("part_bone") or ""
     t = a.time
     if t is None:
-        t = s5_stretch.check_loaded(meshes, sk, clip_set, [a.clip], 0.05, a.part_bone or "")[a.clip]["worst"]["t"]
+        report = s5_stretch.check_loaded(meshes, sk, clip_set, [a.clip], 0.05, part_bone,
+                                         reference_clip=a.reference_clip)
+        t = report[a.clip]["worst"]["t"]
+    ref_pose = s5_stretch.reference_pose(sk, clip_set, a.reference_clip)
     pose = gr2.pose_at(sk, clip_set[a.clip], float(t))
-    parts, worst = [], 1.0
+    parts, worst = [], -np.inf
     for m in meshes:
         if m.joints is None:
             continue
         P, _n, _t = gr2.skin(m, sk, pose)
-        worst = max(worst, float(tri_stretch(m.pos, P, m.tris).max()))
-        parts.append((m.pos, P, m.tris))
+        reference, _n, _t = gr2.skin(m, sk, ref_pose)
+        body = s5_stretch.body_vertices(m, part_bone)
+        ratios = tri_stretch(reference, P, m.tris, body)
+        worst = max(worst, float(ratios.max(initial=-np.inf)))
+        parts.append((reference, P, m.tris, body))
+    if not np.isfinite(worst):
+        raise SystemExit(s5_stretch.NO_USABLE_EDGES)
     dirs = [int(x) for x in a.facings.split(",")]
     views = [heat_view(parts, d) for d in dirs]
     o = grid([views], ["%s\nt %.3f\nmax %.2f" % (a.clip, t, worst)], ["facing %d" % d for d in dirs], left=110)
@@ -430,8 +437,9 @@ def build_parser():
     sr.add_argument("overlay")
     sr.add_argument("--clip", required=True)
     sr.add_argument("--time", type=float, default=None)
+    sr.add_argument("--reference-clip", help="use this clip's frame 0 as the reference (default: skinned rest pose)")
     sr.add_argument("--folder", default=None)
-    sr.add_argument("--part-bone", default=None)
+    sr.add_argument("--part-bone", help="exclude this rigid bone (default: monster config's part_bone)")
     return ap
 
 

@@ -537,13 +537,17 @@ Render every step where quality can degrade, identically, and write what each on
 - Seat the weapon's grip inside the closed fist at bind pose, and prove it with close-ups from the game facings.
 - A slab that looks one-sided or black is usually a weight fault, not a backface: on Leoric they were cloth weighted to
   the arms. Check the weights before flipping normals.
-- Measure stretch per clip, not by eye: for every edge, its posed length over its rest length, and the absolute excess
-  (posed minus 1.5 times rest). `s5_stretch` reports per clip the summed excess, the max ratio and the share of edges
-  over 1.5x and 2x; count the edges with an excess over 0.1 yourself from `s5_stretch.edge_stretch`. See where it
-  is with `python -m assetkit.monster3d review stretch --work <run> <stage overlay> --clip <clip>`: the clip's worst
-  frame, each face coloured by its longest edge's ratio (blue 1, yellow 1.5, red 2 and up), from 3 facings. Group the stretched edges by their two
-  dominant bones to find which joint does it. An edge whose two ends are both mainly on one bone, yet stretches, has
-  mixed weights.
+- Measure stretch per clip against a posed reference. Both tools skin the skeleton's rest pose by default. For a donor
+  whose animations start far from that pose, use `--reference-clip neutral` to compare to the first idle frame. That
+  comparison can miss distortion already present in the idle. Treat the numbers as advisory and inspect the frames.
+  For each edge, the ratio divides posed length by reference length. Excess measures length beyond 1.5 times the
+  reference. `s5_stretch` reports each clip's summed excess, max ratio and share of edges over 1.5x and 2x. Use
+  `s5_stretch.edge_stretch` to count edges with excess over 0.1. To locate them, run
+  `python -m assetkit.monster3d review stretch --work <run> <stage overlay> --clip <clip>`. The tool shows the worst
+  frame from three facings and colours each face by its highest edge ratio (blue 1, yellow 1.5, red 2 and up). The
+  tools exclude collapsed reference edges and edges touching the rigid part. Faces with no usable edges appear gray.
+  Group the stretched edges by their two dominant bones to find the joint. If an edge stretches and both ends mainly follow the
+  same bone, the edge has mixed weights.
 - Smooth the weights with `fidelity weights --smooth`. It runs after the guards in the same `weights` call and leaves
   the wrist guard's and the envelopes' vertices alone; add the head, feet and the weapon's hand with `--rigid`. On
   Leoric, 30 passes took the walk's worst stretch from 82x to 11x.
