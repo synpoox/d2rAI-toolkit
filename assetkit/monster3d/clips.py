@@ -411,6 +411,14 @@ def hd_modes(monster):
     return out
 
 
+def reserved_slots(monster):
+    """Donor clip slots the monster plays: its mode clips, its skills' clips and its alias keys. Every other donor slot
+    is spare (author hd hosts clips the donor has no slot for there), including one named like an alias's source action
+    for a mode the monster does not have (an exported `walk` with no WL mode still feeds `run`, but not from its slot)."""
+    return ({m["clip"] for m in hd_modes(monster).values()} | set(monster.get("aliases", {}))
+            | {c for skill in monster.get("skills", {}).values() for c in skill["clips"]})
+
+
 def native_plan(monster):
     """{clip: {"from", "span", "anchor", "donor"}} for every clip a mode plays from a native clip ("from"; "donor"
     names another monster whose clip it is, retargeted by chains, default the monster's donor): the native

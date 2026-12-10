@@ -147,8 +147,7 @@ def compare(inventory, state_doc, native, brief, chains):
         "skill_clips_without_actions": sorted(skill_clips - actions - aliases.keys()),
         "skill_clips_without_slot": sorted(skill_clips - needed - native.keys()) if native is not None else None,
         "clips_without_named_slot": sorted(needed - native.keys()) if native is not None else None,
-        "reusable_clip_slots": sorted(native.keys() - actions - aliases.keys())
-                              if native is not None else None,
+        "reusable_clip_slots": sorted(native.keys() - clips.reserved_slots(brief)) if native is not None else None,
     }
     fit = inventory["brief"]
     fit["clip_slot_shortfall"] = (max(0, len(fit["clips_without_named_slot"]) - len(fit["reusable_clip_slots"]))

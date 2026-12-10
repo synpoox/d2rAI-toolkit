@@ -18,8 +18,8 @@ The monster config adds to MONSTER_DEFAULTS:
   "modes":  {"NU": {"clip": "neutral", "frames": 8, "speed": 168, "events": {"7": 1}}, ...}: per classic mode the
             master's action (= the donor clip slot it fills), the classic frame count and COF speed (fps = 25 x speed /
             256; the HD clip lasts frames / fps) and COF frame events (1 attack, 2 missile, 3 sound, 4 skill).
-  "aliases": {"walk2": "walk", ...}: donor clip slots filled with another clip; a slot named nowhere is filled with
-            the master's "neutral" action held still.
+  "aliases": {"walk2": "walk", ...}: donor clip slots filled with another clip; a slot named nowhere hosts a mode clip
+            the donor has no slot for, else the master's "neutral" action held still.
   "legacy": {"comp": "tr", "style": "lit", "wclass": "hth", "dirs": 8, "canvas": [w, h], "anchor": [x, y],
             "palette": "act1", "alpha": 0.5, "light": {...}}: classic output settings (author_bl.py render).
 
@@ -564,7 +564,7 @@ def cmd_hd(a):
     g = dm.Gr2File.read(anim.read_bytes())
     tree = dm.parse_tree(g)
     cw = ClipWriter(tree)
-    from assetkit.monster3d.clips import hd_modes
+    from assetkit.monster3d.clips import hd_modes, reserved_slots
     length = {mm["clip"]: mode_length(mm) for mm in hd_modes(m).values()}
     aliases = m.get("aliases", {})
     clips = {p.stem[5:]: p for p in exp.glob("clip_*.npz")}
@@ -574,7 +574,7 @@ def cmd_hd(a):
     fix = {n: F for n in names if n in donor and (F := clip_scale_fix(donor[n], worlds[n])) is not None}
     # a mode clip the donor's file has no slot for (skeleton1 has no "cast"): carried in a spare slot, its state bound to it
     slots = [an["Name"] for an in tree["Animations"]]
-    spare = [s for s in slots if s not in clips and s not in aliases and s not in length]
+    spare = [s for s in slots if s not in reserved_slots(m)]
     spare.sort(key=lambda s: not s.startswith("skill"))
     host = {}
     for clip in sorted({mm["clip"] for mm in hd_modes(m).values()} - set(slots)):
@@ -583,7 +583,7 @@ def cmd_hd(a):
         host[spare.pop(0)] = clip
     for an in tree["Animations"]:
         slot = an["Name"]
-        src = slot if slot in clips else host.get(slot) or aliases.get(slot)
+        src = host.get(slot) or (slot if slot in clips else aliases.get(slot))
         held = src not in clips
         c = np.load(clips["neutral" if held else src])
         L = length.get(slot) or length.get(src) or float(an["Duration"])
