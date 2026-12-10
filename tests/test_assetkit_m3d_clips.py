@@ -138,6 +138,35 @@ class ClipWriterRoundTrip(unittest.TestCase):
         self.assertLess(stress, clear)
         self.assertLess(clear, src.index('save_as_mainfile(filepath=str(work / "fit.blend"))'))
 
+    def test_set_track_resets_donor_scale(self):
+        td, real = dm.TypeDef(), dm.TypeDef()
+
+        def var(kind, extra):
+            return dm.Variant(td, dm.Obj(td, {"CurveDataHeader_" + kind: dm.Obj(td, {"Format": 0, "Degree": 0}),
+                                              "Padding": 0, **extra}))
+        ident = var("DaIdentity", {"Dimension": 9})
+        const = var("DaConstant32f", {"Controls": [dm.Obj(real, {"Real32": float(x)}) for x in np.eye(3).ravel()]})
+        tree = curve_templates()
+        held = tree["Animations"][0]["TrackGroups"][0]["TransformTracks"]
+        held[0]["ScaleShearCurve"], held[1]["ScaleShearCurve"] = {"CurveData": ident}, {"CurveData": const}
+        donor_scale = np.diag([0.01, 0.01, 0.01]).ravel()        # a donor key that shrinks the bone
+        for w in (sd.ClipWriter(tree), sd.ClipWriter(curve_templates())):     # with and without a DaIdentity template
+            tr = {"OrientationCurve": {}, "PositionCurve": {},
+                  "ScaleShearCurve": {"CurveData": w.curve_k([0.0, 1.0], np.tile(donor_scale, 2))}}
+            w.set_track(tr, [[0, 0, 0, 1]], [[0, 0, 0]], [0.0])
+            c = curves.decode(tr["ScaleShearCurve"]["CurveData"], 9)
+            np.testing.assert_allclose(np.eye(3).ravel() if c.controls is None else c.controls[0], np.eye(3).ravel())
+        self.assertEqual(c.kind, "DaK32fC32f")
+        w = sd.ClipWriter(tree)
+        tr = {"OrientationCurve": {}, "PositionCurve": {},
+              "ScaleShearCurve": {"CurveData": w.curve_k([0.0, 1.0], np.tile(donor_scale, 2))}}
+        w.set_track(tr, [[0, 0, 0, 1]], [[0, 0, 0]], [0.0])
+        self.assertEqual(curves.decode(tr["ScaleShearCurve"]["CurveData"], 9).kind, "DaIdentity")
+        self.assertIsNot(tr["ScaleShearCurve"]["CurveData"], ident)           # a copy, not the donor's object
+        w.scale_track(tr, np.diag([2.0, 2.0, 2.0]))                         # an intentional fix still applies
+        c = curves.decode(tr["ScaleShearCurve"]["CurveData"], 9)
+        np.testing.assert_allclose(c.controls[0], np.diag([2.0, 2.0, 2.0]).ravel())
+
     def test_sample_times(self):
         t = sd.sample_times(0.76)
         self.assertEqual(t[0], 0.0)
