@@ -681,6 +681,7 @@ def cmd_legacy(a):
     m = common.need_monster()
     L = m.get("legacy", {})
     rdir, data = Path(a[0]), Path(a[1])
+    only = set(a[3].split(",")) if a[2:3] == ["--only"] else set()
     info = json.loads((rdir / "render.json").read_text())
     token, comp, style, wc = m["token"], L.get("comp", "tr"), L.get("style", "lit"), L.get("wclass", "hth")
     pal = palette(L.get("palette", "act1"))
@@ -690,6 +691,8 @@ def cmd_legacy(a):
     (mdir / "cof").mkdir(parents=True, exist_ok=True)
     report = {}
     for mode, mm in m["modes"].items():
+        if only and mode not in only:
+            continue
         if mode not in info["modes"]:
             raise SystemExit("mode %s was not rendered" % mode)
         nf, dirs = int(mm["frames"]), int(L.get("dirs", 8))
@@ -887,7 +890,7 @@ def cmd_manifest(a):
 
 def main():
     a = sys.argv[1:]
-    if a[:1] in (["run"], ["approve"]):
+    if a[:1] in (["run"], ["approve"], ["preview-export"]):
         from assetkit.monster3d import run
         return run.main(a)
     cmds = {"rig": cmd_rig, "hd": cmd_hd, "index": cmd_index, "legacy": cmd_legacy, "check": cmd_check, "sheet": cmd_sheet,

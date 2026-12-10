@@ -3,7 +3,7 @@
   python -m assetkit.monster3d review look    --work W --unit <asset json> --native <asset json> --root R [--root ...]
         [--facings 0,16,40] [--clip neutral] [--time 0] [--size 160] [--round N]
   python -m assetkit.monster3d review clips   --work W --unit <asset json> --monster <monster.json> --root R [--root ...]
-        [--clips walk,A1,...] [--facings 0,16,40] [--scale 2] [--size 320] [--round N]
+        [--clips walk,A1,...] [--hide part:<name>] [--incremental] [--facings 0,16,40] [--scale 2] [--size 320] [--round N]
   python -m assetkit.monster3d review stages  --work W <stage dir> [<stage dir> ...] [--round N]
   python -m assetkit.monster3d review stretch --work W <stage overlay> --clip walk [--time T]
         [--reference-clip CLIP] [--folder F] [--part-bone B] [--facings 0,16,40] [--round N]
@@ -26,6 +26,7 @@ stretch: the clip frame with the most stretch (s5_stretch's worst sample, or --t
 Renders go through `python -m assetkit.view render --rig game`; nothing here judges the result.
 """
 import argparse
+from collections import Counter
 import json
 import math
 
@@ -195,22 +196,26 @@ def clip_plan(monster, wanted=None):
     return plan
 
 
-def resolve_clips(unit, roots, plan):
+def resolve_clips(unit, roots, plan, *, fs=None, animation=None, state=None):
     """Each mode's clip as the exported unit plays it: its state machine's binding (<unit folder>/*_state_machine.json
     under a root) when there is one, else monster.json's name. Returns (plan with resolved names, notes): a note for
     every mode the state machine does not bind, or whose clip is not in combined.animations (the viewer would show the
     rest pose)."""
     from assetkit.view.player import StateMachine
-    folder = Path(unit).with_suffix("")
-    sm, anims = None, None
-    for r in roots:
-        d = Path(r.split("=", 1)[-1]) / folder
-        if sm is None and d.is_dir():
-            f = next(iter(sorted(d.glob("*_state_machine.json"))), None)
-            sm = StateMachine.from_json(f.read_text(encoding="utf-8")) if f else None
-        if anims is None and (d / "animation" / "combined.animations").is_file():
-            from assetkit.view import gr2
-            anims = set(gr2.load_clips((d / "animation" / "combined.animations").read_bytes()))
+    from assetkit.view import gr2, vfs
+    fs = fs if fs is not None else vfs.Layered(vfs.parse_roots(roots))
+    folder = Path(vfs.normalise(unit)).with_suffix("")
+    stem = folder.as_posix()
+    sm_hit = fs.resolve("%s/%s_state_machine.json" % (stem, folder.name))
+    if sm_hit is None:
+        sm_hit = next((h for h in fs.walk(stem, "_state_machine.json") if Path(h.logical).parent == folder), None)
+    sm_bytes = sm_hit.path.read_bytes() if sm_hit is not None else None
+    sm = StateMachine.from_json(sm_bytes.decode("utf-8")) if sm_bytes is not None else None
+    if state is not None:
+        import hashlib
+        state.append(hashlib.sha256(sm_bytes).hexdigest() if sm_bytes is not None else None)
+    anim = fs.resolve(stem + "/animation/combined.animations")
+    anims = (animation(anim.path) if animation is not None else gr2.load_clips(anim.path.read_bytes())) if anim else None
     hosted = {}
     for r in roots:
         f = Path(r.split("=", 1)[-1]).parent / "author.json"
@@ -256,27 +261,56 @@ def frame_time(i, speed):
 def clips(a, render=run_all):
     out = round_dir(a.work, a.round)
     dirs = [int(x) for x in a.facings.split(",")]
-    plan, notes = resolve_clips(a.unit, a.root, clip_plan(a.monster, a.clips.split(",") if a.clips else None))
+    from assetkit.view import vfs
+    fs = vfs.Layered(vfs.parse_roots(a.root))
+    cache = None
+    if getattr(a, "incremental", False):
+        if any(not isinstance(root, Path) for _, root in fs.roots):
+            print("review clips: rendering without frame reuse for CASC roots")
+        else:
+            from assetkit.monster3d import review_cache
+            cache = review_cache.Frames(Path(a.work) / "review-cache", fs)
+    state = []
+    plan, notes = resolve_clips(a.unit, a.root, clip_plan(a.monster, a.clips.split(",") if a.clips else None),
+                                fs=fs, animation=cache.animation if cache else None, state=state)
     for m in notes:
         print("review clips: " + m)
     size = "%dx%d" % (int(a.size * a.scale), int(a.size * a.scale))
-    cmds = []
-    for _code, clip, times in plan:
-        tmp = out / ("r_" + clip)
-        cmds += [render_cmd(a.unit, a.root, tmp, "f%02d" % i, dirs, clip, t, a.scale, size)
+    hide = [arg for selector in getattr(a, "hide", []) for arg in ("--hide", selector)]
+    counts = Counter(clip.lower() for _, clip, _ in plan)
+    previews = [(clip if counts[clip.lower()] == 1 else "%s_%s" % (clip, code), clip, times)
+                for code, clip, times in plan]
+    cmds, misses = [], []
+    for label, clip, times in previews:
+        tmp = out / ("r_" + label)
+        batch = [render_cmd(a.unit, a.root, tmp, "f%02d" % i, dirs, clip, t, a.scale, size) + hide
                  for i, t in enumerate(times[:-1])]
+        if cache and batch:
+            # The full render arguments encode facing, framing, light rig and part filters. Output paths vary by round.
+            signature = batch[0][3:]
+            signature[signature.index("--out") + 1] = ""
+            token = review_cache.key([cache.tool, signature, times, state])
+            names = {"f%02d_d%02d.png" % (i, d) for i in range(len(batch)) for d in dirs}
+            if cache.restore(token, clip, tmp, names):
+                print("review clips: reused frames for " + label)
+                continue
+            misses.append((token, clip, tmp, names, len(batch)))
+            batch = [cmd + ["--track-inputs"] for cmd in batch]
+        cmds += batch
     render(cmds)
+    for miss in misses:
+        cache.save(*miss)
     written = []
-    for _code, clip, times in plan:
+    for label, clip, times in previews:
         n = len(times) - 1
-        tmp = out / ("r_" + clip)
+        tmp = out / ("r_" + label)
         ims = [[load(tmp / ("f%02d_d%02d.png" % (i, d))) for i in range(n)] for d in dirs]
         cut_off = ["f%d facing %d" % (i, d) for d, r in zip(dirs, ims) for i, im in enumerate(r) if touches_edge(im)]
         if cut_off:
             print("review clips: %s touches the canvas edge (%s): raise --size" % (clip, ", ".join(cut_off[:6])))
         box = union_box([im for r in ims for im in r]) or (0, 0) + ims[0][0].size
         cut = [[on_ground(im.crop(box)) for im in r] for r in ims]
-        g = out / ("%s_grid.png" % clip)
+        g = out / ("%s_grid.png" % label)
         grid(cut, ["facing %d" % d for d in dirs], ["f%d" % i for i in range(n)], left=80).save(g)
         w, h = cut[0][0].size
         frames = []
@@ -285,7 +319,7 @@ def clips(a, render=run_all):
             for k in range(len(dirs)):
                 f.paste(cut[k][i], (w * k, 0))
             frames.append(f)
-        gif = out / ("%s.gif" % clip)
+        gif = out / ("%s.gif" % label)
         frames[0].save(gif, save_all=True, append_images=frames[1:], duration=gif_durations(times), loop=0)
         print("clip", clip, n, "frames", g.name, gif.name)
         written += [g, gif]
@@ -426,6 +460,8 @@ def build_parser():
     cl.add_argument("--monster", required=True)
     cl.add_argument("--root", action="append", default=[])
     cl.add_argument("--clips", default=None)
+    cl.add_argument("--hide", action="append", default=[], help="hide part:<name>, mesh:<name>, material:<text> or layer:<name>")
+    cl.add_argument("--incremental", action="store_true", help="reuse matching preview frames from previous rounds")
     cl.add_argument("--scale", type=float, default=2.0)
     cl.add_argument("--size", type=int, default=320, help="canvas side at scale 1, px (a frame that touches it is named)")
     st = sub.add_parser("stages", help="the stage-gate contact sheet")

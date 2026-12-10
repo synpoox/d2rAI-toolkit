@@ -118,7 +118,7 @@ def batch_cmd(path, log=print):
         a = build_parser().parse_args(argv)
         if a.cmd != "render":
             raise SystemExit("batch takes render commands, not %s" % a.cmd)
-        key = (a.asset, tuple(a.root), a.lod, a.msaa, a.aniso, a.rig, a.glow_gain)
+        key = (a.asset, tuple(a.root), a.lod, a.msaa, a.aniso, a.rig, a.glow_gain, a.track_inputs)
         if key not in sessions:
             sessions[key] = Session(a, log)
         sessions[key].a = a
@@ -132,6 +132,7 @@ def build_parser():
     add_common(r)
     r.add_argument("--passes", default=None, help="comma list of passes (overrides --pass); >1 adds a contact sheet")
     r.add_argument("--stream", action="store_true")
+    r.add_argument("--track-inputs", action="store_true", help=argparse.SUPPRESS)
     b = sub.add_parser("batch", help="run many render command lines, loading each unit once")
     b.add_argument("file", help="JSON list of argument lists, each starting with `render`")
     s = sub.add_parser("sheet", help="contact sheet modes x facings")
@@ -216,7 +217,8 @@ class Session:
             self.rig.save(a.save_rig)
         self.R._tex.clear()
         self.R._skinned.clear()
-        self.fs = vfs.Layered(vfs.parse_roots(a.root)) if not a.asset.startswith("card:") else None
+        self.fs = (None if a.asset.startswith("card:") else
+                   vfs.Layered(vfs.parse_roots(a.root), track_inputs=getattr(a, "track_inputs", False)))
         self.unit = None if self.fs is None else scene.load_unit(self.fs, a.asset, a.lod)
 
     def inputs(self) -> list:
@@ -273,6 +275,8 @@ class Session:
                "rig": self.rig.as_dict(), "clip": clip_name(a), "images": []}
         if self.fs is not None:
             rep["files"] = self.fs.provenance()
+            if self.fs.inputs is not None:
+                rep["input_hashes"] = self.fs.inputs
             rep["unit_notes"] = self.unit.notes
             rep["clips"] = {n: {"duration": c.duration, "decodable": c.decodable()} for n, c in self.unit.clips.items()}
         rep.update(extra or {})
@@ -309,8 +313,9 @@ def _finish(a, report, out):
                 report["sheet_stored"] = moved[report["sheet"]]
             report["stored"] = list(moved.values())
             report["art_manifest"] = str(out / "art-manifest.json")
-    report["metrics"] = str(out / "metrics.json")
-    (out / "metrics.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    path = out / ("%s.metrics.json" % a.name if getattr(a, "track_inputs", False) else "metrics.json")
+    report["metrics"] = str(path)
+    path.write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
 
 

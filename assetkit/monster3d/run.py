@@ -2,6 +2,7 @@
 
   python -m assetkit.monster3d author run <work dir> [--from PHASE] [--only PHASE]
   python -m assetkit.monster3d author approve <work dir>      the owner's concept sign-off
+  python -m assetkit.monster3d author preview-export <work dir> hd|legacy [--modes A1,WL]
 
 <work dir>/state.json records per phase the sha256 of its inputs and outputs, the gate result and the round count; a phase
 whose inputs and outputs still match (and whose gate still passes) is skipped. A failing gate stops the run with one report
@@ -411,6 +412,25 @@ def approve(work: Path) -> None:
 
 
 def main(a: list) -> None:
+    if a[:1] == ["preview-export"]:
+        import argparse
+        from assetkit.monster3d.phases import preview_export
+
+        p = argparse.ArgumentParser(prog="python -m assetkit.monster3d author preview-export")
+        p.add_argument("work", type=Path)
+        p.add_argument("target", choices=("hd", "legacy"))
+        p.add_argument("--modes", help="only these legacy mode codes, comma separated")
+        args = p.parse_args(a[1:])
+        if args.modes is not None and args.target != "legacy":
+            p.error("--modes requires the legacy target")
+        modes = [m.strip().upper() for m in args.modes.split(",")] if args.modes is not None else []
+        try:
+            out = preview_export(Work(args.work.resolve()), args.target, modes)
+        except (OSError, ValueError, RuntimeError, KeyError) as e:
+            raise SystemExit("preview export: %s" % e) from e
+        print("preview export", out)
+        return
+
     if not a or a[0] not in ("run", "approve") or len(a) < 2:
         raise SystemExit(__doc__)
     if a[0] == "approve":
