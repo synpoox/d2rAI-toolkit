@@ -477,3 +477,13 @@ class BlenderTools(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlenderPaths(unittest.TestCase):
+    def test_path_options_made_absolute(self):
+        got = F.abs_paths(["--high", "hi", "--out", "pbr/", "--save=o.blend", "--size", "2048"])
+        self.assertEqual(got[:2], ["--high", "hi"])
+        self.assertEqual(got[3], str(Path("pbr/").resolve()))
+        self.assertEqual(got[4], "--save=%s" % Path("o.blend").resolve())
+        self.assertEqual(got[5:], ["--size", "2048"])
+

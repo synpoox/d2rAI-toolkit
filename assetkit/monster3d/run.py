@@ -336,7 +336,7 @@ def check_phases() -> None:
 
 
 def run(work: Path, start: str | None = None, only: str | None = None) -> int:
-    work = Path(work)
+    work = Path(work).resolve()   # every phase hands paths under it to Blender, which does not run in the caller's folder
     cfgf = work / "author.json"
     w = Work(work, json.loads(cfgf.read_text(encoding="utf-8")) if cfgf.is_file() else {})
     check_phases()

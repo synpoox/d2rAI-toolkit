@@ -1,5 +1,6 @@
 """The monster-author runner (assetkit.monster3d.run): skip, re-run, approval, gate stop, retry cap, spec from tables."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +53,18 @@ class Runner(unittest.TestCase):
         (self.w / "in.txt").write_text("b")
         run.run(self.w)
         self.assertEqual(CALLS, ["one", "two", "one", "two"])  # changed input: re-run
+
+    def test_phases_get_an_absolute_work_dir(self):
+        seen = []
+        run.PHASES.append(run.Phase("abs", lambda w: [], lambda w: seen.append(w.dir) or [], lambda w: None, None))
+        run.approve(self.w)
+        cwd = os.getcwd()
+        os.chdir(self.w)
+        try:
+            run.run(Path("."))
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(seen and seen[0].is_absolute())
 
     def test_changed_concept_invalidates_approval(self):
         run.approve(self.w)
