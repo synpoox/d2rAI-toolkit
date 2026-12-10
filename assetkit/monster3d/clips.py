@@ -546,6 +546,13 @@ def chain_rest_pull(monster, clip):
     return float(by_clip(monster.get("native", {}).get("chain_pose", {}), monster.get("aliases"), clip, 1.0))
 
 
+def ground_lift(lows, width=7):
+    """How far to lift the body in each frame whose lowest point is `lows` (z, the floor at 0): never under the floor, the
+    larger of that and its moving average over `width` frames so the lift eases in and out (native.ground)."""
+    raw, h, n = [max(0.0, -float(z)) for z in lows], width // 2, len(lows)
+    return [max(raw[i], sum(raw[min(max(j, 0), n - 1)] for j in range(i - h, i + h + 1)) / width) for i in range(n)]
+
+
 def calm_at(f, u):
     """A calm factor (number or (start, end)) at clip fraction u."""
     return float(f) if not isinstance(f, (list, tuple)) else float(f[0]) + (float(f[1]) - float(f[0])) * u

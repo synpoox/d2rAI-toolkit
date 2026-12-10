@@ -8,7 +8,7 @@
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- grip --hand R_Wrist --weapon-material sword [--object NAME]
         [--min-sectors 7] [--max-gap G] [--reach R] [--grip-half H] [--seat [--save out.blend]] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- grip --two-hand --hand R_Wrist --off-hand L_Wrist --weapon-material sword
-        --spacing D --toward x,y,z --actions a,b [--pole dx,dy,dz] [--pole-angle deg] [--tol 0.02] [--save out.blend]
+        --spacing D --toward x,y,z --actions a,b [--weapon-bone B] [--pole dx,dy,dz] [--pole-angle deg] [--tol 0.02] [--save out.blend]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- gripframes --hand R_Wrist --weapon-material sword --thumb x,y,z
         [--tip x,y,z] [--max-angle 30] [--off-hand L_Wrist --off-centre x,y,z [--off-tol 0.1]] [--actions a,b] [--step 1] [--report r.json]
   blender -b <master.blend> -noaudio --python fidelity_bl.py -- colbake --out dir [--high NAME] [--object NAME] [--size 2048] [--cage 0.06] [--ray 0.12]
@@ -274,6 +274,9 @@ def cmd_weights():
             acc = np.zeros_like(Wm); np.add.at(acc, E[:, 0], Wm[E[:, 1]]); np.add.at(acc, E[:, 1], Wm[E[:, 0]])
             Wn = (1 - al) * Wm + al * acc / deg[:, None]; Wm[~keep] = Wn[~keep]
         Wm[Wm < 0.01] = 0
+        if "--max-hops" in A:   # the passes spread weight back onto far bones: the hop limit again, on what they moved
+            gnames = [g.name for g in sorted(o.vertex_groups, key=lambda g: g.index)]
+            rep["trimmed_after_smooth"] = fid.trim_hops(Wm, gnames, parent, K, words, np.flatnonzero(~keep))
         for i in np.flatnonzero(~keep):
             for g in list(vs[i].groups):
                 o.vertex_groups[g.group].remove([int(i)])
@@ -332,7 +335,8 @@ def cmd_twohand():
     """The off hand on the main hand's grip, in every frame of the chosen clips: its wrist head is put on the posed weapon
     axis, --spacing along it (positive toward --toward) from the main grip point (the main wrist head projected onto the
     axis), by a 2-bone IK on the off arm with a pole; the arm's rotations are keyed on every integer frame and every
-    frame the clip already has a key on. The report gives each clip's worst miss and the off wrist's worst distance
+    frame the clip already has a key on. The axis follows --weapon-bone (default --hand): name the weapon's own bone when
+    the clips key it apart from the hand (a staff bone under the wrist), or the axis is off by that bone's turn. The report gives each clip's worst miss and the off wrist's worst distance
     from the axis; it never fails the call. The artist picks spacing, pole and clips and checks the result with
     gripframes."""
     o = target(); rig = rig_of(o)
@@ -344,7 +348,8 @@ def cmd_twohand():
         report({"hand": hand, "off_hand": off, "pass": False, "why": why}); sys.exit(1)
     if not rig:
         fail("the mesh has no armature")
-    for b in (hand, off):
+    wb = opt("--weapon-bone", hand)
+    for b in (hand, off, wb):
         if b not in rig.data.bones:
             fail("no bone %r in the rig" % b)
     fore = rig.data.bones[off].parent; upper = fore.parent if fore else None
@@ -377,7 +382,7 @@ def cmd_twohand():
     ad.use_nla = False
     rig.data.pose_position = "POSE"
     def axis_now():
-        D = np.array(delta(hand)); a = D[:3, :3] @ ax0
+        D = np.array(delta(wb)); a = D[:3, :3] @ ax0
         return (D @ np.append(c, 1.0))[:3], a / np.linalg.norm(a)
 
     def setf(f):
@@ -433,7 +438,7 @@ def cmd_twohand():
             if d > worst[0]:
                 worst = (d, "%s:%g" % (name, f))
         per[name] = {"frames": len(solved[name]), "off_wrist_max": round(mx, 4), "off_axis_max": round(ax_mx, 4)}
-    rep = {"hand": hand, "off_hand": off, "chain": chain, "spacing": spacing, "tol": tol, "actions": per,
+    rep = {"hand": hand, "off_hand": off, "weapon_bone": wb, "chain": chain, "spacing": spacing, "tol": tol, "actions": per,
            "worst": round(worst[0], 4), "worst_at": worst[1], "pass": bool(worst[0] <= tol)}
     if not rep["pass"]:
         rep["advice"] = "the off wrist misses its grip point by %.3f at %s (out of reach, or a bad pole)" % worst

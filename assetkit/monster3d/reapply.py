@@ -106,6 +106,15 @@ def topo(parent):
     return order
 
 
+def lock_at_bind(parent_world, child_world, rel_bind):
+    """The parent's matrix (pose space, 4x4) that keeps a child held at its bind offset `rel_bind` (the child's bind matrix
+    in its parent's bind frame) at `child_world`'s orientation; the parent keeps its position. native.bind_lock: a weapon
+    modelled at rest in the fist stays at its bind and the hand turns instead, so the weapon keeps the donor's pose."""
+    out = np.array(parent_world, float)
+    out[:3, :3] = np.asarray(child_world, float)[:3, :3] @ np.linalg.inv(np.asarray(rel_bind, float)[:3, :3])
+    return out
+
+
 def hemisphere(Q):
     """Quaternions (frames, 4) flipped so consecutive ones have a positive dot product."""
     Q = np.array(Q, float)
