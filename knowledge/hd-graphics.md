@@ -253,7 +253,11 @@ asserts, and a survey of all 770 stock enemy LOD0 models). The guide
 
 More, from the same work: timing comes from classic's COF (`fps = 25 x speed / 256`, frame i at i / fps), and new clips
 are written with the animation file's own curve types (rotations DaK32fC32f, the rest D4/D3Constant32f, about 60 keys a
-second, Duration = the mode length): there is no general Granny animation writer. Compare shapes only on frames matched
+second, Duration = the mode length): there is no general Granny animation writer. Some files have only compressed curves
+and no float type to copy; the float types are then built from scratch (`s5_death.float_curve`). These are Granny's
+standard layouts: Format 1 DaK32fC32f, 3 DaConstant32f, 4 D3Constant32f, 5 D4Constant32f. Each has a `Format`/`Degree`
+UInt8 header, Int16 `Padding` and Real32 controls, and every member record field is zero. This was found by comparing
+the parsed type trees of stock enemy `.animations` files (build 95032). Compare shapes only on frames matched
 by mode and facing, pooled over at least 3 runs.
 
 ## Presets for new DS1 levels

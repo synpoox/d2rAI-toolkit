@@ -83,7 +83,7 @@ class ClipWriterRoundTrip(unittest.TestCase):
         self.assertEqual((oc.kind, pc.kind), ("D4Constant32f", "D3Constant32f"))
         np.testing.assert_allclose(curves.sample(pc, 0.1), [1, 2, 3])
 
-    def test_hemisphere_and_missing_type(self):
+    def test_hemisphere(self):
         w = sd.ClipWriter(curve_templates())
         tr = {"OrientationCurve": {}, "PositionCurve": {}}
         q0 = sd.mat_q(sd.euler(0, 10, 0))
@@ -91,12 +91,52 @@ class ClipWriterRoundTrip(unittest.TestCase):
         c = tr["OrientationCurve"]["CurveData"].obj["Controls"]
         a, b = np.array([x["Real32"] for x in c]).reshape(2, 4)
         self.assertGreater(float(a @ b), 0)          # the second key was flipped to the first one's side
-        tree = curve_templates()
-        tree["Animations"][0]["TrackGroups"][0]["TransformTracks"].pop(1)
-        tree["Animations"][0]["TrackGroups"][0]["TransformTracks"][0]["PositionCurve"]["CurveData"] = \
-            tree["Animations"][0]["TrackGroups"][0]["TransformTracks"][0]["OrientationCurve"]["CurveData"]
-        with self.assertRaises(SystemExit):
-            sd.ClipWriter(tree)
+
+    def test_donor_with_only_compressed_curves(self):
+        td = dm.TypeDef()
+        packed = dm.Variant(td, dm.Obj(td, {"CurveDataHeader_D4nK16uC15u": dm.Obj(td, {"Format": 8, "Degree": 2})}))
+        tree = {"Animations": [{"TrackGroups": [{"TransformTracks": [
+            {"Name": "a", "OrientationCurve": {"CurveData": packed}, "PositionCurve": {"CurveData": packed}}]}]}]}
+        w = sd.ClipWriter(tree)                       # the float types are built, not borrowed from another file
+        tr = {"OrientationCurve": {}, "PositionCurve": {}}
+        ts = sd.sample_times(0.5)
+        w.set_track(tr, [sd.mat_q(sd.euler(0, 90 * t, 0)) for t in ts], [[t, 0, 0] for t in ts], ts)
+        np.testing.assert_allclose(curves.sample(curves.decode(tr["PositionCurve"]["CurveData"]), 0.25), [0.25, 0, 0],
+                                   atol=1e-5)
+        w.set_track(tr, [[0, 0, 0, 1]], [[1, 2, 3]], [0.0])
+        self.assertEqual(curves.decode(tr["OrientationCurve"]["CurveData"]).kind, "D4Constant32f")
+        np.testing.assert_allclose(curves.sample(curves.decode(tr["PositionCurve"]["CurveData"]), 0.0), [1, 2, 3])
+        tr["ScaleShearCurve"] = {"CurveData": w.curve_k([0.0], np.eye(3).ravel(), 0)}
+        w.scale_track(tr, np.diag([2.0, 2.0, 2.0]))     # DaConstant32f is built too
+        c = curves.decode(tr["ScaleShearCurve"]["CurveData"], 9)
+        self.assertEqual(c.kind, "DaConstant32f")
+        np.testing.assert_allclose(c.controls[0], np.diag([2.0, 2.0, 2.0]).ravel())
+
+    def test_built_float_curve_layout(self):
+        """float_curve matches the member layout and Format of the game's own float curves (Granny's standard types)."""
+        def layout(td):
+            return [(dm.MEMBER_NAMES[m.type], m.name, m.array_size, layout(m.defn) if m.defn else None)
+                    for m in td.members]
+        head = [("UInt8", "Format", 0, None), ("UInt8", "Degree", 0, None)]
+        reals = [("Real32", "Real32", 0, None)]
+        want = {"DaK32fC32f": [("ReferenceToArray", "Knots", 0, reals), ("ReferenceToArray", "Controls", 0, reals)],
+                "DaConstant32f": [("ReferenceToArray", "Controls", 0, reals)],
+                "D3Constant32f": [("Real32", "Controls", 3, None)], "D4Constant32f": [("Real32", "Controls", 4, None)]}
+        for kind, body in want.items():
+            v = sd.float_curve(kind)
+            self.assertIs(v.td, v.obj.td)
+            self.assertEqual(layout(v.td), [("Inline", "CurveDataHeader_" + kind, 0, head),
+                                            ("Int16", "Padding", 0, None), *body])
+            self.assertEqual(v.obj["CurveDataHeader_" + kind]["Format"], sd.FLOAT_CURVES[kind])
+        self.assertEqual(sd.FLOAT_CURVES, {"DaK32fC32f": 1, "DaConstant32f": 3, "D3Constant32f": 4, "D4Constant32f": 5})
+
+    def test_rig_fit_saves_the_rest_pose(self):
+        """rig_bl.py poses the rig for stress.png; fit.blend must be saved with that pose cleared (bakes and clips start
+        from it). No Blender: the order of the steps in the script is checked."""
+        src = (TOOLS / "assetkit" / "monster3d" / "blender" / "rig_bl.py").read_text(encoding="utf-8")
+        stress, clear = src.index("stress.png", src.index("# stress pose")), src.index("matrix_basis.identity()")
+        self.assertLess(stress, clear)
+        self.assertLess(clear, src.index('save_as_mainfile(filepath=str(work / "fit.blend"))'))
 
     def test_sample_times(self):
         t = sd.sample_times(0.76)
