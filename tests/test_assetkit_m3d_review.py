@@ -1,4 +1,6 @@
 """assetkit.monster3d.review: rounds, clip timing, look/clips sheets (renderer replaced), stages sheet, stretch heat."""
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import sys
 import tempfile
@@ -176,7 +178,7 @@ class Stretch(unittest.TestCase):
     def test_stretch_uses_the_skinned_reference_in_report_and_heatmap(self):
         from dataclasses import replace
 
-        from assetkit.monster3d import s5_stretch
+        from assetkit.monster3d import common, s5_stretch
         from assetkit.view import gr2
         from assetkit.view.curves import Curve
 
@@ -223,6 +225,13 @@ class Stretch(unittest.TestCase):
                                  "unused-overlay", "--clip", name, *reference])
                     with Image.open(Path(work) / "review" / "1" / f"stretch_{name}.png") as image:
                         self.assertTrue(np.all(np.asarray(image.convert("RGB")) == colour, axis=-1).any())
+
+            with mock.patch.dict(common.MONSTER, {"part_bone": "child"}):
+                for override, expected in (([], "t 0.000 max 1.00"), (["--part-bone", ""], "t 1.000 max 3.20")):
+                    with self.subTest(override=override), redirect_stdout(StringIO()) as output:
+                        review.main(["stretch", "--work", work, "--facings", "0", "unused-overlay",
+                                     "--clip", "smear", "--reference-clip", "neutral", *override])
+                        self.assertIn(expected, output.getvalue())
 
             # Every edge of this face has zero length in the chosen reference, even though the clip opens it.
             collapsed = replace(mesh, tris=np.array([[0, 1, 1]]))

@@ -369,15 +369,16 @@ def heat_view(meshes, dir64, size=420):
 
 
 def stretch(a):
-    from assetkit.monster3d import s5_stretch
+    from assetkit.monster3d import common, s5_stretch
     from assetkit.view import gr2
     out = round_dir(a.work, a.round)
     meshes, sk, clip_set = s5_stretch.load(a.overlay, a.folder)
     if a.clip not in clip_set:
         raise SystemExit("no clip %s; clips: %s" % (a.clip, ", ".join(sorted(clip_set))))
+    part_bone = a.part_bone if a.part_bone is not None else common.MONSTER.get("part_bone") or ""
     t = a.time
     if t is None:
-        report = s5_stretch.check_loaded(meshes, sk, clip_set, [a.clip], 0.05, a.part_bone or "",
+        report = s5_stretch.check_loaded(meshes, sk, clip_set, [a.clip], 0.05, part_bone,
                                          reference_clip=a.reference_clip)
         t = report[a.clip]["worst"]["t"]
     ref_pose = s5_stretch.reference_pose(sk, clip_set, a.reference_clip)
@@ -388,7 +389,7 @@ def stretch(a):
             continue
         P, _n, _t = gr2.skin(m, sk, pose)
         reference, _n, _t = gr2.skin(m, sk, ref_pose)
-        body = s5_stretch.body_vertices(m, a.part_bone)
+        body = s5_stretch.body_vertices(m, part_bone)
         ratios = tri_stretch(reference, P, m.tris, body)
         worst = max(worst, float(ratios.max(initial=-np.inf)))
         parts.append((reference, P, m.tris, body))
@@ -438,7 +439,7 @@ def build_parser():
     sr.add_argument("--time", type=float, default=None)
     sr.add_argument("--reference-clip", help="use this clip's frame 0 as the reference (default: skinned rest pose)")
     sr.add_argument("--folder", default=None)
-    sr.add_argument("--part-bone", default=None)
+    sr.add_argument("--part-bone", help="exclude this rigid bone (default: monster config's part_bone)")
     return ap
 
 
