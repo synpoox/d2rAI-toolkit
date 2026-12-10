@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -298,7 +299,9 @@ class PythonApi(Layout):
     def test_exit_codes(self):
         lone = self.root / "x"
         lone.mkdir()
-        self.assertEqual(tp.main(["--from", str(lone)]), 1)
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("D2R_TOOLKIT")}
+        with mock.patch.dict(os.environ, clean, clear=True):  # a user-level D2R_TOOLKIT would be found
+            self.assertEqual(tp.main(["--from", str(lone)]), 1)
 
 
 if __name__ == "__main__":
