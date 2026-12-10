@@ -484,10 +484,12 @@ mode `monster.json` lists, in HD and in Legacy, that a reviewer reads without th
    sha256, the `blz-log.txt` lines that name the unit) so `author manifest` lists them. A mode the AI never chose is
    listed as missing with the reason.
 
-[`testing/monster_check.py`](../testing/monster_check.py) is an optional helper for steps 4, 5 and 8 in the living
-modes (pass `--modes` without DT and DD; it catches each mode's first frame and writes the crops and `check.json`).
-DT and DD come from the death spawn of steps 6 and 7, driven by hand. The agent still does 1 to 3, reads every crop
-and decides.
+[`testing/monster_check.py`](../testing/monster_check.py) can capture the first frame of each requested mode and write
+the crops and `check.json`. `--modes` selects what it records. If a pass is still running after 60% of its time budget
+and the tracked monster is alive, the helper starts issuing `cheat killmonster` against nearby monsters even when DT
+and DD have been omitted. It also issues a nearby kill before switching to Legacy. Use it only where those kills are
+acceptable. For controlled living-mode captures, drive the probe and screenshots directly. For death and corpse,
+use the fresh spawn in steps 6 and 7. The agent still runs steps 1 to 3 and inspects every crop.
 
 ### Trigger and prove special monster modes
 
@@ -498,17 +500,18 @@ class, the HD state binding, and the Legacy sequence rows and referenced COF/DCC
 client mode for several skills.
 
 Work on open, lit ground, away from other monsters. Spawn a fresh unit at a known offset and record its client unit ID and
-class row. Start the read-only probe before the trigger, or before spawning if the trigger is immediate. Capture during
-the action and correlate the image and the mode trace on the same run clock. Run the probe and the trigger in
-separate shells with the same slot and run environment.
+class row. Start the read-only probe before the trigger, or before spawning if the trigger is immediate. Run the trigger and the initial mode trace in separate shells with the same slot and run environment.
 
     python testing/unit_probe.py --slot <slot> --seconds 12 --radius 30
     python testing/game_ctl.py --slot <slot> console "<trigger>"
 
-Use `UnitProbe` and `Game.screenshot()` in the same capture loop when a mode can end before a separate shot command runs.
-Record the time and unit mode before and after the shot where practical. If the transition lands during capture and the
-pose is ambiguous, repeat with a fresh spawn. The optional helper above can catch a short SQ or GH mode, but it spawns
-its own unit and acts on the nearby monsters. Drive the trigger yourself when you need exact unit or skill control.
+The probe CLI timestamps are elapsed from its own start. A separate screenshot command does not share that clock.
+For short modes, use `UnitProbe` and `Game.screenshot()` together in one capture loop. On each candidate frame, record
+the elapsed time from the loop's `time.monotonic()` start, the target unit ID, row, and mode immediately before and
+after `Game.screenshot()`, and the image filename. Use the screenshot as evidence for that mode when both readings
+agree and the pose is readable. A trigger command can run in the other shell while the loop watches. If the mode
+changes during the shot, or a separate shot cannot be correlated to the unit and transition, leave the mode missing
+and repeat with a fresh spawn.
 
 | Target | Action | Proof |
 |---|---|---|
@@ -520,9 +523,11 @@ Repeat the same action on a new spawn after pressing `g` to switch to Legacy. Ve
 frame. Read each crop at a usable size and keep the full frame and the mode trace privately. Press `g` back, restore any
 test-only settings or installed files, stop only the run's game, and release and verify the named lock.
 
-If the setup still depends on an AI roll without a reliable trigger, state the missing trigger and give the exact setup that would be needed
-for a follow-up. Use a confirmed native encounter condition if one is available. An arbitrary forced animation, a
-player-cast copy of the skill, or a change to gameplay AI cannot prove that the monster took the original path.
+For a native encounter attempt, record the target, stage, measured distance, time limit, and any branch that can
+take priority. Use a confirmed encounter condition or targeted command where available. If the conditions only
+allow the AI to roll for the action, describe the attempt and leave deterministic triggering unverified. Keep a
+follow-up with the exact spawn, trigger prerequisite, and evidence to collect. A Legacy sequence that uses A2
+frames proves that part of the sequence when observed. Standalone A2 takes its own transition and capture.
 
 #### Evidence and provenance
 
