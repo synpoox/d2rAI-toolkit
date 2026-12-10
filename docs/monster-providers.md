@@ -19,8 +19,8 @@ from `meshmath.gate` on the raw mesh, silhouette overlap from `qa.iou` against t
 
 Inputs, the same for all: one front view cropped to the figure with alpha from its flat background (`gen crop`), and one
 head close-up the same way. The side reference is a profile of the same figure in a slightly different pose, so the side
-overlap is a rough number, good for ranking only. Gate columns are the raw generator output before any refine step
-(a refine step closes, joins and decimates it); "open" and "non-manifold" are edge counts.
+overlap is a rough number, good for ranking only. The geometry metrics describe the raw generator output. "Open"
+and "non-manifold" count edges. The runner’s `refine` phase takes closed input meshes.
 
 | | TripoSG (depth 9) | TRELLIS.2-4B (1024_cascade) | Hunyuan3D-2mv (octree 384) |
 |---|---|---|---|
@@ -46,8 +46,8 @@ adapter. Nothing was tuned per model; a different seed or crop changes every num
 how much of the concept survives to the game. There, TRELLIS.2 at depth 10 (`1536_cascade`) gave by far the sharpest
 shapes (crown filigree, ribs, skull relief, sword ornament) and a PBR texture good enough to be the final look once baked
 onto the game mesh, on the same 16 GB card with nothing else on the GPU. Hunyuan3D-2.1 (`hunyuan21`, shape only) was
-softer and stays optional for its licence; TripoSG is the fallback when TRELLIS.2 cannot run. The refine and bake steps
-absorb TRELLIS.2's open, multi-million-triangle mesh ([fidelity](monster-authoring.md#reduction-and-bake)). For each
+softer and stays optional for its licence; TripoSG is the fallback when TRELLIS.2 cannot run. For open TRELLIS.2
+output, use the [manual repair and bake route](monster-authoring.md#open-mesh-repair). For each
 monster, run the same crops through the candidates and compare the raw outputs under identical clay renders before
 choosing ([generator choice](monster-authoring.md#generator-choice)). TRELLIS.2 is the default (`mesh = "trellis2"`,
 the first adapter in `gen.MESH`); TripoSG is the fallback and Hunyuan3D-2.1 optional. `gen mesh` with `trellis2` writes

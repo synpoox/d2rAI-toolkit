@@ -238,9 +238,11 @@ fidelity place --part head.npz --body body.npz --out head_xf.npz [--box=x0,y0,z0
 
 Meshes are an npz with `v` (or `verts`, `vertices`, `co`), or any file trimesh reads (glb, obj). `--box` keeps only the
 body's vertices in that region (the body's own head, say); write it with `=` when it starts with a minus sign.
-`--init` starts from an earlier transform. It prints the scale and the median and 90th-percentile residuals and decides
-nothing: look at the seat from 4 views and adjust by hand (on Leoric the head sat 0.25 lower than ICP put it, so its
-collar rested on the robe).
+`--init` seeds the solve with an earlier transform. The rotation remains free. ICP fits nearby surfaces without
+knowing the intended pose or neck landmarks. In the cached Lucion front close-up, the default solve reproduced
+23° of X-axis tilt, with median residual 0.00486 and p90 0.01378 in body units. Those residuals measure surface fit.
+Check the brow, jaw and collar in front, side, three-quarter and back views. Use a tighter matching body crop if
+unrelated geometry dominates. Adjust rotation and height by hand around the attachment, and check the join again.
 
 ## islands: loose-island cleanup
 

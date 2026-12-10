@@ -649,6 +649,6 @@ class BlenderPaths(unittest.TestCase):
         got = F.abs_paths(["--high", "hi", "--out", "pbr/", "--save=o.blend", "--size", "2048"])
         self.assertEqual(got[:2], ["--high", "hi"])
         self.assertEqual(got[3], str(Path("pbr/").resolve()))
-        self.assertEqual(got[4], "--save=%s" % Path("o.blend").resolve())
-        self.assertEqual(got[5:], ["--size", "2048"])
+        self.assertEqual(got[4:6], ["--save", str(Path("o.blend").resolve())])
+        self.assertEqual(got[6:], ["--size", "2048"])
 
