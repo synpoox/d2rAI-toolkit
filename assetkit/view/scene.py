@@ -7,7 +7,9 @@ entity also has an ObjectEffectDefinitionComponent: then it is a self-lit layer 
 pattern: the skinned model drawn a second time, additive, through a mask in the model's UV layout coloured by a gradient
 strip; docs/monster-sprite-to-3d.md). The layer's PopcornFX scripts are not run: of the textures the effect names, the last
 one-channel (BC4) texture is taken as its mask and the last RGBA strip (at most 16 rows) as its gradient, and the choice is
-reported. A part's `<name>.model` is looked up as `<name>_lod<N>.model` when the plain name does not exist.
+reported. An effect entity whose own model is a part's mesh with only some of its material groups (one glow entity per
+texture set of a multi-set body, `s5_glow --sets`) is a layer on that part over those groups only (`subset_host`).
+A part's `<name>.model` is looked up as `<name>_lod<N>.model` when the plain name does not exist.
 Textures: per mesh and per material group (`Part.mesh_textures`, `Part.draw_groups`), as the game binds them for each
 group's draw; `Part.textures` is the first mesh's set, the fallback for a map a group does not name.
 
@@ -53,6 +55,11 @@ class Layer:
     mask: Texture
     strip: Texture
     picked: dict = field(default_factory=dict)
+    materials: frozenset | None = None   # albedo paths of the groups it draws over; None: every group of its part
+
+    def applies(self, tx) -> bool:
+        """True when the layer draws over a material group with textures `tx` (usage -> Texture)."""
+        return not self.materials or ("AlbedoTexture" in tx and tx["AlbedoTexture"].logical in self.materials)
 
 
 @dataclass
@@ -227,6 +234,23 @@ def load_unit(vfs, logical, lod=0, track_effect=None, *, equipment=False) -> Uni
     return _load_definition(vfs, logical, u, lod, track_effect, equipment or bool(track_effect))
 
 
+def _albedos(part) -> set:
+    return {tx["AlbedoTexture"].logical for i in range(len(part.meshes)) for _f, _c, tx, _p in part.draw_groups(i)
+            if "AlbedoTexture" in tx}
+
+
+def subset_host(parts, sub):
+    """(part, albedo paths) when `sub` is one of `parts`' meshes (same mesh and vertex counts) with only some of its
+    material groups, else None: the game draws such an effect model over those groups of the body."""
+    mats = _albedos(sub)
+    for p in parts:
+        if p.track_only or len(p.meshes) != len(sub.meshes) or not mats:
+            continue
+        if all(len(a.pos) == len(b.pos) for a, b in zip(p.meshes, sub.meshes)) and mats <= _albedos(p):
+            return p, frozenset(mats)
+    return None
+
+
 def _load_definition(vfs, logical, u, lod, track_effect, equipment=False):
     unit = Unit(u.get("name", Path(logical).stem), [])
     unit.effects = vfx_entities(u)
@@ -316,6 +340,27 @@ def _load_definition(vfs, logical, u, lod, track_effect, equipment=False):
                 continue
             part.layers.append(Layer(lname, eff, read_texture(vfs, mask), read_texture(vfs, strip, srgb=True),
                                      {"mask": mask, "strip": strip, "named": len(names)}))
+    keys = {getattr(p, "model_key", "") for p in unit.parts}
+    for key, fx in layers_for.items():   # an effect model that is some of a part's material groups (subset_host)
+        if key in keys:
+            continue
+        try:
+            hit = subset_host(unit.parts, load_model_part(vfs, key, "layer", lod))
+        except FileNotFoundError:
+            continue
+        if hit is None:
+            continue
+        host, mats = hit
+        for lname, eff in fx:
+            if track_effect and normalise(eff) == track_effect:
+                continue
+            names, mask, strip = pick_layer_textures(vfs, eff)
+            if mask is None or strip is None:
+                unit.notes.append("layer %s: no mask/strip found among %d textures; skipped" % (lname, len(names)))
+                continue
+            host.layers.append(Layer(lname, eff, read_texture(vfs, mask), read_texture(vfs, strip, srgb=True),
+                                     {"mask": mask, "strip": strip, "named": len(names)}, mats))
+            unit.notes.append("layer %s: on %s, %d material(s) of its own model" % (lname, host.name, len(mats)))
     # skeleton: the model's own when it has one (its inverse world transforms match its vertices), else the unit's;
     # a model skeleton that is a cut-down copy of the unit's file is re-parented on it (gr2.Skeleton.rebased: the game
     # poses on the file's hierarchy, e.g. Mephisto's cog that carries his hover height)

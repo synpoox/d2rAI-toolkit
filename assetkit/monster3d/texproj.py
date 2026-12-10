@@ -8,6 +8,10 @@ metal, ...) come from geometry boxes and colour classes named in the spec and dr
 
   py -3 -m assetkit.monster3d.texproj texture <master.blend> <spec.json> <out dir> [--size 2048]
   py -3 -m assetkit.monster3d.texproj project <prep.npz> <spec.json> <out dir>      (after texture_bl.py prep)
+  py -3 -m assetkit.monster3d.texproj prep <mesh.npz> <out dir> [--size 2048] [--sets name=first:end,...]
+        (a multi-set mesh: texture sets share the UV square, so texture_bl.py prep's one bake mixes them; this writes
+        prep_<set>.npz per set for `project`, exact per texel; mesh.npz is mesh_bl.py's verts, faces, uv (per corner),
+        sets from its per-face `mat` array or the --sets face ranges, triangles sorted by set as `author hd` wants)
   py -3 -m assetkit.monster3d.texproj compare <look.png> <sheet> <spec.json> [view]  (colour-match number)
 
 spec.json (paths relative to the spec's folder):
@@ -324,6 +328,63 @@ def project(prep: dict, views: list, exclude=(), on_view=None, min_overlap=0.85,
     return out, ws, report
 
 
+def texel_raster(verts, faces, uv, size, sel=None):
+    """pos, nrm (size, size, 3) and cov (size, size) of the faces `sel` (one texture set; all when None) in their UVs, rows
+    bottom-up as Blender's images (texture_bl.py prep's layout): each covered texel's rest position and normal (area-weighted
+    vertex normals) by barycentric interpolation in the face whose UV triangle holds its centre. uv: (m, 3, 2) per corner."""
+    from PIL import ImageDraw
+    V, F, U = (np.asarray(x, np.float64) for x in (verts, faces, uv))
+    F = F.astype(np.int64)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    VN = np.zeros_like(V)
+    for k in range(3):
+        np.add.at(VN, F[:, k], fn)
+    VN /= np.maximum(np.linalg.norm(VN, axis=1, keepdims=True), 1e-12)
+    sel = np.arange(len(F)) if sel is None else np.asarray(sel, np.int64)
+    im = Image.new("I", (size, size), 0)
+    dr = ImageDraw.Draw(im)
+    for j, f in enumerate(sel):                       # face ids, row = v * size (bottom-up)
+        dr.polygon([(u * size, v * size) for u, v in U[f]], fill=j + 1)
+    fid = np.asarray(im, np.int64) - 1
+    cov = fid >= 0
+    yy, xx = np.nonzero(cov)
+    fi = sel[fid[yy, xx]]
+    t = U[fi]
+    v0, v1, v2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0], np.stack([(xx + .5) / size, (yy + .5) / size], 1) - t[:, 0]
+    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+    den = d00 * d11 - d01 * d01
+    den = np.where(np.abs(den) < 1e-18, 1e-18, den)
+    bv, bw = (d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den
+    bc = np.clip(np.stack([1 - bv - bw, bv, bw], 1), 0, 1)   # edge texels whose centre falls just outside: clamp
+    bc /= np.maximum(bc.sum(1, keepdims=True), 1e-12)
+    pos, nrm = np.zeros((size, size, 3), np.float32), np.zeros((size, size, 3), np.float32)
+    pos[yy, xx] = (V[F[fi]] * bc[..., None]).sum(1)
+    nrm[yy, xx] = (VN[F[fi]] * bc[..., None]).sum(1)
+    return pos, nrm, cov
+
+
+def cmd_prep(mesh_npz, out, size=2048, sets=None):
+    """prep_<set>.npz per texture set (module docstring): pos, nrm, cov of the set's faces; verts and every face (all
+    sets occlude) for the z-buffer."""
+    with np.load(mesh_npz) as d:
+        V, F, U = d["verts"], d["faces"], d["uv"]
+        mat = d["mat"] if "mat" in d else None
+    if sets:
+        groups = {n: np.arange(int(a), int(b)) for n, (a, b) in sets.items()}
+    elif mat is not None:
+        groups = {str(k): np.nonzero(mat == k)[0] for k in np.unique(mat)}
+    else:
+        groups = {"0": np.arange(len(F))}
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    for n, sel in groups.items():
+        pos, nrm, cov = texel_raster(V, F, U, size, sel)
+        np.savez_compressed(out / ("prep_%s.npz" % n), pos=pos, nrm=nrm, cov=cov, verts=V, tris=F)
+        print("set %s: %d faces, %.0f%% of texels" % (n, len(sel), 100 * cov.mean()))
+    return list(groups)
+
+
 def procedural(shape, base, seed=7) -> np.ndarray:
     """Fallback fill: the mean projected colour with low-frequency noise (texels no sheet sees: soles, armpits, under-jaw)."""
     rng = np.random.default_rng(seed)
@@ -458,8 +519,11 @@ def bake_args(spec, base) -> list:
 
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
-    if not a or a[0] not in ("texture", "project", "compare"):
+    if not a or a[0] not in ("texture", "project", "compare", "prep"):
         raise SystemExit(__doc__)
+    if a[0] == "prep":
+        sets = {n: r.split(":") for n, r in (x.split("=", 1) for x in a[a.index("--sets") + 1].split(","))}             if "--sets" in a else None
+        return cmd_prep(a[1], a[2], int(a[a.index("--size") + 1]) if "--size" in a else 2048, sets)
     if a[0] == "project":
         return cmd_project(*a[1:4])
     if a[0] == "compare":

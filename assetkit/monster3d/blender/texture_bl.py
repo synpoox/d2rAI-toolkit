@@ -10,7 +10,8 @@ projected maps put back into it.
 uv     puts refine's UVs (body.npz `uv`, per face corner in face order) on LOD0, which must hold the same faces (rig_bl.py's
        skinned mesh.npz), adds a material when it has none, and saves the master: what prep and apply need.
 
-prep   writes pos, nrm, cov (the rest-pose surface position and normal of every texel of LOD0's UVs, baked with Cycles)
+prep   writes pos, nrm, cov (the rest-pose surface position and normal of every texel of LOD0's UVs, baked with Cycles;
+       one UV square: a multi-set mesh whose sets overlap in UV uses texproj.py prep, per set)
        and verts, tris (LOD0 in rest pose) for the numpy depth test, and thick: how far an inward ray from each texel
        travels before it leaves the body (capped at a tenth of the body's height), so thin parts (claws, spikes, horns) can be
        told from the bulk.

@@ -9,6 +9,9 @@
         [--cap-speck K,WIDTH] (the albedo's positive luminance high-pass, times K, added on the cap: specks glow above the band)
         [--cap-ring <cap_radius.png>,R0,R1] (a radius map of the part: no glow inside R0, full from R1: a dark centre)
         [--mask-size 1024] (2048 keeps texel-sized specks one mip longer)
+  python -m assetkit.monster3d.s5_glow --monster <monster.json> <overlay dir> --sets K=<mask.png>[,K=<mask.png>...]
+        [--set-rgb 255,255,255] [--mask-size 1024] [--die-fade]
+        (a multi-set body: texture sets share one UV square, so one mask cannot address them; see "Multi-set" below)
 
 Why: D2R's character material (VariantMaterial, every monster's) is lit only by the scene. It has an EmissiveIntensity value,
 but that does nothing measurable in game (knowledge/hd-monsters.md), and it has no emissive map. Monsters that glow in D2R (Fire Golem,
@@ -37,6 +40,10 @@ keeps its specks and its inward fade; body = only the pale blue highlights of th
 B >= R) on --body-base. `level` (the default) is the smoothstep of the blue alone: a flat, even band.
 --vfx-parts: those parts carry the layer in a VfxDefinitionComponent instead of an ObjectEffectDefinitionComponent (both on an
 entity with the unit's torso.model). The engine ends an object effect when its unit becomes a corpse.
+Multi-set (--sets): per listed texture set K (the material group's MaterialIndex), a model `glow_s<K>_lod<n>.model` that is
+the unit's torso LODs with only set K's group (same vertices, skin and material, so its normal draw coincides with the
+torso's), the mask (a grey PNG in set K's own UV layout, its grey the glow strength) and an entity `vfx_glow_s<K>` with
+that model and the effect. These replace the cap/body layers. assetkit.view draws each over set K of the torso only.
 The source effect is read from the user's own D2R extraction (common.D2R + the monster config's glow.source, default the
 Fire Golem's object effect); it is never bundled. Writes the files into the overlay (the monster config's vfx_particles and
 vfx_textures folders) and a report.
@@ -50,7 +57,7 @@ import numpy as np
 from scipy import ndimage as nd
 from PIL import Image
 
-from assetkit.formats import d2r_texture, hd_cbvm, hd_particles as hp
+from assetkit.formats import d2r_mesh, d2r_texture, hd_cbvm, hd_particles as hp
 from assetkit.monster3d import common
 
 DEFAULT_SOURCE = "hd/vfx/particles/character/enemy/firegolem/vfx_firegolem_objfx.particles"
@@ -158,10 +165,77 @@ def effect(data: bytes, mask: str, strip: str, keep_dead: bool) -> tuple[bytes, 
     return data, done
 
 
+def set_groups(tree, k: int) -> int:
+    """Keep only material group `k` (MaterialIndex) of every mesh of a parsed model tree; its triangle count."""
+    n = 0
+    for me in tree["Meshes"]:
+        topo = me["PrimaryTopology"]
+        topo["Groups"] = [g for g in topo["Groups"] if int(g["MaterialIndex"]) == k]
+        n += sum(int(g["TriCount"]) for g in topo["Groups"])
+    return n
+
+
+def main_sets(a, opt):
+    """--sets: one glow entity per texture set (module docstring, Multi-set)."""
+    out, name, folder = Path(a[0]), common.NAME, common.FOLDER
+    sets = {int(k): Path(v) for k, v in (x.split("=", 1) for x in opt("--sets", "").split(",") if x)}
+    rgb = [int(x) for x in opt("--set-rgb", "255,255,255").split(",")]
+    msize, keep_dead = int(opt("--mask-size", "1024")), "--die-fade" not in a
+    tex_dir, fx_dir = common.MONSTER["vfx_textures"], common.MONSTER["vfx_particles"]
+    unit_path = out / common.UNIT_JSON
+    unit = json.loads(unit_path.read_text(encoding="utf-8"))
+    model_tmpl = next(c for e in unit["entities"] if e["name"] == "entity_torso"
+                      for c in e["components"] if c["type"] == "ModelDefinitionComponent")
+    unit["entities"] = [e for e in unit["entities"] if not e["name"].startswith("vfx_glow_")]
+    dep, src = unit["dependencies"], source_path().read_bytes()
+    lods = sorted((out / folder).glob("torso_lod*.model"))
+    if not lods:
+        raise SystemExit("no %s/torso_lod*.model in %s: run s5_build first" % (folder, out))
+    report = {"source": common.mcfg("glow").get("source", DEFAULT_SOURCE), "rgb": rgb, "mask_size": msize, "sets": {}}
+    for k, png in sorted(sets.items()):
+        tris = []
+        for f in lods:
+            g, tree = d2r_mesh.load_model(f)
+            tris.append(set_groups(tree, k))
+            d2r_mesh.write_model(g, tree, f.with_name(f.name.replace("torso_", "glow_s%d_" % k)))
+        if not tris[0]:
+            raise SystemExit("set %d has no triangles in %s" % (k, lods[0].name))
+        model = model_tmpl["filename"].rsplit("/", 1)[0] + "/glow_s%d.model" % k   # listed without the LOD suffix
+        mask_rel = "%s/%s_glow_s%d_mask.texture" % (tex_dir, name, k)
+        strip_rel = "%s/%s_glow_s%d_strip.texture" % (tex_dir, name, k)
+        fx_rel = "%s/%s_glow_s%d.particles" % (fx_dir, name, k)
+        m = np.asarray(Image.open(png).convert("L").resize((msize, msize), Image.BILINEAR))
+        (out / mask_rel).parent.mkdir(parents=True, exist_ok=True)
+        d2r_texture.write_bc4(out / mask_rel, m, int(np.log2(msize)) + 1)
+        strip = np.zeros((16, 256, 4), np.uint8)
+        strip[...] = rgb + [255]
+        d2r_texture.write_rgba(out / strip_rel, strip, 1)
+        data, done = effect(src, "data/" + mask_rel, "data/" + strip_rel, keep_dead)
+        (out / fx_rel).parent.mkdir(parents=True, exist_ok=True)
+        (out / fx_rel).write_bytes(data)
+        unit["entities"].append({"type": "Entity", "name": "vfx_glow_s%d" % k, "id": 4100000000 + 17 * k + 3, "components": [
+            dict(model_tmpl, name="vfx_glow_s%d_ModelDefinition" % k, filename=model),
+            {"type": "ObjectEffectDefinitionComponent", "name": "vfx_glow_s%d_ObjectEffectDefinition" % k,
+             "filename": "data/" + fx_rel, "isWarlockWeaponVfx": False}]})
+        dep["objecteffects"] = [d for d in dep.get("objecteffects", []) if d["path"] != "data/" + fx_rel] + [
+            {"path": "data/" + fx_rel, "dependency": ""}]
+        dep["models"] = [d for d in dep.get("models", []) if d["path"] != model] + [{"path": model}]
+        dep["textures"] = [t for t in dep["textures"] if t["path"] not in ("data/" + mask_rel, "data/" + strip_rel)] + [
+            {"path": "data/" + mask_rel}, {"path": "data/" + strip_rel}]
+        report["sets"][str(k)] = {"model": model, "lod_triangles": tris, "mask": mask_rel, "particles": fx_rel,
+                                  "texels_over_0.5": int((m > 127).sum()), **{x: y for x, y in done.items() if x != "off"}}
+    unit_path.write_text(json.dumps(unit, separators=(",", ":")), encoding="utf-8")
+    report["keep_glow_on_corpse"] = keep_dead
+    Path(opt("--report", str(out.parent / "glow.json"))).write_text(json.dumps(report, indent=1), encoding="utf-8")
+    print(json.dumps(report, indent=1))
+
+
 def main():
     a = sys.argv[1:]
     opt = lambda n, d: a[a.index(n) + 1] if n in a else d  # noqa: E731
     common.need_monster()
+    if "--sets" in a:
+        return main_sets(a, opt)
     out, name = Path(a[0]), common.NAME
     albedo = np.asarray(Image.open(a[1]).convert("RGB"))
     relit = np.asarray(Image.open(a[2]).convert("RGB"))
