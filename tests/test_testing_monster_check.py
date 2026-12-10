@@ -42,7 +42,7 @@ class FakeGame:
 
 
 class FakeProbe:
-    """A unit that idles, walks, attacks, is hit when clicked, then dies after killmonster."""
+    """A unit that idles, walks, attacks, briefly sequences, is hit, then dies."""
     def __init__(self, world):
         self.w = world
 
@@ -53,6 +53,8 @@ class FakeProbe:
         if self.w.get("spawned"):
             t = self.w["clock"]()
             mode = 1 if t < 2 else 2 if t < 4 else 4 if t < 6 else 1
+            if 6 <= t < 6.2:
+                mode = 14
             if self.w.get("hit") and t < 12:
                 mode = 3
             k = self.w.get("killed_at")
@@ -79,13 +81,14 @@ class Recipe(unittest.TestCase):
         world = {"clock": c}
         g, p = FakeGame(world), FakeProbe(world)
         with tempfile.TemporaryDirectory() as td:
-            rep = mc.Pass(g, p, Path(td) / "hd", ["NU", "WL", "A1", "GH", "DT", "DD", "S1"], "cheat monster x", 20,
+            rep = mc.Pass(g, p, Path(td) / "hd", ["NU", "WL", "A1", "SQ", "GH", "DT", "DD", "S1"], "cheat monster x", 20,
                           (32, 24), clock=c, sleep=c.sleep, log=lambda *_: None).run()
-            for m in ("NU", "WL", "A1", "GH", "DT", "DD"):
+            for m in ("NU", "WL", "A1", "SQ", "GH", "DT", "DD"):
                 self.assertIn(m, rep["captured"], rep)
                 f = Path(td) / "hd" / rep["captured"][m]["crop"]
-                self.assertTrue(f.exists())
+                self.assertEqual(mc.sha(f), rep["captured"][m]["sha256"])
                 self.assertTrue((Path(td) / "hd" / ("%s_full.png" % m)).exists())
+            self.assertNotIn("S1.png", {f.name for f in (Path(td) / "hd").iterdir()})
             self.assertEqual(rep["missing"], ["S1"])               # reported, not a failure
         self.assertIn("cheat killmonster", g.lines)
         self.assertTrue(g.clicks and g.clicks[0][2] == ("shift",))

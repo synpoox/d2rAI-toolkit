@@ -489,6 +489,64 @@ modes (pass `--modes` without DT and DD; it catches each mode's first frame and 
 DT and DD come from the death spawn of steps 6 and 7, driven by hand. The agent still does 1 to 3, reads every crop
 and decides.
 
+### Trigger and prove special monster modes
+
+Use the project's [slot setup](#slot-commands-for-a-lane) and a level 99 Hell test character. Before launching, name the
+exact MonStats row and mode (or skill ID and sequence step), the trigger, the intended graphics mode, and the build
+under test. Match the installed data to the build for both graphics modes. For a sequence, also identify the weapon
+class, the HD state binding, and the Legacy sequence rows and referenced COF/DCC frames. One monster can use the same
+client mode for several skills.
+
+Work on open, lit ground, away from other monsters. Spawn a fresh unit at a known offset and record its client unit ID and
+class row. Start the read-only probe before the trigger, or before spawning if the trigger is immediate. Capture during
+the action and correlate the image and the mode trace on the same run clock. Run the probe and the trigger in
+separate shells with the same slot and run environment.
+
+    python testing/unit_probe.py --slot <slot> --seconds 12 --radius 30
+    python testing/game_ctl.py --slot <slot> console "<trigger>"
+
+Use `UnitProbe` and `Game.screenshot()` in the same capture loop when a mode can end before a separate shot command runs.
+Record the time and unit mode before and after the shot where practical. If the transition lands during capture and the
+pose is ambiguous, repeat with a fresh spawn. The optional helper above can catch a short SQ or GH mode, but it spawns
+its own unit and acts on the nearby monsters. Drive the trigger yourself when you need exact unit or skill control.
+
+| Target | Action | Proof |
+|---|---|---|
+| Charge or other skill sequence | Use a documented encounter condition or a project-supported targeted test command. Set up the target and positioning beforehand and verify them with the probe. Bound the attempt and record the inputs. | A transition for the same unit plus something that identifies that particular skill or step, such as its verified displacement, effect, or a skill-specific encounter log. SQ by itself identifies only a client mode. A command acknowledgement proves delivery. |
+| Gethit (GH) | Use one ordinary, nonlethal hit on the isolated unit. Keep the player safe, and disable boosts that make the hit lethal if the build's god cheat includes them. The probe's `--hit` repeats shift-clicks on the nearest living unit; use it only with the target alone and a suitable attack already bound. | The same living unit enters GH and shows a readable hit reaction. If damage lands without GH, check the documented reaction threshold and leave enough life for the next hit. |
+| Death (DT) and corpse (DD) | On a fresh spawn 10 or so subtiles away, use the project's targeted kill command if available. Otherwise use `cheat killmonster` only with one monster nearby. Start the capture before killing. | Capture the fall during DT and the body during DD for the same unit. Include the targeted kill log if available. If the corpse leaves the probe table, its disappearance alone is insufficient. |
+
+Repeat the same action on a new spawn after pressing `g` to switch to Legacy. Verify the actual graphics mode in each full
+frame. Read each crop at a usable size and keep the full frame and the mode trace privately. Press `g` back, restore any
+test-only settings or installed files, stop only the run's game, and release and verify the named lock.
+
+If the setup still depends on an AI roll without a reliable trigger, state the missing trigger and give the exact setup that would be needed
+for a follow-up. Use a confirmed native encounter condition if one is available. An arbitrary forced animation, a
+player-cast copy of the skill, or a change to gameplay AI cannot prove that the monster took the original path.
+
+#### Evidence and provenance
+
+Use a fresh work directory per build. Keep the `game/` evidence and raw logs private. Record the run ID, game and loader
+build, toolkit commit, mod revision and installed asset hashes, the character difficulty, monster row, unit IDs, exact
+actions, and relevant log excerpts alongside the crops. In `game/check.json`, keep separate `hd` and `legacy` sections and use
+`captured` only for inspected, attributable crops. Each retained entry has its crop filename and SHA-256, and may include
+the full frame, time, and coordinates. Use distinct evidence labels if several different skills share SQ. Put attempted
+modes without a proven frame in `missing`, with the reason and follow-up in the run notes. If a pass cannot start, record
+the access blocker and expected modes in the notes. Reserve the report for passes you ran.
+
+Run `author manifest` against the same build and work directory. It lists only report-referenced crops and flags a missing or
+changed crop with `matches_check: false`. Check the unit and build identity yourself, including any screenshot or report
+moved from elsewhere. A matching hash verifies the bytes. The mode trace, trigger evidence, and image identify what ran.
+Scan the current run's loader and game log for the unit's path and retain relevant lines (or record that the scan found
+none). Stale logs and old crops stay with their original runs.
+
+When runtime access is unavailable, run `author check` on the built files and inspect the specific bindings. Trace the HD
+skill ID, mode, and step to the bound clip and confirm it exists in `combined.animations`. For Legacy, follow the skill's
+sequence to its individual modes and frame indices, then check that the matching COF and DCC have those frames.
+An offline render can show clip or sprite content. Record these checks and any render paths in the offline run notes.
+Do not put them under captured or use them to clear a missing runtime mode.
+
+
 ### Slot commands for a lane
 
 The [testing skill](../.claude/skills/d2r-in-game-testing/SKILL.md) sets the sequence and safety rules.
