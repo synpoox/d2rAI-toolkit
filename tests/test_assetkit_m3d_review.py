@@ -107,6 +107,14 @@ class LookAndClips(unittest.TestCase):
             self.assertIn("game", c)
             self.assertEqual(c.count("--root"), 2)
 
+    def test_look_size(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as td:
+            a = SimpleNamespace(work=td, round=None, facings="0", unit="u.json", native="hd/n.json", root=["o"],
+                                clip="neutral", time=0.0, size=320)
+            review.look(a, render=fake_render(calls))
+        self.assertEqual(sorted({c[c.index("--size") + 1] for c in calls}), ["1280x1280", "320x320"])
+
     def test_clips_grid_and_gif_at_game_speed(self):
         calls = []
         with tempfile.TemporaryDirectory() as td:
