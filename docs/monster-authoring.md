@@ -694,6 +694,11 @@ is reported as such (advice), never as a review.
   `author hd` keeps them apart (`isolate_secondary`): a vertex mostly on a tail or wing drops its leg and arm weights,
   a vertex mostly on a limb drops its tail and wing weights. A secondary chain whose root hangs on a skipped bone
   follows the body's axial chain (the pelvis), never a leg.
+- `split_secondary` returns an island to the side around it: a patch only the other side borders, with no vertex wholly
+  on its own side (13 of Lucion's knee vertices just over half on a tail flew off the shin as grey slivers).
+- A body lying in death carries a chain's rest curve up into arches. A role's `"drape"` ({clip: factor or [start,
+  end]}, in `clip_templates.json` or monster.json `secondary.roles`) turns each bone toward the ground; tails drape in
+  death and dead by default.
 - Idle and death calm the wings and tails (`clips.CALM`, `"calm"` per clip in monster.json: [donor motion, springs]):
   an idle keeps the donor's wing posture at 0.3 of its beat, death ramps the springs to still, dead holds still.
 - A donor's model skeleton holds only the bones its own mesh uses (Diablo's torso has no spirit wings). `author hd`
