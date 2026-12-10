@@ -12,8 +12,7 @@ root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.
 
 - [Orchestrated run](../../../docs/monster-authoring.md#the-orchestrated-run): you are the
   [orchestrator](../../../templates/monster-orchestrator.md); never edit art. Fresh authors and look reviewers do the
-  rest, and the steps below are the authors'. A short run may use
-  [one agent](../../../docs/monster-authoring.md#the-single-agent-fallback).
+  rest; the steps below are theirs.
 
 1. Concept: `gen image` through the configured adapter (Codex default; record a switch in provenance), never your own image tool; the hold, one key pose per attack, game-size
    readability ([the concept set](../../../docs/monster-authoring.md#the-concept-set)). `gen doctor` lists the usable generators.
@@ -22,11 +21,11 @@ root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.
    TRELLIS.2 is the default (free mods only), TripoSG the fallback.
 4. Then you do everything by hand: graft, reduce, bake, texture, rig, animations, export, integrate, in-game check.
 
-- Before the context fills, write `HANDOFF.md` in the work folder ([template](../../../templates/monster-handoff.md)).
+- End a session by writing [`HANDOFF.md`](../../../templates/monster-handoff.md).
 - Gates are tools: judge the output by eye, fix by hand, overrule a wrong gate with the reason in provenance. No
   seed rerolls.
 - Check every image at full size, every frame of every clip. `review clips` after every animation change.
 - The generator's PBR, baked, is the default look. Hand-fit every rig; body parts and asymmetry come from the brief.
 - Never ship another mod's files: Legacy sprites are rendered from the HD model.
 - Done: one in-game check (d2r-in-game-testing), every mode in HD and Legacy, game closed, provenance, mod PR
-  reviewed, then merged (by the orchestrator if there is one).
+  reviewed and merged.
