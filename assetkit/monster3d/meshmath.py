@@ -232,12 +232,17 @@ def default_region(body, spec=None, **neck):
     return reg
 
 
+def weld_indices(v, tol=1e-6):
+    """Vertex groups keyed by position, ignoring duplicated vertices at UV seams."""
+    d = float(np.linalg.norm(np.ptp(v, 0))) or 1.0
+    _, inv = np.unique(np.round(np.asarray(v, float) / (tol * d)).astype(np.int64), axis=0, return_inverse=True)
+    return inv.ravel()
+
+
 def open_edges(v, f, tol=1e-6):
     """Edges used by one triangle only, after welding vertices within `tol` of the box diagonal (a glb splits its vertices
     at UV seams, which is not a hole)."""
-    d = float(np.linalg.norm(np.ptp(v, 0))) or 1.0
-    _, inv = np.unique(np.round(np.asarray(v, float) / (tol * d)).astype(np.int64), axis=0, return_inverse=True)
-    g = inv.ravel()[f]
+    g = weld_indices(v, tol)[f]
     e = np.sort(np.concatenate([g[:, [0, 1]], g[:, [1, 2]], g[:, [2, 0]]]), 1)
     e = e[e[:, 0] != e[:, 1]]                                  # a triangle welded flat has no such edge
     _, c = np.unique(e[:, 0].astype(np.int64) * (int(g.max()) + 1) + e[:, 1], return_counts=True)
