@@ -5,7 +5,7 @@ description: Use for D2R HD effects, models, classic-to-HD maps and automap, spr
 
 # D2R HD assets
 
-1. Resolve the pinned toolkit with the [toolkit finder](../../../docs/toolkit-finder.md#the-rules). Run assetkit from that checkout. Use the [setup guide](../../../docs/assetkit.md) for optional dependencies, work folders and [MCP registration](../../../mcp/README.md).
+1. Resolve the toolkit with the [toolkit finder](../../../docs/toolkit-finder.md#the-rules). Run assetkit from that checkout. Use the [setup guide](../../../docs/assetkit.md) for optional dependencies, work folders and [MCP registration](../../../mcp/README.md).
 2. Read only the reference for your task. Get a section with `python -m modkit knowledge get <document> --section "<heading>" --format text`.
 
 | Task | Reference |

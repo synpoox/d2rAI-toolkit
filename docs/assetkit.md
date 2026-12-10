@@ -34,7 +34,7 @@ py -3 -m venv .venv-hd
 Install from `mcp/requirements.txt` to add the server. Its [setup guide](../mcp/README.md) covers Claude Code and Codex.
 Claude discovers [d2r-hd](../.claude/skills/d2r-hd/SKILL.md) through the toolkit plugin. Codex discovers
 [the workspace skill](../.agents/skills/d2r-hd/SKILL.md) when the toolkit is a workspace root. In a mod workspace,
-point the project's agent instructions at the workflow in its pinned toolkit checkout.
+point the project's agent instructions at the workflow in its toolkit checkout.
 
 Copy [the example](../assetkit/assetkit.example.toml) to `assetkit.toml` in the toolkit root or point `ASSETKIT_CONFIG` to your
 copy. Keep work and caches outside Git. If `[game] dir` is a test slot, map it to its lock in `[locks]`

@@ -1,6 +1,6 @@
 # Toolkit context tools
 
-Use the pinned toolkit checkout as the working directory for the commands below. Use the skill first for mandatory constraints, then take just the references called for by the task.
+Use the toolkit checkout as the working directory for the commands below. Use the skill first for mandatory constraints, then take just the references called for by the task.
 
 ## Retrieve knowledge
 
