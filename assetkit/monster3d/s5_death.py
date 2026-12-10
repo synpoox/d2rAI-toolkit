@@ -15,8 +15,8 @@ What it writes into the overlay (folder = the monster's `folder`):
     wobble),
   * `death` replaced by an own clip (DEATH below: body poses on world axes, the part thrown off and landing on its rim)
     and `dead` by its last pose. The curves are float knots / float controls (Granny DaK32fC32f, degree 1, 60 keys a
-    second) and constants (D4Constant32f / D3Constant32f), types the donor's file already has, so its type table is
-    reused as it is (ClipWriter). D2R plays such a clip without any exporter.
+    second) and constants (D4Constant32f / D3Constant32f): the donor file's own types, or the same types built from
+    scratch when it has only compressed curves (ClipWriter, float_curve). D2R plays such a clip without any exporter.
 - <folder>/<name>_state_machine.json: the donor's machine, every clip path moved to the folder above,
 - the unit JSON's root points at that machine.
 --shell (needs s5_build.py --strip and --corpse-albedo): a corpse of another colour than the live body. D2R ends a unit's
@@ -178,29 +178,43 @@ def configure():
     LAND = float(dc.get("land", LAND))
 
 
+# Granny's float curve formats (CurveDataHeader.Format) the writer uses
+FLOAT_CURVES = {"DaK32fC32f": 1, "DaConstant32f": 3, "D3Constant32f": 4, "D4Constant32f": 5}
+
+
+def float_curve(kind):
+    """A template of Granny float curve `kind` built from scratch, with the member layout the game's own files use, for a
+    donor file that has only compressed curves of that kind."""
+    head = dm.TypeDef([dm.Member(dm.M_UINT8, "Format"), dm.Member(dm.M_UINT8, "Degree")])
+    real = dm.TypeDef([dm.Member(dm.M_REAL32, "Real32")])
+    body = ([dm.Member(dm.M_REFARRAY, n, real) for n in ("Knots", "Controls")] if kind == "DaK32fC32f" else
+            [dm.Member(dm.M_REFARRAY, "Controls", real)] if kind == "DaConstant32f" else
+            [dm.Member(dm.M_REAL32, "Controls", array_size=int(kind[1]))])
+    td = dm.TypeDef([dm.Member(dm.M_INLINE, "CurveDataHeader_" + kind, head), dm.Member(dm.M_INT16, "Padding"), *body])
+    f = {"CurveDataHeader_" + kind: dm.Obj(head, {"Format": FLOAT_CURVES[kind], "Degree": 0}), "Padding": 0}
+    for m in body:        # one zero value, so the writer can read the Real32 type off the template
+        f[m.name] = [dm.Obj(real, {"Real32": 0.0})] if m.type == dm.M_REFARRAY else [0.0] * m.array_size
+    return dm.Variant(td, dm.Obj(td, f))
+
+
 class ClipWriter:
-    """Writes tracks into a parsed .animations tree with the curve types the file already has: float knots / float
-    controls (DaK32fC32f, degree 1) for moving tracks and D4Constant32f / D3Constant32f for held ones. The type table of
-    the file is reused as it is, so no exporter is needed."""
+    """Writes tracks into a parsed .animations tree as float knots / float controls (DaK32fC32f, degree 1) for moving
+    tracks and D4Constant32f / D3Constant32f for held ones. The file's own types are reused where it has them; a kind it
+    lacks (a donor with only compressed curves) is built by float_curve, so no exporter is needed."""
 
     def __init__(self, tree):
         kinds = {}
         for an in tree["Animations"]:
             for tg in an["TrackGroups"]:
                 for tr in tg["TransformTracks"]:
-                    for k in ("OrientationCurve", "PositionCurve"):
-                        v = tr[k]["CurveData"]
-                        kinds.setdefault(list(v.obj.f)[0], v)
-        try:
-            self.tmpl_k, self.tmpl_q, self.tmpl_p = (kinds["CurveDataHeader_DaK32fC32f"],
-                                                     kinds["CurveDataHeader_D4Constant32f"],
-                                                     kinds["CurveDataHeader_D3Constant32f"])
-        except KeyError as e:
-            raise SystemExit("the animation file has no %s curve to copy the type from" % e)
+                    for k in ("OrientationCurve", "PositionCurve", "ScaleShearCurve"):
+                        if tr.get(k):
+                            v = tr[k]["CurveData"]
+                            kinds.setdefault(list(v.obj.f)[0], v)
+        self.tmpl_k, self.tmpl_q, self.tmpl_p, self.tmpl_c = (
+            kinds.get("CurveDataHeader_" + k) or float_curve(k)
+            for k in ("DaK32fC32f", "D4Constant32f", "D3Constant32f", "DaConstant32f"))
         self.real = self.tmpl_k.obj["Knots"][0].td
-        ss = [tr["ScaleShearCurve"]["CurveData"] for an in tree["Animations"] for tg in an["TrackGroups"]
-              for tr in tg["TransformTracks"] if tr.get("ScaleShearCurve")]
-        self.tmpl_c = next((v for v in ss if list(v.obj.f)[0] == "CurveDataHeader_DaConstant32f"), None)
 
     @staticmethod
     def header(tmpl, degree):
@@ -238,8 +252,6 @@ class ClipWriter:
         C = np.eye(3).reshape(1, 9) if c.controls is None else c.controls
         C = (C.reshape(-1, 3, 3) @ F).reshape(-1, 9)
         if len(C) == 1:
-            if self.tmpl_c is None:
-                raise SystemExit("the animation file has no DaConstant32f scale curve to copy the type from")
             hk, h = self.header(self.tmpl_c, 0)
             tr["ScaleShearCurve"]["CurveData"] = dm.Variant(self.tmpl_c.td, dm.Obj(self.tmpl_c.obj.td, {
                 hk: h, "Padding": 0, "Controls": [dm.Obj(self.real, {"Real32": float(x)}) for x in C[0]]}))

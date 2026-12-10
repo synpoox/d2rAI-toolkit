@@ -210,6 +210,8 @@ def main():
     S = np.array([v.co[:] for v in ev.vertices])
     both = np.concatenate([V, S + [(V[:, 0].max() - V[:, 0].min()) * 1.6, 0, 0]])
     rigfit.draw(work / "stress.png", both, {}, None, axes=(0,), panel_w=1280)
+    for pb in arm.pose.bones:   # fit.blend keeps the rest pose: bakes and clips start from the bind, not the stress pose
+        pb.matrix_basis.identity()
     bpy.ops.wm.save_as_mainfile(filepath=str(work / "fit.blend"))
     print("RIGFIT gate", json.dumps(gate))
     if not gate["pass"]:
