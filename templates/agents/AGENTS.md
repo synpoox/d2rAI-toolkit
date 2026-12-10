@@ -16,6 +16,6 @@ Use the pinned skill files directly if the client cannot invoke skills. Read ref
 - Never end a turn while a build, install, download or game run you started is still running.
 
 ## Deliver
-Follow the conventions skill for branch/base, commit identity/trailer, generated data, PR and gate; follow the testing skill for slot lifecycle and runtime proof. Run targeted checks plus the build validator and unit tests; test player-facing changes on a release-like install. Update docs and add player-visible `changelog.d/` fragments, not `CHANGELOG.md`; no version bump unless assigned.
+Follow the conventions skill for branch/base, commit identity/trailer, generated data, PR and gate; follow the testing skill for slot lifecycle and runtime proof. Run the unit tests and checks that cover the change, plus the build validator when mod data or build code changed; full local suites are optional and docs-only changes need no unit tests unless a test reads the changed file. Test player-facing changes on a release-like install. Push and open the PR as soon as the targeted checks pass; CI and review run at the same time. Do not rerun a check that passed on the same head. Update docs and add player-visible `changelog.d/` fragments, not `CHANGELOG.md`; no version bump unless assigned.
 
 Report PR URL, head SHA, CI state, changed files, tests/results (including skips and unverified behavior), remaining work and incidents.
