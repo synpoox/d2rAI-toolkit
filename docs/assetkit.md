@@ -56,6 +56,7 @@ for specific pipelines. Linux calibration and memory watching have their own pla
 | Convert classic maps and edit automap | [Map tools](../assetkit/maps/README.md) |
 | Build a model from classic monster sprites | [Sprite-to-3D guide](monster-sprite-to-3d.md) and [example](../examples/monster3d/README.md) |
 | Pick the image-to-3D and concept-image providers | [Provider benchmark and defaults](monster-providers.md) |
+| Compare native skeleton, clip, state and LOD coverage for monster donors | [Donor advisor](monster-donor-advisor.md) |
 | Author an original monster for HD and Legacy from one Blender master | [Authoring guide](monster-authoring.md) |
 | Check and fix an authored monster against native ones (materials, luminance, islands, weights, grip, head) | [Fidelity tools](monster-fidelity-tools.md) |
 | Try the viewer with locally installed D2R assets | [Vanilla example](../examples/hd-vanilla/README.md) |
