@@ -537,6 +537,8 @@ class Renderer:
         layers, lnames = [], []
         lvbuf = vbuf if layer_scale == 1.0 else self._vbuf(Pw * float(layer_scale), Nw, Tw, m.uv, tris)[0]
         for L in part.layers:
+            if not L.applies(tx):   # a layer over some material groups only (scene.subset_host)
+                continue
             lub = self._ubuf()
             layers.append((lub, self._bind(lub, views["alb"], views["nrm"], views["orm"],
                                            self.texture(L.mask.mips), self.texture(L.strip.mips, srgb=True)), lvbuf))
