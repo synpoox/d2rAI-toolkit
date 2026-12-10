@@ -10,13 +10,10 @@ The owner's text becomes a monster in game. Started from a phase or reviewer bri
 [fidelity](../../../docs/monster-authoring.md#fidelity-from-the-concept-to-the-game-look) from the pinned toolkit's
 root; tools in [monster-fidelity-tools.md](../../../docs/monster-fidelity-tools.md).
 
-- Who does what ([the orchestrated run](../../../docs/monster-authoring.md#the-orchestrated-run)): you are the
-  orchestrator ([brief](../../../templates/monster-orchestrator.md)); the owner talks only to you and you never edit art.
-  A fresh [author](../../../templates/monster-phase-author.md) per phase (concept; model + texture; rig + clips;
-  integrate + game check), a fresh [reviewer](../../../templates/monster-look-reviewer.md) at the first look sheet, every
-  clip change and before the game check, a separate lane for toolkit fixes. The steps below are the authors', never the orchestrator's. A short
-  run may use one agent ([fallback and its known failure](../../../docs/monster-authoring.md#the-single-agent-fallback)).
-  Use the existing tools and reference scripts first.
+- [Orchestrated run](../../../docs/monster-authoring.md#the-orchestrated-run): you are the
+  [orchestrator](../../../templates/monster-orchestrator.md); never edit art. Fresh authors and look reviewers do the
+  rest, and the steps below are the authors'. A short run may use
+  [one agent](../../../docs/monster-authoring.md#the-single-agent-fallback).
 
 1. Concept: `gen image` through the configured adapter (Codex default; record a switch in provenance), never your own image tool; the hold, one key pose per attack, game-size
    readability ([the concept set](../../../docs/monster-authoring.md#the-concept-set)). `gen doctor` lists the usable generators.
