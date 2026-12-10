@@ -629,6 +629,14 @@ is reported as such (advice), never as a review.
   phase so wings and tails never move in sync. Defaults per role (wing, tail, cloth) are in `clip_templates.json`;
   `follow` carries a chain's root rigidly with a body bone (Lucion's side tails with the hips), which stops a chain
   rooted on a static bone from fanning the mesh. Loops warm up two cycles so the seam matches; one-shots settle.
+- One-shot native clips (no `hd_length`) never play faster than 1.25x their native speed, vanilla's own ratio
+  (diablo's 0.77 s attack1 on its 0.64 s mode): when the classic mode is shorter, the span narrows around the contact
+  (`clips.fit_span`, `"max_rate"` per mode or in `native`), dropping the slow wind-up start and settle. Squeezing a
+  0.77 s attack into Lucion's 0.4 s mode read as double speed.
+- A chain role the main donor does not animate (Diablo's spirit wings are static) takes a donor that does:
+  `"native": {"chains": {"wing": "megademon1"}}`. Loops play whole donor cycles; one-shots keep the rate cap. The
+  secondary springs ride those keys. A secondary chain whose root hangs on a skipped (`rig_ignore`) bone follows the
+  nearest body bone, so it falls with the body in death instead of floating.
 - Check stretch after any secondary change: smoothing the master's weights (30 passes) fixed fin fanning where hop
   limits and weight moves made it worse.
 - Clips survive a re-bind: `clips_bl.py dump` writes a master's actions as a source, `clips_bl.py reapply` keys them
@@ -676,6 +684,12 @@ is reported as such (advice), never as a review.
   `<clip>.gif` at game speed (frame i at i x 256 / (25 x speed) seconds; a mode with `hd_length` at every 1/25 s of
   its HD length). `--unit` is the logical path (`hd/character/enemy/<unit>.json`). Run it after every animation change,
   before any game run.
+- A mesh named `materialset_*` holds alternative material sets over the same triangles (diablo's body and
+  body_burned); the game draws only its first group. The HD export renames a donor mesh it splits into texture-set
+  groups, and the viewer draws only group 0 of such a mesh. Lucion's head, in texture set 1, was missing in game
+  while every review showed it: the in-game check must look at the head and every texture set.
+- Compare secondary chains with a native monster that has them (wing-tip travel per clip, same skeleton): Lucion's
+  wings first moved a few degrees while Venom Lord's beat.
 - Read the GIFs: break each one into its frames (the grid is that), look at every frame, and judge quality, not only
   defects. Ask of every clip: does the weight shift, do the feet stay planted, is there a wind-up and recovery, do the
   wings and tails lag and settle on their own. A clip with no defect can still be stiff.
