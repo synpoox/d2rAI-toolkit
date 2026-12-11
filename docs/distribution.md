@@ -282,7 +282,7 @@ Sources (accessed 2026-11-06): Blizzard community team post on TCP/IP (2021-09-0
 | Keen on Nexus's audience but not on running a server | **Nexus + version check** (b) |
 | Unable to afford hosting, but wanting fast downloads | **GitHub Releases**, linked from a Nexus page |
 
-Whatever you pick, ask the owner before the first public upload ([d2r-release skill](../.claude/skills/d2r-release/SKILL.md)):
+Whatever you pick, ask the owner before the first public upload ([d2r-release skill](../.agents/skills/d2r-release/SKILL.md)):
 publishing is outward-facing and hard to undo.
 
 ## Sources

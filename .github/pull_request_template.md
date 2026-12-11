@@ -12,7 +12,7 @@
 
 ## Docs
 
-- [ ] Knowledge, skills, CLAUDE.md and README updated where needed; links checked
+- [ ] Knowledge, skills, AGENTS.md and README updated where needed; links checked
 - [ ] Engine facts name the build and say how they were found
 
 ## Clean

@@ -49,7 +49,7 @@ Plain numbers stay as they are.
 ## Skills
 
 `skill` builds a whole skill (skills + skilldesc rows, strings, tree slot, icon, missiles, states, HD
-animation). Its fields are documented at the top of `modkit/skill.py` and the [skill guide](../.claude/skills/d2r-skill/SKILL.md) gives the workflow.
+animation). Its fields are documented at the top of `modkit/skill.py` and the [skill guide](../.agents/skills/d2r-skill/SKILL.md) gives the workflow.
 New class skills: each class has exactly 30, and saves keep one byte per class skill. Without
 `"extendedSaves": true` in mod.json (D2RLoader's extended save format) the op refuses to add a 31st, so
 rework an existing skill with `replace` instead.

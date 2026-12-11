@@ -51,7 +51,7 @@
   <text class="t" x="330" y="156">build and validate,</text>
   <text class="t" x="330" y="174">no game files in git</text>
   <rect class="chip" x="496" y="88" width="168" height="104" rx="8"/>
-  <text class="m" x="510" y="114">.claude/skills/</text>
+  <text class="m" x="510" y="114">.agents/skills/</text>
   <text class="t" x="510" y="138">step-by-step guides:</text>
   <text class="t" x="510" y="156">skills, items, UI,</text>
   <text class="t" x="510" y="174">engine, crash, port</text>

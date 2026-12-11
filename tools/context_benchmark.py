@@ -13,7 +13,7 @@ from modkit.knowledge import Index, OUTPUT_BYTES, bounded, lookup, parse_section
 ORIGINAL = "5d59cb6dbf6fabe34f17c8a14c73d6ddf45ba2bd"
 PREVIOUS = "f491e56811073a0fb15a3499336ea9e1d4167413"
 SHARED = ("templates/agents/AGENTS.md", "templates/lane-prompt.md",
-          ".claude/skills/d2r-toolkit/SKILL.md")
+          ".agents/skills/d2r-toolkit/SKILL.md")
 RETRIEVAL_TOKENS = 2000
 
 
@@ -29,6 +29,12 @@ def available(revision):
 
 def at(revision, path):
     return git("show", f"{revision}:{path}")
+
+
+def historical_skill_dir(revision):
+    # The pinned comparison revisions predate the migration to .agents/skills.
+    canonical = ".agents/skills"
+    return canonical if git("ls-tree", revision, canonical) else ".claude/skills"
 
 
 def count(encode, chunks):
@@ -64,18 +70,22 @@ def current_reads(case, index):
 def measure(original, previous, encode):
     cases = json.loads((ROOT / "docs/context-benchmark-tasks.json").read_text(encoding="utf-8"))
     index = Index(ROOT)
+    original_dir = historical_skill_dir(original)
+    previous_dir = historical_skill_dir(previous) if previous else None
     rows = []
     for case in cases:
-        skill = f".claude/skills/d2r-{case['skill']}/SKILL.md"
+        skill = f".agents/skills/d2r-{case['skill']}/SKILL.md"
         files = (*SHARED, skill)
         doc = f"knowledge/{case['previous']['doc']}.md"
+        original_files = [path.replace(".agents/skills", original_dir) for path in files]
         original_tokens = count(encode, [case["prompt"], *(at(original, path).decode("utf-8")
-                                                         for path in (*files, doc))])
+                                                         for path in (*original_files, doc))])
         previous_tokens = None
         if previous:
-            prior = previous_reads(case, previous, skill.replace("SKILL.md", "reference.md"))
+            previous_files = [path.replace(".agents/skills", previous_dir) for path in files]
+            prior = previous_reads(case, previous, previous_files[-1].replace("SKILL.md", "reference.md"))
             previous_tokens = count(encode, [case["prompt"], *(at(previous, path).decode("utf-8")
-                                                             for path in files), *prior])
+                                                             for path in previous_files), *prior])
         retrieved = current_reads(case, index)
         retrieval_tokens = count(encode, retrieved)
         if retrieval_tokens > RETRIEVAL_TOKENS:

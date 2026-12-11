@@ -21,15 +21,17 @@ class PluginManifestTest(unittest.TestCase):
 
     def test_skills_path_is_folder_based_and_exists(self):
         plugin = self.load("plugin.json")
+        self.assertEqual(plugin["skills"], ["./.agents/skills/"])
         for rel in plugin["skills"]:
             self.assertTrue(rel.startswith("./"))
             self.assertTrue((ROOT / rel).is_dir())
-        self.assertTrue(list((ROOT / ".claude" / "skills").glob("*/SKILL.md")))
+        self.assertTrue(list((ROOT / ".agents" / "skills").glob("*/SKILL.md")))
 
-    def test_skill_links_use_plugin_root(self):
+    def test_skill_paths_are_relative_to_the_skill(self):
         bare = re.compile(r"(?<![\w/.${}-])(knowledge|templates|testing|tools|plugin-template|release|downloader|modkit|examples|third_party)/\w")
-        for skill in (ROOT / ".claude" / "skills").glob("*/SKILL.md"):
+        for skill in (ROOT / ".agents" / "skills").glob("*/SKILL.md"):
             text = skill.read_text(encoding="utf-8")
+            self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", text, skill.parent.name)
             body = text.split("\n---", 1)[1]
             for line in body.splitlines():
                 if line.startswith("Toolkit root:"):

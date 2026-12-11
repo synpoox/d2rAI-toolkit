@@ -1,6 +1,6 @@
 # Test characters from a plain request
 
-Reference for the [d2r-test-characters skill](../.claude/skills/d2r-test-characters/SKILL.md). The loadout format is
+Reference for the [d2r-test-characters skill](../.agents/skills/d2r-test-characters/SKILL.md). The loadout format is
 in the docstring of [`modkit/save_items.py`](../modkit/save_items.py).
 
 ## Tier words

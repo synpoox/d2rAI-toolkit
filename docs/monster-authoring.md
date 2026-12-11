@@ -320,7 +320,7 @@ orchestrated run if the work outgrows one context.
 
 ## Authoring from a brief
 
-The [d2r-monster-author](../.claude/skills/d2r-monster-author/SKILL.md) skill is an agent-driven run: the agent is the
+The [d2r-monster-author](../.agents/skills/d2r-monster-author/SKILL.md) skill is an agent-driven run: the agent is the
 artist and takes the owner's plain text to a fully modelled, animated monster in D2R. The owner steps in once, to
 approve the concept. Every other step, including the hand fixes, is the agent's. "The agent" below is whichever author
 session holds the phase in [the orchestrated run](#the-orchestrated-run).
@@ -375,7 +375,7 @@ session holds the phase in [the orchestrated run](#the-orchestrated-run).
 9. **Integrate and check in game.** HD and Legacy output for every mode, `author check` clean, the unit mapped
    (`monsters.json`, `model_lod_desc` via `author index`) and copied into the mod (the `integrate` phase). The agent
    checks every mode in game in HD and Legacy in a game slot ([testing](testing.md#who-runs-the-check), the
-   [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill), following
+   [d2r-in-game-testing](../.agents/skills/d2r-in-game-testing/SKILL.md) skill), following
    [Check a monster's modes](testing.md#check-a-monsters-modes): a crop of every mode in HD and again in Legacy in
    `<work>/game/`, with `game/check.json` (missing modes listed, the `blz-log.txt` lines that name the unit).
    [Trigger and prove special modes](testing.md#trigger-and-prove-special-monster-modes) when the normal pass misses a sequence.
@@ -897,7 +897,7 @@ found both. The sheets exist so the agent finds these first, by eye. Rules:
   (`review stretch --clip <clip>`), never a pass.
 - After a fix, select the clips it touches with `--clips`. For local extracted roots, `--incremental` can reuse
   cached frames across rounds. See [scratch exports and cached clip review](assetkit.md#preview-an-authored-monster).
-- End with one in-game check following the [d2r-in-game-testing](../.claude/skills/d2r-in-game-testing/SKILL.md) skill,
+- End with one in-game check following the [d2r-in-game-testing](../.agents/skills/d2r-in-game-testing/SKILL.md) skill,
   and close the game afterwards.
 
 ### Never ship the source mod's legacy files

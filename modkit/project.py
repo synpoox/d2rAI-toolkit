@@ -292,7 +292,7 @@ def op_hd_sequence(b: Build, op: dict) -> None:
 
 
 def op_skill(b: Build, op: dict) -> None:
-    """A complete skill in one op (see .claude/skills/d2r-skill/SKILL.md for the fields)."""
+    """A complete skill in one op (see .agents/skills/d2r-skill/SKILL.md for the fields)."""
     from .skill import build_skill
     build_skill(b, op)
 

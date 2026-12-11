@@ -7,7 +7,7 @@ Maintainer audit; **not** mandatory worker context. Baseline: `5d59cb6dbf6fabe34
 | Original sources / rule cluster | Canonical owner after change | When loaded |
 |---|---|---|
 | AGENTS Start; lane Git; conventions branches | AGENTS (scope) + d2r-project-conventions (fetch/default branch, branch prefix, isolated worktree, LFS, no merge) | Startup; before Git |
-| AGENTS Safety; toolkit rules 1/10/12; orchestrator safety; workflow §7 | AGENTS (prohibited artifacts, privacy scan, secrets, consent, owner game/saves) + workflow §7 (untrusted downloads, private terms, public push) + toolkit CLAUDE.md for toolkit itself | Startup; before commit/approval/download |
+| AGENTS Safety; toolkit rules 1/10/12; orchestrator safety; workflow §7 | AGENTS (prohibited artifacts, privacy scan, secrets, consent, owner game/saves) + workflow §7 (untrusted downloads, private terms, public push) + toolkit AGENTS.md for toolkit itself | Startup; before commit/approval/download |
 | AGENTS Git; lane Git/Do; orchestrator standing rules | d2r-project-conventions (noreply, model trailer, PR body, changelog, version); AGENTS (role boundaries) | Before Git |
 | Issue tracker, triage labels, domain docs | AGENTS routing + docs/agents/{issue-tracker,triage-labels,domain}.md | Before corresponding operations/exploration |
 | AGENTS game slots; lane Game slot; orchestrator standing/slot; workflow §5; toolkit rule 7 | d2r-in-game-testing: named one-attempt lock, MODKIT_RUN, slot on every command, owner check before install/stop, abort on lock failure, savepath, restore/unlock/status, PID ownership, no polling, ready-for-agent fallback, character recipe, no synthetic OS input/focus | Before any slot action |

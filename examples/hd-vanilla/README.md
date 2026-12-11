@@ -47,4 +47,4 @@ Pick any other vanilla unit with `--monster` (`python -m assetkit.view ls units`
 - [knowledge/hd-viewer.md](../../knowledge/hd-viewer.md): what the viewer can and cannot judge.
 - [knowledge/hd-maps.md](../../knowledge/hd-maps.md): classic maps in HD, upscaling, light, the minimap.
 - [docs/monster-sprite-to-3d.md](../../docs/monster-sprite-to-3d.md): a classic monster sprite as a 3D model.
-- The `d2r-hd` skill (`.claude/skills/d2r-hd/SKILL.md`).
+- The `d2r-hd` skill (`.agents/skills/d2r-hd/SKILL.md`).

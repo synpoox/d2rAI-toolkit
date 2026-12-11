@@ -407,11 +407,10 @@ Per bug:
 
 ## 12. Using the skills from another project (local plugin)
 
-The `d2r-*` skills live in `.claude/skills/`, so they only load in sessions started inside this repository. To use
-them from a mod project's own repository, register this checkout as a local plugin marketplace once. The checkout is
-both the marketplace (`.claude-plugin/marketplace.json`) and the plugin (`.claude-plugin/plugin.json`, plugin
-`d2r-toolkit`). The plugin manifest points at `.claude/skills/`, so every skill folder in it is exposed, including
-ones added later; there is no list to maintain.
+The toolkit's single source of truth for the `d2r-*` skills is `.agents/skills/`. Codex and Antigravity can use
+the canonical skills from the toolkit checkout. For Claude Code sessions in a mod repository, register the
+toolkit checkout as a local plugin marketplace. The marketplace (`.claude-plugin/marketplace.json`) registers
+`d2r-toolkit`, and its plugin manifest (`.claude-plugin/plugin.json`) loads the same skill directory.
 
 One-time setup, in your user settings (`~/.claude/settings.json`; merge these keys into the file, keep your other
 settings). Replace `<path-to-toolkit>` with the absolute path of your toolkit checkout (use forward slashes on
@@ -438,14 +437,9 @@ Notes:
 
 - A marketplace added from a local path is read in place, not copied: pulling the toolkit changes the skills at the
   next session start or after `/reload-plugins`.
-- Plugin skills are namespaced: `/d2r-toolkit:d2r-skill`. Inside this repository the same skills also load without the
-  prefix, so each skill loads twice there (about 1.2k always-on tokens per copy). To turn the plugin off in the
-  toolkit repo only, put `{ "enabledPlugins": { "d2r-toolkit@d2r-local": false } }` in the toolkit's
-  `.claude/settings.local.json`.
-- In a skill's text, `${CLAUDE_PLUGIN_ROOT}` is replaced by the absolute path of the toolkit checkout when the skill
-  loads from the plugin. Every toolkit file a skill names (`knowledge/`, `docs/`, `templates/`, `tools/`, `testing/`)
-  is written as `${CLAUDE_PLUGIN_ROOT}/...`, so it resolves from any project. Inside this repository nothing
-  substitutes it, and the placeholder means the repository root. Write new skills the same way.
+- Invoke a Claude Code plugin skill with its namespace, for example `/d2r-toolkit:d2r-skill`.
+- Resolve links from the directory containing the skill's `SKILL.md`. For example,
+  `../../../knowledge/` reaches the toolkit's knowledge directory from any skill.
 - The plugin also registers a `SessionStart` hook (`hooks/hooks.json`, script `hooks/stale_branch.sh`) that runs in
   every session which loads the plugin. It fetches `origin/<development branch>` (`default_branch` in `.d2r-project.toml`, else
   `main`; capped at 5 seconds, never prompts) and prints a one-line warning when the checkout's HEAD does not contain it,
@@ -464,7 +458,7 @@ implementer for a **documentation audit**: it checks every claim and link in the
 
 - Every file path, command, flag, skill name and issue or ADR number a doc names still exists and still does what the
   doc says. Run the commands that are cheap to run.
-- Every relative link and anchor resolves; every skill link uses `${CLAUDE_PLUGIN_ROOT}/...`.
+- Every relative link and anchor resolves; every skill link is relative to its `SKILL.md`.
 - Numbers (counts, limits, versions, build numbers) match their source. Two docs that state the same fact agree.
 - The audit writes down findings with file and line, fixes the small ones in its own PR (one topic per PR), and files
   an issue for each larger one. It changes no behaviour. Findings that need a decision keep the question and the
