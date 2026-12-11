@@ -78,6 +78,17 @@ console_file = "my-testharness-console.txt"     # in the plugins folder; the plu
 words = []                                      # words written into word_file, "{slot}" is replaced, e.g. ["tag=s{slot}"]
 cursor_start = [800, 450]
 
+[input]
+# Seconds. The defaults retain the established background input timings.
+hover_lead = 0.20
+hover = 0.40
+button_hold = 0.08
+click_settle = 0.40
+key_lead = 0.03
+key_hold = 0.06
+key_settle = 0.15
+char_interval = 0.03
+
 [runs]
 dir = "~/modkit-runs"                           # locks (game.lock.N), run folders, release-install state
 screenshots_dir = "screenshots"                 # inside <runs.dir>/<run id>/

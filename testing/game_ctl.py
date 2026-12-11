@@ -15,6 +15,7 @@
   python testing/game_ctl.py --slot N moved click FX FY | key KEY..   did the character move? (exit 1 = no)
   python testing/game_ctl.py --slot N release              give the mouse and keyboard back to the person at the PC
   python testing/game_ctl.py --slot N harness on|off       write / remove the plugin's harness word file
+  python testing/game_ctl.py --slot N run FILE|-          run an action list from a file or stdin
 
 The slot comes from --slot or MODKIT_SLOT. There is no default: slot 1 is the user's own game and is refused.
 MODKIT_RUN names the run (screenshots go to <runs.dir>/<run>/screenshots) and is the owner of the slot lock.
@@ -30,7 +31,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
+import shlex
 import shutil
 import struct
 import subprocess
@@ -112,9 +115,10 @@ def wait_for(fn, timeout: float = 30.0, interval: float = 0.5, desc: str = "cond
         v = fn()
         if v:
             return v
-        if clock() >= end:
+        remaining = end - clock()
+        if remaining <= 0:
             raise WaitTimeout(f"timed out after {timeout:g} s waiting for {desc}")
-        sleep(interval)
+        sleep(min(interval, remaining))
 
 
 def file_size(p: str) -> int:
@@ -276,18 +280,18 @@ class Image:
                 g += seg[i + 1] >= 25 and seg[i + 1] > 1.5 * seg[i] and seg[i + 1] > 1.5 * seg[i + 2]
         return g / n if n else 0.0
 
-    def png(self) -> bytes:
+    def png(self, level: int = 6) -> bytes:
         def chunk(kind: bytes, payload: bytes) -> bytes:
             return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
         stride = self.width * 3
         raw = b"".join(b"\x00" + self.rgb[y * stride:(y + 1) * stride] for y in range(self.height))
         ihdr = struct.pack(">IIBBBBB", self.width, self.height, 8, 2, 0, 0, 0)
-        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, level)) + chunk(b"IEND", b"")
 
     def save(self, path: str) -> str:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with open(path, "wb") as f:
-            f.write(self.png())
+            f.write(self.png(level=1))
         return path
 
 
@@ -701,6 +705,42 @@ class Game:
     def screenshot(self) -> Image:
         return grab_window(self.need_window())
 
+    def wait_change(self, timeout: float = 0.4) -> Image:
+        """Observe a new nonblank frame. Use a separate readiness check before acting on it."""
+        hwnd = self.need_window(wait=0)
+        before = grab_window(hwnd)
+
+        def changed():
+            current = grab_window(hwnd)
+            return current if current.rgb != before.rgb and current.rgb.strip(b"\0") else None
+
+        return wait_for(changed, timeout, 0.05, "a changed frame")
+
+    def wait_stable(self, region: tuple[int, int, int, int] | None = None, timeout: float = 0.4) -> Image:
+        """Observe an unchanged, nonblank region for 150 ms. This does not prove level readiness."""
+        hwnd = self.need_window(wait=0)
+        previous = None
+        since = 0.0
+
+        def stable():
+            nonlocal previous, since
+            current = grab_window(hwnd)
+            left, top, right, bottom = region or (0, 0, current.width, current.height)
+            if not (0 <= left < right <= current.width and 0 <= top < bottom <= current.height):
+                raise GameCtlError("wait_stable region must be inside the frame")
+            pixels = current.rgb if region is None else b"".join(
+                current.rgb[(y * current.width + left) * 3:(y * current.width + right) * 3]
+                for y in range(top, bottom)
+            )
+            now = time.monotonic()
+            if pixels != previous or not pixels.strip(b"\0"):
+                previous, since = pixels, now
+            elif now - since >= 0.15:
+                return current
+            return None
+
+        return wait_for(stable, timeout, 0.05, "a stable frame region")
+
     def shot(self, path: str) -> str:
         if not path.lower().endswith(".png"):
             path += ".png"
@@ -740,40 +780,42 @@ class Game:
                                   f"(is {self.cfg['harness']['word_file']} next to the plugin?)")
         return h
 
-    def key(self, spec: str, hold: float = 0.06) -> None:
+    def key(self, spec: str, hold: float | None = None) -> None:
         """A key press as window messages. spec: 'esc', 'i', 'f5', 'ctrl+s'. Modifier state is also given to the
         harness block, because the game asks the keyboard state, not the message."""
         *mods, name = [p.lower() for p in spec.split("+")] if len(spec) > 1 else [spec]
         if name not in VK or any(m not in MOD_BITS for m in mods):
             raise GameCtlError(f"unknown key {spec!r}")
+        timing = self.cfg["input"]
         hwnd = self.need_window()
         hn = self.harness()
         if hn:
             hn.set_mods(mods)
         for m in mods:
             post(hwnd, WM_KEYDOWN, VK[m], key_lparam(VK[m], False, False, map_vk(VK[m])))
-        time.sleep(0.03)
+        time.sleep(timing["key_lead"])
         vk, ext = VK[name], name in EXTENDED
         post(hwnd, WM_KEYDOWN, vk, key_lparam(vk, ext, False, map_vk(vk)))
-        time.sleep(hold)
+        time.sleep(timing["key_hold"] if hold is None else hold)
         post(hwnd, WM_KEYUP, vk, key_lparam(vk, ext, True, map_vk(vk)))
         for m in reversed(mods):
             post(hwnd, WM_KEYUP, VK[m], key_lparam(VK[m], False, True, map_vk(VK[m])))
         if hn:
             hn.set_mods(())
-        time.sleep(0.15)
+        time.sleep(timing["key_settle"])
 
     def type_text(self, text: str) -> None:
         hwnd = self.need_window()
         for ch in text:
             post(hwnd, WM_CHAR, ord(ch), 1)
-            time.sleep(0.03)
+            time.sleep(self.cfg["input"]["char_interval"])
 
     def click(self, fx: float, fy: float, button: str = "left", move_only: bool = False, mods=(),
-              hold: float = 0.08) -> None:
+              hold: float | None = None) -> None:
         """Click at a fraction (0..1) of the client area. The game reads the position and buttons from the harness
         block, so the real cursor never moves; window messages are posted as well. hold: seconds the button stays
         down (a long hold on the ground walks the character, also with shift)."""
+        timing = self.cfg["input"]
         hwnd = self.need_window()
         hn = self.need_harness()
         hn.activate()  # only clicks take the virtual cursor; `release` gives it back
@@ -785,10 +827,10 @@ class Game:
 
         hn.move(x - 4, y - 4)  # a click that arrives without a hover first is ignored by most buttons
         post(hwnd, WM_MOUSEMOVE, 0, lp(x - 4, y - 4))
-        time.sleep(0.2)
+        time.sleep(timing["hover_lead"])
         hn.move(x, y)
         post(hwnd, WM_MOUSEMOVE, 0, lp(x, y))
-        time.sleep(0.4)
+        time.sleep(timing["hover"])
         if move_only:
             return
         down, up = (WM_LBUTTONDOWN, WM_LBUTTONUP) if button == "left" else (WM_RBUTTONDOWN, WM_RBUTTONUP)
@@ -797,12 +839,12 @@ class Game:
         try:
             hn.buttons(bit)
             post(hwnd, down, bit, lp(x, y))
-            time.sleep(hold)
+            time.sleep(timing["button_hold"] if hold is None else hold)
         finally:  # Ctrl+C or an error mid-hold must not leave a button or shift down
             hn.buttons(0)
             hn.set_mods(())
             post(hwnd, up, 0, lp(x, y))
-        time.sleep(0.4)
+        time.sleep(timing["click_settle"])
 
     def copy_log(self, fx: float, fy: float, settle: float = 0.5) -> str:
         """Click the Combat Log's "Copy to Clipboard" button at (fx, fy), return the text and restore the clipboard."""
@@ -825,9 +867,13 @@ class Game:
     def console(self, cmd: str, timeout: float = 10.0) -> bool:
         """Run a console line through the harness. True when the console handled it. Raises GameUnavailable when
         the harness is not reachable; returns False when it did not answer in time."""
+        answered, result = self._console_command(cmd, timeout)
+        return answered and result == 1
+
+    def _console_command(self, cmd: str, timeout: float) -> tuple[bool, int]:
         answered, result = self.need_harness().run_command(cmd, timeout)
         self.log(f"console {cmd!r} -> " + (str(result) if answered else f"no answer in {timeout:g} s"))
-        return answered and result == 1
+        return answered, result
 
     def console_mark(self) -> int:
         return file_size(self.cfg.console_file(self.slot))
@@ -837,10 +883,14 @@ class Game:
 
     def console_text(self, cmd: str, settle: float = 0.6) -> str:
         """console() plus the lines the plugin appended to the console output file for it."""
+        return self._console_capture(cmd, settle)[0]
+
+    def _console_capture(self, cmd: str, settle: float = 0.6) -> tuple[str, bool]:
         mark = self.console_mark()
-        self.console(cmd)
-        time.sleep(settle)
-        return self.console_new(mark)
+        answered, result = self._console_command(cmd, 10.0)
+        if not answered:
+            time.sleep(settle)
+        return self.console_new(mark), answered and result == 1
 
     def wait_console(self, needle: str, mark: int, timeout: float = 15.0) -> str:
         """Wait until `needle` is in the console output written after `mark`; returns that new text."""
@@ -1046,6 +1096,45 @@ class Game:
 # ---------------------------------------------------------------- cli
 
 
+COMMANDS = ("status", "start", "stop", "shot", "key", "click", "console", "harness",
+            "release", "pair", "moved", "cursor", "hold", "copylog", "wait_change", "wait_stable", "run")
+
+
+def duration(arg: str) -> float:
+    seconds = float(arg)
+    if not 0 <= seconds < math.inf:
+        raise GameCtlError("duration must be a finite, non-negative number of seconds")
+    return seconds
+
+
+def run_lines(g: Game, lines) -> int:
+    """Dispatch one command per line through the same slot and driver."""
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        started = time.monotonic()
+        try:
+            words = shlex.shlex(line, posix=True)
+            words.whitespace_split = True
+            words.commenters = words.escape = ""
+            cmd, *args = words
+            g.require_lock()
+            if cmd == "sleep" and len(args) == 1:
+                time.sleep(duration(args[0]))
+            elif cmd in COMMANDS and cmd != "run":
+                rc = _run(g, argparse.Namespace(cmd=cmd, args=args), batch=True)
+                if rc:
+                    return rc
+            else:
+                raise GameCtlError(f"invalid batch action {cmd!r}")
+        except (GameCtlError, OSError, ValueError, SystemExit) as exc:
+            raise GameCtlError(f"batch line {number}: {exc}") from exc
+        finally:
+            print(f"line {number} ({time.monotonic() - started:.3f} s): {line}", flush=True)
+    return 0
+
+
 def run_screens_dir(cfg: tc.Config) -> str:
     run = tc.env_run() or "adhoc"
     return os.path.join(cfg.run_dir(run), cfg["runs"]["screenshots_dir"])
@@ -1069,8 +1158,7 @@ def main(argv: list[str] | None = None) -> int:
     tc.add_config_arg(ap)
     ap.add_argument("--slot", type=int, help="slot number (or MODKIT_SLOT); slot 1 is refused")
     ap.add_argument("--owner", help="the lock owner this run acts as (default MODKIT_RUN)")
-    ap.add_argument("cmd", nargs="?", choices=("status", "start", "stop", "shot", "key", "click", "console", "harness",
-                                                  "release", "pair", "moved", "cursor", "hold", "copylog"))
+    ap.add_argument("cmd", nargs="?", choices=COMMANDS)
     ap.add_argument("args", nargs="*")
     argv = sys.argv[1:] if argv is None else list(argv)
     own = split_own_options(argv)  # pair and moved parse their own options, in any position: hand them the rest raw
@@ -1092,14 +1180,14 @@ def main(argv: list[str] | None = None) -> int:
             raise GameCtlError("set MODKIT_RUN=<lane> or pass --owner <lane>")
         g = Game(cfg, slot, owner=owner)
         return _run(g, a)
-    except (tc.ConfigError, GameCtlError) as e:
+    except (tc.ConfigError, GameCtlError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
 
-def _run(g: Game, a) -> int:
+def _run(g: Game, a, *, batch: bool = False) -> int:
     c, args = a.cmd, a.args
-    if c not in ("status", "start"):
+    if not batch and c not in ("status", "start"):
         g.require_lock()
     if c == "status":
         print(f"slot {g.slot}: {g.cfg.slot_dir(g.slot)}; running pids {g.pids() or '-'}; "
@@ -1158,8 +1246,30 @@ def _run(g: Game, a) -> int:
                 g.need_harness().release()  # the game reads the real mouse and keyboard again
             print(f"held {o.button} {o.ms} ms at {o.x:g},{o.y:g}")
     elif c == "console":
-        text = g.console_text(" ".join(args))
+        cmd = " ".join(args)
+        if batch:
+            text, handled = g._console_capture(cmd)
+        else:
+            text, handled = g.console_text(cmd), True
         print(text.rstrip() or "(no output captured)")
+        if not handled:
+            raise GameCtlError("console command was not handled")
+    elif c == "run":
+        if len(args) != 1:
+            raise GameCtlError("run needs one action file or - for stdin")
+        if args[0] == "-":
+            return run_lines(g, sys.stdin)
+        with open(args[0], encoding="utf-8-sig") as script:
+            return run_lines(g, script)
+    elif c == "wait_change":
+        if len(args) > 1:
+            raise GameCtlError("wait_change takes an optional timeout in seconds")
+        g.wait_change(duration(args[0]) if args else 0.4)
+    elif c == "wait_stable":
+        if len(args) not in (0, 1, 5):
+            raise GameCtlError("wait_stable takes [TIMEOUT [LEFT TOP RIGHT BOTTOM]] in pixels")
+        region = tuple(map(int, args[1:])) if len(args) == 5 else None
+        g.wait_stable(region, duration(args[0]) if args else 0.4)
     elif c == "harness":
         g.harness_switch((args[:1] or ["on"])[0] == "on")
     elif c in ("pair", "moved"):

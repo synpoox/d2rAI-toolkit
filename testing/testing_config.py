@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
 from typing import Any
@@ -90,6 +91,16 @@ DEFAULTS: dict[str, Any] = {
     "runs": {
         "dir": "~/modkit-runs",         # lock directories, run folders, release-install state
         "screenshots_dir": "screenshots",
+    },
+    "input": {
+        "hover_lead": 0.20,
+        "hover": 0.40,
+        "button_hold": 0.08,
+        "click_settle": 0.40,
+        "key_lead": 0.03,
+        "key_hold": 0.06,
+        "key_settle": 0.15,
+        "char_interval": 0.03,
     },
     "checks": {
         "modules": ["example_checks"],  # modules that register checks with @check
@@ -211,6 +222,13 @@ class Config:
         names = [self.save_name(k).lower() for k in range(1, g["slot_count"] + 1)]
         if len(set(names)) != len(names):  # a shared save folder would let one slot's run change another's characters
             raise ConfigError("saves.slot1_name and saves.slot_name give two slots the same save folder")
+        timings = self.data["input"]
+        if not isinstance(timings, dict):
+            raise ConfigError("input must be a table")
+        for name in DEFAULTS["input"]:
+            seconds = timings[name]
+            if type(seconds) not in (int, float) or not 0 <= seconds < math.inf:
+                raise ConfigError(f"input.{name} must be a finite, non-negative number of seconds")
 
     # ------------------------------------------------------------ slots
 

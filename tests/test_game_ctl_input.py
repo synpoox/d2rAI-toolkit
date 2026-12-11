@@ -1,7 +1,10 @@
 """game_ctl hold (click with a long press) and the clipboard-preserving Combat Log copy, with the low level mocked."""
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +26,7 @@ class FakeHarness:
 
 def fake_game(hn):
     g = game_ctl.Game.__new__(game_ctl.Game)
+    g.cfg = game_ctl.tc.Config({})
     g.need_window = lambda wait=20.0: 1
     g.need_harness = lambda: hn
     return g
@@ -58,6 +62,63 @@ class Hold(unittest.TestCase):
 
     def test_plain_click_still_taps(self):
         self.assertIn(0.08, self.run_click()[1])
+
+    def test_click_timing_can_be_overridden(self):
+        hn, sleeps = FakeHarness(), []
+        game = fake_game(hn)
+        game.cfg = game_ctl.tc.Config({"input": {"hover": 0.05, "button_hold": 0.03}})
+        with mock.patch.object(game_ctl, "client_size", return_value=(100, 100)), \
+                mock.patch.object(game_ctl, "post"), mock.patch.object(game_ctl.time, "sleep", sleeps.append):
+            game.click(0.5, 0.5)
+        self.assertEqual(sleeps, [0.2, 0.05, 0.03, 0.4])
+
+
+class Batch(unittest.TestCase):
+    def test_file_and_stdin_dispatch_the_same_actions(self):
+        for stdin in (False, True):
+            with self.subTest(stdin=stdin), tempfile.TemporaryDirectory() as directory:
+                script = '# open inventory\nkey i\n\nclick .5 .3 right shift\nshot "item grid"\n'
+                path = Path(directory, "actions.txt")
+                path.write_text(script, encoding="utf-8-sig")
+                game = mock.Mock()
+                output = io.StringIO()
+                with mock.patch.object(game_ctl.tc, "load"), mock.patch.object(game_ctl, "Game", return_value=game), \
+                        mock.patch.object(game_ctl, "run_screens_dir", return_value=directory), \
+                        mock.patch.object(sys, "stdin", io.StringIO(script)), contextlib.redirect_stdout(output):
+                    self.assertEqual(game_ctl.main(["--slot", "2", "--owner", "lane", "run",
+                                                    "-" if stdin else str(path)]), 0)
+                game.key.assert_called_once_with("i")
+                game.click.assert_called_once_with(0.5, 0.3, "right", mods=["shift"])
+                game.shot.assert_called_once_with(str(Path(directory, "item grid")))
+                self.assertEqual(game.require_lock.call_count, 4)  # entry plus one check per action
+                self.assertRegex(output.getvalue(), r"line 5 \(\d+\.\d{3} s\)")
+
+    def test_batch_stops_on_unhandled_console(self):
+        game = mock.Mock()
+        game._console_capture.return_value = ("rejected", False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(game_ctl.GameCtlError, "batch line 2"):
+                game_ctl.run_lines(game, ["key i", "console invalid", "key esc"])
+        game.key.assert_called_once_with("i")
+
+
+class ConditionWaits(unittest.TestCase):
+    def test_stability_needs_a_nonblank_frame_and_a_stable_interval(self):
+        blank = game_ctl.Image(1, 1, b"\0\0\0")
+        first = game_ctl.Image(1, 1, b"\x01\x01\x01")
+        drawn = game_ctl.Image(1, 1, b"\x02\x02\x02")
+        game = fake_game(FakeHarness())
+        now = [0.0]
+        with mock.patch.object(game_ctl, "grab_window", side_effect=[blank, first, drawn, drawn, drawn, drawn, drawn]), \
+                mock.patch.object(game_ctl.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(game_ctl, "wait_for", wraps=lambda fn, timeout, interval, desc: real_wait(
+                    fn, timeout, interval, desc, clock=lambda: now[0],
+                    sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))):
+            self.assertIs(game.wait_stable(), drawn)
+        self.assertGreaterEqual(now[0], 0.25)
+
+
+real_wait = game_ctl.wait_for
 
 
 class Clipboard(unittest.TestCase):
