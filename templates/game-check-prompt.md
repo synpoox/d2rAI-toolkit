@@ -16,6 +16,9 @@ INSTALL NOTE: `<project-specific facts, e.g. "install never builds maps; a missi
 
 ## Proof steps (this PR's own code paths only)
 
+Group predictable setup and proof actions into one tool call per sequence. Use the execution controls in
+`d2r-in-game-testing` and inspect a screenshot when it determines the next action.
+
 1. `<action>`. Pass: `<the one observation that passes>`.
 
 Pass/fail on asserts counts only this PR's paths and combat. Known pre-existing asserts, noted and not failed: `<issue numbers, or none>`.

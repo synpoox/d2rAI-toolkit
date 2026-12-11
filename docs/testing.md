@@ -235,6 +235,21 @@ python testing/game_ctl.py --slot 2 harness on|off         # create / remove the
 python testing/game_ctl.py --slot 2 stop
 ```
 
+Batch predictable actions in one tool call and inspect screenshots where the next action depends on them.
+Set the provider's foreground wait or yield above the expected duration. In Codex, allow at least
+30 seconds for an action chain and 180 seconds for startup where supported. If the tool caps its yield,
+wait on the returned session. Skip shell sleeps beside driver commands. Use `wait_for` or `wait_log` for
+additional conditions.
+
+For example, run these PowerShell lines together when the character is already in game:
+
+```powershell
+python testing/game_ctl.py --slot 2 key i
+if ($LASTEXITCODE -eq 0) { python testing/game_ctl.py --slot 2 shot inventory }
+```
+
+Inspect the inventory before choosing an item.
+
 Take the lock first with `game_slots.py lock`. When the slot is free, `start` takes it for you as a manual (`pid=0`)
 lock of `MODKIT_RUN`, so it does not look stale when the command ends. Only `unlock` removes it.
 
