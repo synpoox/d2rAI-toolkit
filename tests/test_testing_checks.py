@@ -278,6 +278,39 @@ class RunTests(unittest.TestCase):
         rep, game = self.run_all(run_id="g2", keep=True)
         self.assertEqual((game.started, game.stopped), (1, 0))
 
+    def test_action_timing_excludes_startup_from_active_time(self):
+        now = [0.0]
+        game = FakeGame()
+
+        def start():
+            game.running = True
+            now[0] += 120
+
+        def click(x, y, mods):
+            now[0] += 0.5
+            raise game_ctl.GameCtlError("click failed")
+
+        def stop():
+            now[0] += 2
+
+        game.start, game.click, game.stop = start, click, stop
+
+        def check(ctx):
+            ctx.ensure_running()
+            ctx.game.click(0.5, 0.25, mods=("shift",))
+
+        self.add("click", check)
+        with mock.patch.object(gc.time, "monotonic", lambda: now[0]):
+            report, _ = self.run_all(game=game, run_id="timed")
+        report = report.as_dict()
+        self.assertEqual((report["duration_s"], report["startup_s"], report["elapsed_s"]), (0.5, 120, 122.5))
+        result = report["results"][0]
+        self.assertEqual((result["status"], result["duration_s"]), ("fail", 0.5))
+        self.assertEqual((report["actions"][-1]["action"], report["actions"][-1]["duration_s"]), ("stop", 2))
+        self.assertEqual(result["actions"][-1], {"action": "click", "args": [0.5, 0.25],
+                                                "kwargs": {"mods": ["shift"]}, "duration_s": 0.5,
+                                                "error": "GameCtlError"})
+
     def test_a_game_that_was_already_running_is_left_running(self):
         self.add("a", lambda ctx: ctx.ensure_running())
         game = FakeGame()

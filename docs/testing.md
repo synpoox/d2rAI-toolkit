@@ -257,7 +257,20 @@ owned slot, prints each line's elapsed time and stops on failure, including an u
 command. A batch also accepts `sleep SECONDS` for cases that need a deliberate delay.
 
 The `[input]` table in [the example config](../testing/testing.example.toml) sets hover, button hold,
-key and post-input timings in seconds. `wait_change [TIMEOUT]` waits for frame pixels to change.
+key and post-input timings in seconds. If the game misses modifier clicks at the shorter defaults,
+restore the earlier timings in the slot config:
+
+```toml
+[input]
+hover_lead = 0.20
+hover = 0.40
+button_hold = 0.08
+click_settle = 0.40
+key_hold = 0.06
+key_settle = 0.15
+```
+
+`wait_change [TIMEOUT]` waits for frame pixels to change.
 `wait_stable [TIMEOUT [LEFT TOP RIGHT BOTTOM]]` waits for a nonblank frame or pixel region to stay
 unchanged for 150 ms. Both default to a 0.4-second timeout. Use the game's readiness evidence for
 level transitions. A change or a stable image alone cannot establish that streaming has finished.
@@ -459,9 +472,29 @@ Everything a run writes goes to `<runs.dir>/<run id>/`:
 
 | File | Content |
 |---|---|
-| `results.json` | `run_id`, `slot`, `started`, `finished`, `duration_s`, `counts` (pass / fail / skip), and for each check: `name`, `tags`, `status`, `message`, `duration_s`, `screenshots` (paths relative to the run folder), `log`. |
+| `results.json` | Run metadata, pass/fail/skip counts, check results, and timings. The runner and each check list their Game calls under `actions`, with arguments, duration and exception type on failure. Screenshot paths are relative to the run folder. |
 | `summary.txt` | The same in text: `PASS name (1.2 s) message`, one line per check, then its screenshots. |
 | `screenshots/<check>-<name>.png` | The game window's client area, as PNG. |
+
+`duration_s` measures active check time. Time spent in `Game.start()` appears separately as
+`startup_s`. `elapsed_s` measures the runner from setup through cleanup. When a game is already
+running, the caller measures the launcher or cold startup separately. Action timings include work
+inside that call, so a screenshot's capture is part of its `shot` timing.
+
+### Compare driver latency
+
+In one locked slot, start the same test character in town with panels closed. Compare a baseline
+checkout with the current batch driver using the same slot configuration. To try input timings,
+copy the config and pass it as `--after-config`.
+
+```sh
+python testing/benchmark_actions.py --slot 2 --before <baseline>/testing/game_ctl.py
+```
+
+The replay alternates profiles for three trials per case and reports median active time and driver
+invocations. Startup and agent turnaround are outside the replay. Inspect the captured panels and
+confirm matching outcomes before comparing times. Pair this with the slot's actual inventory,
+modifier-click, dialogue and HD/legacy checks before changing timing defaults.
 
 `game_ctl.py shot NAME` outside a run saves under the run named by `MODKIT_RUN`, else `adhoc`.
 
