@@ -29,6 +29,7 @@ add_library(plugin_common STATIC
 	src/level_palette.cpp
 	src/log.cpp
 	src/off_switch.cpp
+	src/part_registry.cpp
 	src/parts.cpp
 	src/sig.cpp
 )
@@ -56,7 +57,7 @@ if(PROJECT_IS_TOP_LEVEL)
 	set_target_properties(plugin_common_guard_test_core PROPERTIES
 		OUTPUT_NAME D2RCore RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
 	# One executable per test file: tests/<name>.cpp builds plugin_common_<name> (add the name here).
-	foreach(test guard_test fail_closed_test ai_registry_test calib_test level_palette_test parts_test sig_test sig_dump_test)
+	foreach(test guard_test fail_closed_test ai_registry_test calib_test level_palette_test part_registry_test parts_test sig_test sig_dump_test)
 		add_executable(plugin_common_${test} tests/${test}.cpp)
 		target_link_libraries(plugin_common_${test} PRIVATE plugin_common)
 		if(MSVC)
