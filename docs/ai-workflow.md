@@ -408,9 +408,10 @@ Per bug:
 ## 12. Using the skills from another project (local plugin)
 
 The toolkit's single source of truth for the `d2r-*` skills is `.agents/skills/`. Codex and Antigravity can use
-the canonical skills from the toolkit checkout. For Claude Code sessions in a mod repository, register the
-toolkit checkout as a local plugin marketplace. The marketplace (`.claude-plugin/marketplace.json`) registers
-`d2r-toolkit`, and its plugin manifest (`.claude-plugin/plugin.json`) loads the same skill directory.
+the canonical skills from the toolkit checkout. To load the skills in Claude Code in either the toolkit or a mod
+repository, register the toolkit checkout as a local plugin marketplace. The marketplace
+(`.claude-plugin/marketplace.json`) registers `d2r-toolkit`, and its plugin manifest
+(`.claude-plugin/plugin.json`) loads the same skill directory.
 
 One-time setup, in your user settings (`~/.claude/settings.json`; merge these keys into the file, keep your other
 settings). Replace `<path-to-toolkit>` with the absolute path of your toolkit checkout (use forward slashes on
@@ -435,6 +436,8 @@ after editing them with `claude plugin validate <path-to-toolkit>`.
 
 Notes:
 
+- Claude Code v2.1.277 or later can read the toolkit's [`AGENTS.md`](../AGENTS.md) directly. If a local or
+  ancestor `CLAUDE.md` takes precedence, check [Claude Code's project instruction settings](https://code.claude.com/docs/en/memory#agentsmd).
 - A marketplace added from a local path is read in place, not copied: pulling the toolkit changes the skills at the
   next session start or after `/reload-plugins`.
 - Invoke a Claude Code plugin skill with its namespace, for example `/d2r-toolkit:d2r-skill`.

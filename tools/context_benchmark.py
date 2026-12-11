@@ -32,9 +32,9 @@ def at(revision, path):
 
 
 def historical_skill_dir(revision):
-    # The pinned comparison revisions predate the migration to .agents/skills.
-    canonical = ".agents/skills"
-    return canonical if git("ls-tree", revision, canonical) else ".claude/skills"
+    # Before the migration, .agents/skills could contain pointer stubs alongside the full skills.
+    legacy = ".claude/skills"
+    return legacy if git("ls-tree", revision, legacy) else ".agents/skills"
 
 
 def count(encode, chunks):

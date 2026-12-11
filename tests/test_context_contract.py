@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from modkit import knowledge, lane
 from modkit.__main__ import main
-from tools import context_budget
+from tools import context_benchmark, context_budget
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -170,6 +170,11 @@ class LaneTests(unittest.TestCase):
 
 
 class ContextDocsTests(unittest.TestCase):
+    def test_benchmark_prefers_full_historical_skills_over_pointer_stubs(self):
+        trees = {".claude/skills": b"legacy tree", ".agents/skills": b"pointer tree"}
+        with patch.object(context_benchmark, "git", side_effect=lambda *args: trees[args[-1]]):
+            self.assertEqual(context_benchmark.historical_skill_dir("mixed"), ".claude/skills")
+
     def test_modkit_imports_beside_a_mod_tools_package(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "tools").mkdir()
