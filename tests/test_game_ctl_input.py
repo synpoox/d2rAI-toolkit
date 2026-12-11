@@ -61,16 +61,16 @@ class Hold(unittest.TestCase):
         self.assertEqual(posts[-1], game_ctl.WM_LBUTTONUP)
 
     def test_plain_click_still_taps(self):
-        self.assertIn(0.08, self.run_click()[1])
+        self.assertEqual(self.run_click()[1], [0.016, 0.05, 0.03, 0.10])
 
     def test_click_timing_can_be_overridden(self):
         hn, sleeps = FakeHarness(), []
         game = fake_game(hn)
-        game.cfg = game_ctl.tc.Config({"input": {"hover": 0.05, "button_hold": 0.03}})
+        game.cfg = game_ctl.tc.Config({"input": {"hover": 0.40, "button_hold": 0.08}})
         with mock.patch.object(game_ctl, "client_size", return_value=(100, 100)), \
                 mock.patch.object(game_ctl, "post"), mock.patch.object(game_ctl.time, "sleep", sleeps.append):
             game.click(0.5, 0.5)
-        self.assertEqual(sleeps, [0.2, 0.05, 0.03, 0.4])
+        self.assertEqual(sleeps, [0.016, 0.40, 0.08, 0.10])
 
 
 class Batch(unittest.TestCase):

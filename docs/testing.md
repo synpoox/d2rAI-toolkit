@@ -257,7 +257,20 @@ owned slot, prints each line's elapsed time and stops on failure, including an u
 command. A batch also accepts `sleep SECONDS` for cases that need a deliberate delay.
 
 The `[input]` table in [the example config](../testing/testing.example.toml) sets hover, button hold,
-key and post-input timings in seconds. `wait_change [TIMEOUT]` waits for frame pixels to change.
+key and post-input timings in seconds. If the game misses modifier clicks at the shorter defaults,
+restore the earlier timings in the slot config:
+
+```toml
+[input]
+hover_lead = 0.20
+hover = 0.40
+button_hold = 0.08
+click_settle = 0.40
+key_hold = 0.06
+key_settle = 0.15
+```
+
+`wait_change [TIMEOUT]` waits for frame pixels to change.
 `wait_stable [TIMEOUT [LEFT TOP RIGHT BOTTOM]]` waits for a nonblank frame or pixel region to stay
 unchanged for 150 ms. Both default to a 0.4-second timeout. Use the game's readiness evidence for
 level transitions. A change or a stable image alone cannot establish that streaming has finished.

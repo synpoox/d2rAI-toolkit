@@ -79,14 +79,14 @@ words = []                                      # words written into word_file, 
 cursor_start = [800, 450]
 
 [input]
-# Seconds. The defaults retain the established background input timings.
-hover_lead = 0.20
-hover = 0.40
-button_hold = 0.08
-click_settle = 0.40
+# Seconds. Increase the click timings if the background game misses modifier clicks.
+hover_lead = 0.016
+hover = 0.05
+button_hold = 0.03
+click_settle = 0.10
 key_lead = 0.03
-key_hold = 0.06
-key_settle = 0.15
+key_hold = 0.03
+key_settle = 0.10
 char_interval = 0.03
 
 [runs]
