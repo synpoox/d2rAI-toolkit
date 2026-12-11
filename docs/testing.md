@@ -241,14 +241,26 @@ Set the provider's foreground wait or yield above the expected duration. In Code
 wait on the returned session. Skip shell sleeps beside driver commands. Use `wait_for` or `wait_log` for
 additional conditions.
 
-For example, run these PowerShell lines together when the character is already in game:
+For example, send this batch over stdin when the character is already in game:
 
 ```powershell
-python testing/game_ctl.py --slot 2 key i
-if ($LASTEXITCODE -eq 0) { python testing/game_ctl.py --slot 2 shot inventory }
+@'
+key i
+shot inventory
+'@ | python testing/game_ctl.py --slot 2 run -
 ```
 
-Inspect the inventory before choosing an item.
+Inspect the inventory before choosing an item. Use `run actions.txt` to reuse a saved batch. Each
+nonblank line uses a driver verb with CLI arguments, such as `click .5 .3 right` or `console help`.
+Quote arguments containing spaces. Lines beginning with `#` are comments. The driver requires an
+owned slot, prints each line's elapsed time and stops on failure, including an unhandled console
+command. A batch also accepts `sleep SECONDS` for cases that need a deliberate delay.
+
+The `[input]` table in [the example config](../testing/testing.example.toml) sets hover, button hold,
+key and post-input timings in seconds. `wait_change [TIMEOUT]` waits for frame pixels to change.
+`wait_stable [TIMEOUT [LEFT TOP RIGHT BOTTOM]]` waits for a nonblank frame or pixel region to stay
+unchanged for 150 ms. Both default to a 0.4-second timeout. Use the game's readiness evidence for
+level transitions. A change or a stable image alone cannot establish that streaming has finished.
 
 Take the lock first with `game_slots.py lock`. When the slot is free, `start` takes it for you as a manual (`pid=0`)
 lock of `MODKIT_RUN`, so it does not look stale when the command ends. Only `unlock` removes it.
