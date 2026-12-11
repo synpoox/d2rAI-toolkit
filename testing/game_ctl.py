@@ -254,18 +254,30 @@ class Image:
         m = sum(v) / len(v)
         return m, (sum((x - m) ** 2 for x in v) / len(v)) ** 0.5
 
-    def signature(self, box: tuple[int, int, int, int] | None = None, cols: int = 12, rows: int = 16) -> bytes:
+    def signature(self, box: tuple[int, int, int, int] | None = None, cols: int = 12, rows: int = 16,
+                  *, step: int = 1) -> bytes:
         """Grey cell averages (cols x rows) of a region: a small fingerprint of fixed screen art such as a menu
         panel. Compare two with signature_distance."""
         l, t, r, b = box or (0, 0, self.width, self.height)
         w, h = max(r - l, 1), max(b - t, 1)
-        grey = self.grey_values((l, t, l + w, t + h))
+        if step < 1:
+            raise ValueError("signature step must be positive")
+        grey = self.grey_values((l, t, l + w, t + h)) if step == 1 else None
+        rgb, stride = self.rgb, self.width * 3
         out = bytearray()
         for cy in range(rows):
             for cx in range(cols):
                 x0, x1 = cx * w // cols, max((cx + 1) * w // cols, cx * w // cols + 1)
                 y0, y1 = cy * h // rows, max((cy + 1) * h // rows, cy * h // rows + 1)
-                cell = [grey[y * w + x] for y in range(y0, y1) for x in range(x0, x1)]
+                if grey is not None:
+                    cell = [grey[y * w + x] for y in range(y0, y1) for x in range(x0, x1)]
+                else:
+                    # Vary the grid phase by cell so a seam cannot track the same gap across the whole frame.
+                    dx = min((cx + cy) % step, x1 - x0 - 1)
+                    dy = min((cx + 2 * cy) % step, y1 - y0 - 1)
+                    cell = [(rgb[i] * 299 + rgb[i + 1] * 587 + rgb[i + 2] * 114) // 1000
+                            for y in range(t + y0 + dy, t + y1, step)
+                            for i in range(y * stride + (l + x0 + dx) * 3, y * stride + (l + x1) * 3, step * 3)]
                 out.append(sum(cell) // len(cell))
         return bytes(out)
 
