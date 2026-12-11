@@ -32,9 +32,9 @@ py -3 -m venv .venv-hd
 ```
 
 Install from `mcp/requirements.txt` to add the server. Its [setup guide](../mcp/README.md) covers Claude Code and Codex.
-Claude discovers [d2r-hd](../.claude/skills/d2r-hd/SKILL.md) through the toolkit plugin. Codex discovers
-[the workspace skill](../.agents/skills/d2r-hd/SKILL.md) when the toolkit is a workspace root. In a mod workspace,
-point the project's agent instructions at the workflow in its toolkit checkout.
+The canonical [d2r-hd skill](../.agents/skills/d2r-hd/SKILL.md) lives in `.agents/skills/`, the single source of
+truth for Claude Code, Codex, and Antigravity. Claude Code loads it through the toolkit plugin. In a mod workspace,
+point the project's agent instructions at the skill in its toolkit checkout.
 
 Copy [the example](../assetkit/assetkit.example.toml) to `assetkit.toml` in the toolkit root or point `ASSETKIT_CONFIG` to your
 copy. Keep work and caches outside Git. If `[game] dir` is a test slot, map it to its lock in `[locks]`
@@ -128,8 +128,8 @@ paths and imports to `assetkit` (`hdkit/` to `assetkit/`, `tests/test_hdkit_` to
 `assetkit.`, `HDKIT_` to `ASSETKIT_`), and keep the upstream credits as they are.
 
 Audit changed imports, runtime tools and documentation links before staging new supporting paths. Resolve conflicts
-on top of local safety and Windows fixes. Review upstream changes to `.claude/skills/d2r-hd/SKILL.md` and
-`LICENSE` separately, carrying procedure details into the referenced guides and keeping the two skill entry points
+on top of local safety and Windows fixes. Review upstream changes to the HD skill and `LICENSE` separately,
+carrying procedure details into the referenced guides and keeping the canonical `.agents/skills/d2r-hd/SKILL.md`
 short. Update the recorded SHA and path list with the sync. Run the default suite, then run it with the optional
 MCP requirements installed. Check context budgets, privacy, the CLI and stdio tools, and render an edited synthetic
 particle offline. Use `git diff --check` and verify that the existing slot, plugin, release and CI code still uses

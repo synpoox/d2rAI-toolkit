@@ -1,4 +1,4 @@
-# d2rAI-toolkit: instructions for Claude
+# d2rAI-toolkit: repository instructions
 
 This repo (d2rAI-toolkit; Python package and CLI `modkit`) is a toolkit for building Diablo II: Resurrected mods, up to full overhauls, from D2R's own files and
 engine. This file is for working on the toolkit itself. For working on a mod that uses it, see the `d2r-toolkit`
@@ -8,7 +8,7 @@ The plugin template targets D2RLoader 1.4.0-beta with PluginSDK ABI 5.
 ## Layout
 `modkit/` (the Python toolkit), `knowledge/` (engine facts), `docs/`, `templates/`, `testing/`, `release/`,
 `downloader/`, `plugin-template/`, `tools/` (including `tools/check_public.py`, the privacy scan, see rule 4),
-`tests/`, `examples/showcase/` and `.claude/skills/`. What each holds is in the `d2r-toolkit` skill. `docs/` holds
+`tests/`, `examples/showcase/` and `.agents/skills/`. What each holds is in the `d2r-toolkit` skill. `docs/` holds
 testing.md, release.md, distribution.md and downloader.md, and the method in ai-workflow.md.
 
 ## Rules
@@ -40,4 +40,4 @@ testing.md, release.md, distribution.md and downloader.md, and the method in ai-
 ## Consumer guide
 What the toolkit offers, where, and the craft rules a mod follows (data before code, start from vanilla, build and
 validate, respect the limits, no game files in a mod, saves) are in the skill
-`.claude/skills/d2r-toolkit/SKILL.md`; plugins and the game image are in `d2r-engine`. Keep it in step with this file when a rule that applies to both changes.
+`.agents/skills/d2r-toolkit/SKILL.md`; plugins and the game image are in `d2r-engine`. Keep it in step with this file when a rule that applies to both changes.

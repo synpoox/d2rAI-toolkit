@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from modkit import knowledge, lane
 from modkit.__main__ import main
-from tools import context_budget
+from tools import context_benchmark, context_budget
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertTrue(hit["text"].rstrip().endswith("| R |"))
         self.assertIn("**R** read from the dumped image", hit["table_context"])
         self.assertEqual(self.cli("address", "--symbol", "NoSuchSymbol")[0], 1)
-        self.assertEqual(self.cli("get", "../CLAUDE", "--section", "Rules")[0], 2)
+        self.assertEqual(self.cli("get", "../AGENTS", "--section", "Rules")[0], 2)
 
     def test_workflow_get_is_cited_and_does_not_load_the_manual(self):
         args = ("get", "docs/testing", "--section", "The test character")
@@ -69,7 +69,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn(hit["source_sha256"], output)
         self.assertIn("Continue with --start-line", output)
         self.assertNotIn("The harness protocol", output)
-        self.assertEqual(self.cli("get", "docs/../CLAUDE", "--section", "Rules")[0], 2)
+        self.assertEqual(self.cli("get", "docs/../AGENTS", "--section", "Rules")[0], 2)
 
     def test_compact_address_keeps_build_provenance_and_evidence_legend(self):
         code, output, error = self.cli("address", "--symbol", "ClientFindUnit", "--format", "text")
@@ -170,6 +170,11 @@ class LaneTests(unittest.TestCase):
 
 
 class ContextDocsTests(unittest.TestCase):
+    def test_benchmark_prefers_full_historical_skills_over_pointer_stubs(self):
+        trees = {".claude/skills": b"legacy tree", ".agents/skills": b"pointer tree"}
+        with patch.object(context_benchmark, "git", side_effect=lambda *args: trees[args[-1]]):
+            self.assertEqual(context_benchmark.historical_skill_dir("mixed"), ".claude/skills")
+
     def test_modkit_imports_beside_a_mod_tools_package(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "tools").mkdir()
@@ -180,11 +185,9 @@ class ContextDocsTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
     def test_skill_links_resolve(self):
-        skills = sorted((knowledge.ROOT / ".claude/skills").glob("*/SKILL.md"))
+        skills = sorted((knowledge.ROOT / ".agents/skills").glob("*/SKILL.md"))
         self.assertEqual(len(skills), 18)
-        codex_hd = knowledge.ROOT / '.agents/skills/d2r-hd/SKILL.md'
-        self.assertIn('../../../.claude/skills/d2r-hd/SKILL.md', codex_hd.read_text(encoding='utf-8'))
-        self.assertFalse(list((knowledge.ROOT / ".claude/skills").glob("*/reference.md")))
+        self.assertFalse(list((knowledge.ROOT / ".agents/skills").glob("*/reference.md")))
         index = knowledge.Index()
         for path in skills:
             with self.subTest(path=path.parent.name):

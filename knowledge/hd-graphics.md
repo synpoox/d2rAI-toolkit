@@ -5,7 +5,7 @@ files are needed even in HD. A mod overrides any file by shipping the same path 
 
 Classic art carried into HD has its own pages: maps and the minimap in [hd-maps.md](hd-maps.md), monsters (sprite cards,
 facing, 3D models) in [hd-monsters.md](hd-monsters.md), the offline viewer, its calibration and the in-game sign-off in
-[hd-viewer.md](hd-viewer.md). The tools are the `assetkit/` package; the skill is `.claude/skills/d2r-hd`.
+[hd-viewer.md](hd-viewer.md). The tools are the `assetkit/` package; the skill is `.agents/skills/d2r-hd`.
 
 ## `.sprite` (SpA1) format
 

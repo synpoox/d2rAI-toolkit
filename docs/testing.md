@@ -554,7 +554,7 @@ Do not put them under captured or use them to clear a missing runtime mode.
 
 ### Slot commands for a lane
 
-The [testing skill](../.claude/skills/d2r-in-game-testing/SKILL.md) sets the sequence and safety rules.
+The [testing skill](../.agents/skills/d2r-in-game-testing/SKILL.md) sets the sequence and safety rules.
 Set `MODKIT_RUN=<lane>` for every run and `MODKIT_PROJECT=<project>` when a slot registry is configured. Set
 `MODKIT_TESTING_CONFIG` unless using `./modkit-testing.toml`. PowerShell uses `$env:NAME='value'`.
 Run the Python scripts below from `<toolkit>/testing/` or use their full paths.
@@ -683,7 +683,7 @@ python -m unittest discover -s tests -p "test_testing_*.py"
 ## Who runs the check
 
 Agents run in-game checks themselves, in a slot; the human is asked only when a check needs one (a real-player
-judgement, input the harness cannot send, or the human's own game). The required order and safety rules are in the `d2r-in-game-testing` skill (`.claude/skills/d2r-in-game-testing/SKILL.md`).
+judgement, input the harness cannot send, or the human's own game). The required order and safety rules are in the `d2r-in-game-testing` skill (`.agents/skills/d2r-in-game-testing/SKILL.md`).
 
 Hand off only for harness-inaccessible input (for example Item Spawner double-click), real-player judgement,
 the owner's game, or 5 minutes without progress. A progressing check may run longer. On a stall, stop your

@@ -185,8 +185,8 @@ Start big. This is the kind of change the toolkit is for: a new game system that
 
 This is a multi-lane project, not one prompt and done. A good agent says so, and plans it like this.
 
-**1. Reads the rules and the limits.** [d2r-toolkit skill](.claude/skills/d2r-toolkit/SKILL.md) says data before code. The request matches the
-[`d2r-engine`](.claude/skills/d2r-engine/SKILL.md) skill and [new-game-systems.md](knowledge/new-game-systems.md).
+**1. Reads the rules and the limits.** [d2r-toolkit skill](.agents/skills/d2r-toolkit/SKILL.md) says data before code. The request matches the
+[`d2r-engine`](.agents/skills/d2r-engine/SKILL.md) skill and [new-game-systems.md](knowledge/new-game-systems.md).
 [engine-limits.md](knowledge/engine-limits.md) shapes the design before a line is written:
 
 | Limit | What it means for maps |
@@ -264,7 +264,7 @@ Smaller jobs follow the same rules in one step:
 > Add a frost version of Whirlwind for the Barbarian in `..\mymod`. It should replace Double Throw, do cold damage
 > and have its own icon.
 
-The agent uses the [`d2r-skill`](.claude/skills/d2r-skill/SKILL.md) skill. A class has exactly 30 skills, so it
+The agent uses the [`d2r-skill`](.agents/skills/d2r-skill/SKILL.md) skill. A class has exactly 30 skills, so it
 *replaces* Double Throw (same row id, tree slot and save byte), clones Whirlwind and writes one op:
 
 ```json
@@ -284,8 +284,8 @@ with 0 errors, installs with the game closed, and adds a row to the project's `T
 | [`assetkit/`](docs/assetkit.md) | Optional offline HD asset viewer, maps, models, sprite-to-3D, particle tools and MCP server |
 | [`modkit/`](modkit/) | The Python toolkit (`py -3 -m modkit -h`): CASC reading, tables, strings, UI layouts, sprites/PNG/DC6, HD maps, patch ops, the `skill` op, validator, installer, save editor |
 | [`knowledge/`](knowledge/README.md) | How D2R works for modders: limits, new game systems, tables, HD art, layouts, strings, saves, reverse engineering, addresses, debugging, porting |
-| [`.claude/skills/`](.claude/skills/) | Step-by-step guides the agent follows ([list below](#skills)) |
-| [`.claude/skills/d2r-toolkit/SKILL.md`](.claude/skills/d2r-toolkit/SKILL.md) | The agent's standing instructions and rules for a mod; [`CLAUDE.md`](CLAUDE.md) is for working on the toolkit itself |
+| [`.agents/skills/`](.agents/skills/) | Step-by-step guides the agent follows ([list below](#skills)) |
+| [`.agents/skills/d2r-toolkit/SKILL.md`](.agents/skills/d2r-toolkit/SKILL.md) | The agent's standing instructions and rules for a mod; [`AGENTS.md`](AGENTS.md) is for working on the toolkit itself |
 | [`docs/`](docs/README.md) | Guides for running a project: AI workflow, testing, releases, [distribution](docs/distribution.md) (own host, GitHub, Nexus Mods), downloader |
 | [`templates/`](templates/) | Fill-in files: orchestrator prompt, handoff, lane rules, lane prompt, plan, changelog, owner update |
 | [`plugin-template/`](plugin-template/README.md) | D2RLoader plugin skeleton (C++): guards, off-switch, status command, a new skill function, an inline hook |
@@ -298,27 +298,27 @@ with 0 errors, installs with the game closed, and adds a row to the project's `T
 
 ## Skills
 
-Skills live in [`.claude/skills/`](.claude/skills/). The agent picks the right one from your request; you can also
+Skills live in [`.agents/skills/`](.agents/skills/). The agent picks the right one from your request; you can also
 name it ("use d2r-port").
 
 | Skill | Use it for |
 |---|---|
-| [`d2r-mod-setup`](.claude/skills/d2r-mod-setup/SKILL.md) | Set up the toolkit; create, build, install and run a mod; test characters |
-| [`d2r-skill`](.claude/skills/d2r-skill/SKILL.md) | New or reworked skills: functions, damage, tooltip, tree slot, icon, missiles, states, HD animation |
-| [`d2r-items`](.claude/skills/d2r-items/SKILL.md) | Base items, uniques, sets, runewords, affixes, drops, vendors, item art |
-| [`d2r-monsters`](.claude/skills/d2r-monsters/SKILL.md) | Monsters, bosses, monster skills, spawns, area levels, difficulty |
-| [`d2r-hd`](.claude/skills/d2r-hd/SKILL.md) | HD effects, maps, automap, model conversion and offline art review |
-| [`d2r-ui`](.claude/skills/d2r-ui/SKILL.md) | Inventory, stash and cube grids, panels, widget layouts, skill tree |
-| [`d2r-cube`](.claude/skills/d2r-cube/SKILL.md) | Horadric Cube recipes and their condition limits |
-| [`d2r-engine`](.claude/skills/d2r-engine/SKILL.md) | D2RLoader plugins, new engine functions, Ghidra reverse engineering |
-| [`d2r-in-game-testing`](.claude/skills/d2r-in-game-testing/SKILL.md) | Run a check in the real game in a slot: lock, install, cheats, warp, screenshots that settle it, test character, testing rules |
-| [`d2r-test-characters`](.claude/skills/d2r-test-characters/SKILL.md) | A geared test character from a plain request: build, gear tier and purpose, written into a save |
-| [`d2r-debug`](.claude/skills/d2r-debug/SKILL.md) | Crashes, asserts, lost characters, wrong behaviour: logs, symptom to cause, bisecting |
-| [`d2r-crash`](.claude/skills/d2r-crash/SKILL.md) | A player's crash report: addresses to functions, who caused it, a fix with evidence |
-| [`d2r-port`](.claude/skills/d2r-port/SKILL.md) | Port a classic 1.10 / 1.13c-era mod to D2R (with its creators' permission), table by table, with its DLL rules in a plugin |
-| [`d2r-orchestrator`](.claude/skills/d2r-orchestrator/SKILL.md) | Route a project over several agents: lanes, models, game slots, separate review, squash merges, handoff |
-| [`d2r-project-conventions`](.claude/skills/d2r-project-conventions/SKILL.md) | Issues, PRs, branch names, merge gate, worktree and junction hygiene; agent scaffold in `templates/agents/` |
-| [`d2r-release`](.claude/skills/d2r-release/SKILL.md) | Ship a version: bump, player changelog, fail-fast publish, verify, release pages |
+| [`d2r-mod-setup`](.agents/skills/d2r-mod-setup/SKILL.md) | Set up the toolkit; create, build, install and run a mod; test characters |
+| [`d2r-skill`](.agents/skills/d2r-skill/SKILL.md) | New or reworked skills: functions, damage, tooltip, tree slot, icon, missiles, states, HD animation |
+| [`d2r-items`](.agents/skills/d2r-items/SKILL.md) | Base items, uniques, sets, runewords, affixes, drops, vendors, item art |
+| [`d2r-monsters`](.agents/skills/d2r-monsters/SKILL.md) | Monsters, bosses, monster skills, spawns, area levels, difficulty |
+| [`d2r-hd`](.agents/skills/d2r-hd/SKILL.md) | HD effects, maps, automap, model conversion and offline art review |
+| [`d2r-ui`](.agents/skills/d2r-ui/SKILL.md) | Inventory, stash and cube grids, panels, widget layouts, skill tree |
+| [`d2r-cube`](.agents/skills/d2r-cube/SKILL.md) | Horadric Cube recipes and their condition limits |
+| [`d2r-engine`](.agents/skills/d2r-engine/SKILL.md) | D2RLoader plugins, new engine functions, Ghidra reverse engineering |
+| [`d2r-in-game-testing`](.agents/skills/d2r-in-game-testing/SKILL.md) | Run a check in the real game in a slot: lock, install, cheats, warp, screenshots that settle it, test character, testing rules |
+| [`d2r-test-characters`](.agents/skills/d2r-test-characters/SKILL.md) | A geared test character from a plain request: build, gear tier and purpose, written into a save |
+| [`d2r-debug`](.agents/skills/d2r-debug/SKILL.md) | Crashes, asserts, lost characters, wrong behaviour: logs, symptom to cause, bisecting |
+| [`d2r-crash`](.agents/skills/d2r-crash/SKILL.md) | A player's crash report: addresses to functions, who caused it, a fix with evidence |
+| [`d2r-port`](.agents/skills/d2r-port/SKILL.md) | Port a classic 1.10 / 1.13c-era mod to D2R (with its creators' permission), table by table, with its DLL rules in a plugin |
+| [`d2r-orchestrator`](.agents/skills/d2r-orchestrator/SKILL.md) | Route a project over several agents: lanes, models, game slots, separate review, squash merges, handoff |
+| [`d2r-project-conventions`](.agents/skills/d2r-project-conventions/SKILL.md) | Issues, PRs, branch names, merge gate, worktree and junction hygiene; agent scaffold in `templates/agents/` |
+| [`d2r-release`](.agents/skills/d2r-release/SKILL.md) | Ship a version: bump, player changelog, fail-fast publish, verify, release pages |
 
 ## Knowledge index
 
@@ -421,7 +421,7 @@ We'd rather tell you now than have you find out later:
 
 No, and it never should. `modkit fetch` reads the game files from your own install into `d2r-data/`, which is
 git-ignored, as are build outputs, dumps and saves. A built mod contains only what you changed. Rule 1 in
-[the d2r-toolkit skill](.claude/skills/d2r-toolkit/SKILL.md) tells the agent the same.
+[the d2r-toolkit skill](.agents/skills/d2r-toolkit/SKILL.md) tells the agent the same.
 </details>
 
 <details>
@@ -443,8 +443,8 @@ plugins check the image itself.
 <details>
 <summary><b>Can I use another AI tool instead of Claude Code?</b></summary>
 
-Yes. [The d2r-toolkit skill](.claude/skills/d2r-toolkit/SKILL.md), the other skills and the knowledge base are plain Markdown, and `modkit` is a normal CLI.
-Point your agent's instruction file (for example `AGENTS.md`) at `.claude/skills/d2r-toolkit/SKILL.md` and tell it to read the matching
+Yes. [The d2r-toolkit skill](.agents/skills/d2r-toolkit/SKILL.md), the other skills and the knowledge base are plain Markdown, and `modkit` is a normal CLI.
+Point your agent's instruction file (for example `AGENTS.md`) at `.agents/skills/d2r-toolkit/SKILL.md` and tell it to read the matching
 `SKILL.md` for each job. The workflow guide also covers mixing providers.
 </details>
 

@@ -7,8 +7,8 @@ the table below.
 
 | I want to... | Read |
 |---|---|
-| Install the toolkit and build my first mod | [d2r-mod-setup skill](../.claude/skills/d2r-mod-setup/SKILL.md) |
-| Know what the agent is told to do (and not do) | [d2r-toolkit skill](../.claude/skills/d2r-toolkit/SKILL.md) |
+| Install the toolkit and build my first mod | [d2r-mod-setup skill](../.agents/skills/d2r-mod-setup/SKILL.md) |
+| Know what the agent is told to do (and not do) | [d2r-toolkit skill](../.agents/skills/d2r-toolkit/SKILL.md) |
 | See a small mod that builds with 0 errors | [examples/showcase](../examples/showcase/) |
 | Look up a patch operation | [knowledge/modkit-ops.md](../knowledge/modkit-ops.md) |
 | Copy a ready patch (Terror Zones off) | [examples/patches/](../examples/patches/no-terror-zones.json) |
@@ -71,7 +71,7 @@ The [knowledge base](../knowledge/README.md) is the reference for the engine and
 |---|---|
 | [plugin-template/README.md](../plugin-template/README.md) | The D2RLoader plugin skeleton: build, guards, off-switch, status command, examples |
 | [new-game-systems.md](../knowledge/new-game-systems.md) | Planning a whole new system (for example a mapping system) as data plus plugin parts |
-| [d2r-engine skill](../.claude/skills/d2r-engine/SKILL.md) | When to write a plugin, and how to find the code with Ghidra |
+| [d2r-engine skill](../.agents/skills/d2r-engine/SKILL.md) | When to write a plugin, and how to find the code with Ghidra |
 
 ## Contributing to the toolkit
 
