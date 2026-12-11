@@ -30,7 +30,7 @@ import game_ctl  # noqa: E402
 from game_ctl import GameCtlError, Image  # noqa: E402
 
 SETTLE = 3.0        # seconds after a warp before the first shot (the level loads)
-TOGGLE = 1.5        # seconds after the toggle key before the shot
+TOGGLE = 0.4        # seconds after the toggle key before the shot
 LIGHT = 12          # item_lightradius value; a few levels above the default makes a dark map readable
 LIGHT_STAT = "item_lightradius"
 MOVED_MIN = 2.0     # world subtiles; less than this is not a move (a tile is 5 subtiles)
@@ -72,6 +72,24 @@ def identical(shot: Image, other: Image, noise: float = 0.0, tol: float = IDENTI
     """True when `other` is the same picture as `shot`: within `tol`, and within NOISE_FACTOR times `noise`, the
     distance between two shots of the same scene (fire and monsters move even when nothing changed)."""
     return distance(shot, other) <= max(tol, NOISE_FACTOR * noise)
+
+
+def pair_distances(hd: Image, repeat: Image, legacy: Image) -> tuple[float, float]:
+    """HD-to-legacy distance and HD noise. Confirm small differences at full resolution."""
+    size = (hd.width, hd.height)
+    if any((frame.width, frame.height) != size for frame in (repeat, legacy)):
+        return distance(hd, legacy), distance(hd, repeat)
+
+    def distances(step):
+        first = hd.signature(step=step)
+        return (game_ctl.signature_distance(first, legacy.signature(step=step)),
+                game_ctl.signature_distance(first, repeat.signature(step=step)))
+
+    d, noise = distances(4)
+    # A sparse grid can miss a thin seam. Confirm apparent matches and near-threshold results with all pixels.
+    # Allow one IDENTICAL_MAX of error in the comparison and in the measurement scaled by NOISE_FACTOR.
+    sampled_threshold = max(IDENTICAL_MAX, NOISE_FACTOR * (noise + IDENTICAL_MAX)) + IDENTICAL_MAX
+    return distances(1) if d <= sampled_threshold else (d, noise)
 
 
 def parse_warp(text: str) -> tuple[int, int | None, int | None]:
@@ -192,7 +210,7 @@ def pair(game, name: str, warp: str, out_dir: str, light: int = LIGHT, settle: f
     sleep(settle)
     hd = shoot(game)
     sleep(NOISE_WAIT)
-    noise = distance(hd, shoot(game))
+    repeat = shoot(game)
     game.key(toggle_key)
     try:
         sleep(toggle_wait)
@@ -200,8 +218,8 @@ def pair(game, name: str, warp: str, out_dir: str, light: int = LIGHT, settle: f
     finally:
         game.key(toggle_key)
         sleep(toggle_wait)
-    d = distance(hd, legacy)
-    same = identical(hd, legacy, noise)
+    d, noise = pair_distances(hd, repeat, legacy)
+    same = d <= max(IDENTICAL_MAX, NOISE_FACTOR * noise)
     log(f"{name}: HD-to-legacy distance {d:.2f}, HD noise {noise:.2f}")
     if same:
         log(f"warning {name}: HD and legacy shots are identical (did `{toggle_key}` toggle? is the game in HD?)")

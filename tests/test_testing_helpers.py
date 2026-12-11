@@ -22,6 +22,23 @@ def flat(w, h, rgb):
     return Image(w, h, bytes(rgb) * (w * h))
 
 
+def panel_fixture(*, seam=False, missing_detail=False, lit=False):
+    """Synthetic panel art. The one-pixel seam and small missing detail exercise the sampling grid."""
+    width, height = 192, 192
+    pixels = bytearray()
+    for y in range(height):
+        for x in range(width):
+            grey = 72 + 8 * ((x // 24 + y // 24) % 2)
+            if lit:
+                grey += 24
+            if seam and x == 53 and 12 <= y < 180:
+                grey = 240
+            if not missing_detail and 107 <= x < 117 and 91 <= y < 102:
+                grey = 140
+            pixels.extend((grey, grey, grey))
+    return Image(width, height, pixels)
+
+
 class Pure(unittest.TestCase):
     def test_side_by_side(self):
         a, b = flat(2, 2, (255, 0, 0)), flat(2, 2, (0, 0, 255))
@@ -63,6 +80,20 @@ class Pure(unittest.TestCase):
         self.assertFalse(ch.identical(a, b))
         self.assertTrue(ch.identical(a, b, noise=2.0))  # within 3 x noise
         self.assertFalse(ch.identical(a, b, noise=0.5))
+
+    def test_pair_distances_preserve_fixture_verdicts_and_noise_tolerance(self):
+        hd = panel_fixture()
+        repeat = panel_fixture(missing_detail=True)
+        for legacy in (hd, repeat, panel_fixture(seam=True), panel_fixture(lit=True, missing_detail=True)):
+            with self.subTest(legacy=legacy):
+                expected = ch.distance(hd, legacy)
+                expected_noise = ch.distance(hd, repeat)
+                distance, noise = ch.pair_distances(hd, repeat, legacy)
+                self.assertAlmostEqual(distance, expected, delta=ch.IDENTICAL_MAX)
+                self.assertAlmostEqual(noise, expected_noise, delta=ch.IDENTICAL_MAX)
+                self.assertEqual(distance <= max(ch.IDENTICAL_MAX, ch.NOISE_FACTOR * noise),
+                                 ch.identical(hd, legacy, expected_noise))
+        self.assertFalse(ch.identical(hd, panel_fixture(seam=True), ch.distance(hd, repeat)))
 
 
 class FakeHarness:
@@ -106,6 +137,18 @@ def pos_game(x=100, y=200, level=189, idx=POS):
 
 
 class Flows(unittest.TestCase):
+    def test_clear_pair_samples_each_frame_once(self):
+        frames = [flat(8, 8, (value,) * 3) for value in (10, 11, 35)]
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            calls = [stack.enter_context(mock.patch.object(frame, "signature", wraps=frame.signature))
+                     for frame in frames]
+            sleeps = []
+            _, same = ch.pair(FakeGame(frames), "pair", "1", directory, sleep=sleeps.append, log=lambda _: None)
+        self.assertFalse(same)
+        self.assertEqual(sleeps, [3.0, 0.5, 0.4, 0.4])
+        for signature in calls:
+            signature.assert_called_once_with(step=4)
+
     def test_pair_saves_and_warns(self):
         hd, leg = flat(8, 8, (1, 2, 3)), flat(8, 8, (200, 100, 50))
         with tempfile.TemporaryDirectory() as d:
