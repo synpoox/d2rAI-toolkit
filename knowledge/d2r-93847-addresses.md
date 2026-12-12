@@ -330,7 +330,7 @@ Stack merge facts (pd2-resurrected#1326, read in the dump and Ghidra; none of it
 
 - One hook at `0x375960` covers the drop-onto merge, ground pickup and vendor buys on the server, and the client's cursor guess, with the same answer. Client and server share the image.
 - Not called by the cube (`cube_stacks.cpp` counts its own stacks), nor by the stash save path (`0x41a730`). Maps are not `AdvancedStashStackable`, so the RotW stash tabs do not matter.
-- Split (Ctrl+click) is not settled statically: D2R has no stack split of its own; D2RLoader's `ItemService::splitStack` (outside the image) takes N-1 back. Whether the N-1 keeps stats such as `cartographer_map_level` (564) and `map_force_event` (553) is unknown and needs a game check.
+- Split (Ctrl+click) is not settled statically: D2R has no stack split of its own; D2RLoader's `ItemService::splitStack` (outside the image) takes N-1 back. Seen in game (build 93847, a stack of normal maps, [pd2-resurrected#1503](https://github.com/synpoox/pd2-resurrected/pull/1503), for #1499): a `map_force_event` (553) layer 1 = 3, set on the source with `SetUnitStat` just before the split, was not on the new piece; the source kept it. The piece had `cartographer_map_level` (564) = 87 like the source, which the report puts down to the piece's own creation, not a copy. Writing 564 onto it again doubled it on the server unit (174) while the client copy and the save kept 87. Other stats were not tested.
 - Stat reads: `UnitStatEntries` (`0x2f84b0`) returns all layers of a stat; `UnitStat` (`0x2f5020`) and `0x2f48c0` are the single-value getters (D2RCore jumps; call them, do not walk the stat list by hand).
 
 ## Portals and objects
@@ -365,7 +365,7 @@ Stack merge facts (pd2-resurrected#1326, read in the dump and Ghidra; none of it
 | `0x32cae0` | AutoMap.txt loader: matches LevelName against 36 names (table `0x1cfe110`, 0x10 bytes each); unmatched -> assert `ii < NUM_LEVEL_TYPES`, type 0 |
 | `0x2a9a8e0` | 36 x 8-byte row ranges per level type (followed by another object at `0x2a9aa00`) |
 | `0x2a9a8c8` | automap rows vector: data pointer, +8 count; row 0x20 bytes: +0 type, +4 tile type, +8 u8 style (0xff any), +9/+0xa start/end sequence (start 0xff any), +0xc four cels, +0x1c cel count |
-| `0x32bdf0` | (levelType, tileType, style, sequence) -> cel or -1: automap tile lookup, **no bounds check on levelType**. Hooked; entry `48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20` |
+| `0x32bdf0` | (levelType, tileType, style, sequence) -> cel or -1: automap tile lookup, **no bounds check on levelType**. Hooked (pd2-resurrected `plugin/core-ui/level_automap.cpp`, found by signature); entry `48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20` |
 | `0x2372a40` | pointer to the automap seed {lo, hi} |
 | `0x3da650` | level-entry finder: with levels.txt `Position` (level record +0x90) set it picks the arrival spot with `0x3dac20`, a random room from the maze's entry-room table (count at level +0x200, entries at +0x34, stride 0xc); an empty table gives (0, 0) and `0x3289a0` then reads `[rdx+0x50]` of null |
 | `0xd5fe0` / `0xd5710` / `0xd1710` | per-character map memory (`<char>.map`, `.ma0`-`.ma3`): save / load / level switch. 100 buckets indexed by levels `Layer` directly; the loader rejects a cel >= 1499 by writing the node's own offset into its `next` (the next save loops for ever) |
