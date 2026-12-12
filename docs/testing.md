@@ -623,7 +623,7 @@ Run the Python scripts below from `<toolkit>/testing/` or use their full paths.
 |---|---|
 | Choose and lock one allowed slot | `game_slots.py status`, then `game_slots.py lock <N> <lane> --wait 0` |
 | Check ownership before installing or stopping | `game_slots.py check <N> <lane>` |
-| Back up the slot's mod | [Rename it in place](#back-up-a-slots-mod-by-renaming-it) before installing a test build. |
+| Back up the slot's mod | [Rename it in place](#back-up-a-slots-mod-by-renaming-it) before installing a whole test build (`slot_install.py`, or `install_plugins.ps1 -Data`). A plugin-only install goes into the existing mod: do not rename it away first. |
 | Install built mod | `slot_install.py --slot <N> <project>`. For plugin-only use `powershell -ExecutionPolicy Bypass -File <toolkit>/tools/install_plugins.ps1 -Game <N> -Project <mod> -Plugins <name>`. For releases see [Test what players get](#test-what-players-get). |
 | Verify savepath | `game_checks.py --module stock_checks run slot-savepath --slot <N>`. `--module` precedes `run`. Plain `modkit install` writes the project save path, not the slot's. |
 | Start and control | `game_ctl.py --slot <N> start`, then `game_ctl.py --slot <N> console "<line>"` (one line at a time). |
@@ -872,7 +872,7 @@ What went wrong in real test runs.
 | `the game window is minimized or has no size` | The window was minimized. The tool restores it without taking focus; try again. |
 | A screenshot is black | The game was still loading, or the window is on a monitor that was switched off. Wait with `wait_for` on a non-blank screen. |
 | `modkit install` says the game is running | It refuses while any `D2R.exe` or `D2RLoader.exe` runs on the machine, in any slot. Stop the games, install, start again. |
-| `restore` says the install is older and kept its backup in `<slot>.release-backup` | Installed before backups were renamed in place. With the game closed, rename the release in `mods/<Mod>` aside, move `<slot>.release-backup/<Mod>` back, then delete `release-install.json` from the state folder. |
+| `restore` says the install is older and kept its backup in `<slot>.release-backup` | Installed before backups were renamed in place. With the game closed, rename the release in `mods/<Mod>` aside, move `<slot>.release-backup/<Mod>` back, copy `<slot>.release-backup/loader-config.bak` over the slot's loader config, then delete `release-install.json` from the state folder. |
 | `could not rename ...` | A release install or restore stopped at a rename. The message says where the original, the release and `<Mod>` are; nothing else changed. Close whatever holds the folder open, then rerun. |
 | `the manifest does not match the channel's sha256` | A half-published release or a cache. Wait a minute and retry; see [release.md](./release.md). |
 | A check passes on your install and players crash | Your install is not the release package. Use `release_install.py` and run the check again. |

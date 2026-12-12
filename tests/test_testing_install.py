@@ -343,6 +343,41 @@ class InstallTests(SiteBase):
         self.assertEqual((bak / "dev-only.txt").read_text(), "developer install")
         self.assertTrue(os.path.exists(ri.state_file(self.cfg, 2)))
 
+    def test_legacy_state_is_refused_before_anything_moves(self):
+        build_site(self.site_dir)
+        self.prepare_slot()
+        self.install()
+        Path(ri.state_file(self.cfg, 2)).write_text('{"version": "0.9"}')
+        for act in (self.install, lambda: ri.restore(self.cfg, 2, owner="lane-a", log=self.log.append)):
+            with self.assertRaisesRegex(ri.ReleaseError, "older install"):
+                act()
+        self.assertTrue(Path(self.cfg.mod_dir(2), "MyMod.mpq", "modinfo.json").is_file())
+        self.assertEqual(self.aside("release-test"), [])
+
+    def test_a_backup_that_is_not_beside_the_mod_is_refused(self):
+        build_site(self.site_dir)
+        self.prepare_slot()
+        self.install()
+        elsewhere = Path(self.cfg.slot_dir(3), "mods", "MyMod.pre-release-x")
+        elsewhere.mkdir(parents=True)
+        Path(ri.state_file(self.cfg, 2)).write_text(json.dumps({"backup": str(elsewhere)}))
+        with self.assertRaisesRegex(ri.ReleaseError, "not beside"):
+            ri.restore(self.cfg, 2, owner="lane-a", log=self.log.append)
+        self.assertTrue(elsewhere.is_dir())
+        self.assertTrue(Path(self.cfg.mod_dir(2), "MyMod.mpq", "modinfo.json").is_file())
+
+    def test_a_failed_loader_config_restore_moves_nothing(self):
+        build_site(self.site_dir)
+        self.prepare_slot()
+        self.install()
+        with mock.patch.object(ri.shutil, "copy2", side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                ri.restore(self.cfg, 2, owner="lane-a", log=self.log.append)
+        self.assertEqual(self.aside("release-test"), [])
+        ri.restore(self.cfg, 2, owner="lane-a", log=self.log.append)  # a retry finishes the job
+        self.assertEqual(Path(self.cfg.mod_dir(2), "dev-only.txt").read_text(), "developer install")
+        self.assertIn('default_mod = "Other"', Path(self.cfg.loader_config_path(2)).read_text())
+
     def test_rename_aside_never_takes_an_existing_name(self):
         parent = Path(self.dir, "p")
         (parent / "M").mkdir(parents=True)

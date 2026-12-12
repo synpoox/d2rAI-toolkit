@@ -288,9 +288,17 @@ def rename_aside(path: str, tag: str) -> str:
     raise ReleaseError(f"no free name beside {path} for {tag}; nothing moved")
 
 
-def read_state(sf: str) -> dict:
+def recorded_backup(cfg: tc.Config, n: int, sf: str) -> str | None:
+    """The backup an install recorded: a sibling of the slot's mod folder, or None when there was no mod folder."""
     with open(sf, encoding="utf-8") as f:
-        return json.load(f)
+        state = json.load(f)
+    if "backup" not in state:
+        raise ReleaseError(f"{sf} is from an older install that kept its backup in "
+                           f"{os.path.normpath(cfg.slot_dir(n))}.release-backup: put it back by hand (docs/testing.md)")
+    backup, mod = state["backup"], os.path.abspath(cfg.mod_dir(n))
+    if backup and os.path.normcase(os.path.dirname(os.path.abspath(backup))) != os.path.normcase(os.path.dirname(mod)):
+        raise ReleaseError(f"the recorded backup {backup} is not beside {mod}: nothing renamed, check it by hand")
+    return backup
 
 
 def check_slot(cfg: tc.Config, n: int, owner: str | None = None, env: dict | None = None) -> int:
@@ -372,7 +380,7 @@ def install(cfg: tc.Config, n: int, channel: str | None = None, site_spec: str |
     sf = state_file(cfg, n)
     cfg_toml = cfg.loader_config_path(n)
     if os.path.exists(sf):
-        backup = read_state(sf).get("backup")
+        backup = recorded_backup(cfg, n, sf)
         log("the slot already holds a release install: its backup stays, the release is installed again")
         if os.path.lexists(mod):
             log(f"the earlier release is now {rename_aside(mod, 'release-test')}")
@@ -422,11 +430,10 @@ def restore(cfg: tc.Config, n: int, owner: str | None = None, log=print) -> None
     sf, mod = state_file(cfg, n), cfg.mod_dir(n)
     if not os.path.exists(sf):
         raise ReleaseError(f"slot {n} holds no release install (no {sf})")
-    state = read_state(sf)
-    if "backup" not in state:
-        raise ReleaseError(f"{sf} is from an older install that kept its backup in "
-                           f"{os.path.normpath(cfg.slot_dir(n))}.release-backup: put that folder back by hand")
-    backup = state["backup"]
+    backup = recorded_backup(cfg, n, sf)
+    toml_bak = os.path.join(cfg.install_state_dir(n), "loader-config.bak")
+    if os.path.isfile(toml_bak):  # first, so a failure here leaves both folders where they were
+        shutil.copy2(toml_bak, cfg.loader_config_path(n))
     if backup and not os.path.lexists(backup):
         raise ReleaseError(f"the backup {backup} is gone; {mod} still holds the release")
     aside = rename_aside(mod, "release-test") if os.path.lexists(mod) else None
@@ -438,9 +445,7 @@ def restore(cfg: tc.Config, n: int, owner: str | None = None, log=print) -> None
         except OSError as e:
             raise ReleaseError(f"could not rename {backup} back to {mod} ({e}): the original is still at {backup}, "
                                f"nothing is at {mod}, the release is at {aside}") from None
-    toml_bak = os.path.join(cfg.install_state_dir(n), "loader-config.bak")
     if os.path.isfile(toml_bak):
-        shutil.copy2(toml_bak, cfg.loader_config_path(n))
         os.remove(toml_bak)
     os.remove(sf)
     log(f"slot {n}: the previous mod folder and loader config are back")
