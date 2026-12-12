@@ -313,7 +313,7 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
     on this unpublished draft). After the upload the packs are checked by the release's size and digest instead of
     downloaded back (one without a digest is downloaded). Every reused pack (an asset of an earlier release) is
     checked through the release API (package_release.asset_problem, no full download: the packager hashed it) before
-    anything is uploaded, so the release and its feed never go public while a referenced asset is missing.
+    anything is uploaded. With a shared feed, all packs are checked again once the release is public.
     `opener`: replaces urllib's urlopen for those API calls (tests)."""
     import package_release as pr
     version, dist, repo = version.lstrip("v"), Path(dist), cfg["repos"]["github"]
@@ -442,7 +442,7 @@ def publish_assets(cfg: dict, version: str, dist, commit=None, dry_run=False, gh
     url = f"https://github.com/{repo}/releases/tag/{tag}"
     if shared:
         log(f"{url} is public and Latest; now the shared feed")
-        publish_feed(cfg, version, dist, gh=gh, log=log, allow_older=allow_older)
+        publish_feed(cfg, version, dist, gh=gh, log=log, allow_older=allow_older, opener=opener)
     else:
         log(f"{url} is public and Latest; the feed is https://github.com/{repo}/releases/latest/download/{pr.FEED}")
     return url
@@ -461,7 +461,7 @@ def older_than(version: str, other: str) -> bool:
 
 
 def publish_feed(cfg: dict, version: str, dist, dry_run=False, gh=gh_runner, log=print, allow_older=False,
-                 release_public=True) -> bool:
+                 release_public=True, opener=None) -> bool:
     """Merge this product's public release (dist/release-manifest.json) into the shared catalog feed, which is the
     feed.json asset of the release catalog.feed_tag of catalog.feed_repo (created once, by hand, as a pre-release).
 
@@ -471,7 +471,8 @@ def publish_feed(cfg: dict, version: str, dist, dry_run=False, gh=gh_runner, log
     2. Take the lock: upload feed.lock without --clobber; a second publish at the same time fails here and stops.
     3. Download feed.json, replace this product's entry (every other product is kept), check the result with every
        launcher rule and $RESURRECTED_VALIDATE_RELEASE.
-    4. Download feed.json again: it must still be the one merged into, else another publish got in and this one stops.
+    4. Recheck every pack on its public release. Download feed.json again: it must still be the one merged into,
+       else another publish got in and this one stops.
     5. Upload it (--clobber), download it back and compare, drop the lock.
 
     Refuses also when the feed already has another manifest under this release ID (a published release never changes)
@@ -542,7 +543,7 @@ def publish_feed(cfg: dict, version: str, dist, dry_run=False, gh=gh_runner, log
             locked = True
         try:
             return _merge_feed(cfg, man, man_bytes, version, dist, repo, tag, tmp, fetch, again, dry_run, gh, log,
-                               allow_older)
+                               allow_older, opener)
         finally:
             if locked:
                 r = gh(["release", "delete-asset", tag, FEED_LOCK, "-R", repo, "-y"])
@@ -550,7 +551,7 @@ def publish_feed(cfg: dict, version: str, dist, dry_run=False, gh=gh_runner, log
                     log(f"warning: could not drop the feed lock: gh release delete-asset {tag} {FEED_LOCK} -R {repo} -y")
 
 
-def _merge_feed(cfg, man, man_bytes, version, dist, repo, tag, tmp, fetch, again, dry_run, gh, log, allow_older):
+def _merge_feed(cfg, man, man_bytes, version, dist, repo, tag, tmp, fetch, again, dry_run, gh, log, allow_older, opener):
     """publish_feed steps 3-5, with the lock held (or in a dry run)."""
     import package_release as pr
     pid, rid = man["product_id"], man["release_id"]
@@ -575,7 +576,7 @@ def _merge_feed(cfg, man, man_bytes, version, dist, repo, tag, tmp, fetch, again
     out = tmp / pr.FEED
     out.write_bytes(feed_bytes)
     problems = pr.catalog_problems(man, feed, man_bytes, None, feed_bytes)
-    problems += [] if problems else launcher_validation(  # the release is public: its packs are all published
+    problems += [] if problems else launcher_validation(  # pack availability is checked separately below
         dist / pr.CATALOG_MANIFEST, out, reused=[p["content_id"] for p in man.get("packs") or []])
     if problems:
         raise PublishFailed("refusing to publish the shared feed:\n  " + "\n  ".join(problems[:40]))
@@ -589,6 +590,16 @@ def _merge_feed(cfg, man, man_bytes, version, dist, repo, tag, tmp, fetch, again
             f"{rid} would be recommended; kept: {', '.join(kept) or 'none'}")
         log("would run: gh " + subprocess.list2cmdline(upload))
         return True
+    releases = {}  # fresh metadata for every referenced tag, including tags checked before the draft upload
+    for pack in man.get("packs") or []:
+        archive = pack["archive"]
+        try:
+            why = pr.asset_problem(archive["url"], archive["size"], archive["sha256"], opener,
+                                   full=False, releases=releases)
+        except RuntimeError as e:
+            raise PublishFailed(f"cannot verify pack {pack['name']} for the shared feed: {e}\n{again}") from None
+        if why:
+            raise PublishFailed(f"pack {pack['name']} is not available for the shared feed: {why}\n{again}")
     if fetch(tag, repo, pr.FEED, tmp / "recheck") != current_bytes:
         raise PublishFailed(f"the shared feed on {repo} {tag} changed while this release was merged into it (another "
                             f"publish?); nothing was uploaded; {again}")

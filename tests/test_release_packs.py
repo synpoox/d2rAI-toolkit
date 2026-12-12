@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_release_catalog import (FEED_REPO, FEED_TAG, FEED_URL, FILTER, TOML, CatalogBase, FakeGh,  # also puts
-                                  SharedGh)  # release/ on sys.path
+                                  SharedGh, shared_feed_now)  # release/ on sys.path
 from test_release_support import dir_link, make_mod, needs_7z, snapshot
 
 import github_release as gr  # noqa: E402
@@ -619,6 +619,10 @@ class PackGh(FakeGh):
         return super().__call__(args)
 
 
+class SharedPackGh(SharedGh, PackGh):
+    """Fake gh with pack asset metadata on the product draft and a separate shared feed."""
+
+
 @needs_7z
 class PackPublishTests(MainBase):
     def publish(self, out, version, gh, **kw):
@@ -746,12 +750,66 @@ class PackPublishTests(MainBase):
 
     def test_the_shared_feed_check_names_every_pack_reused(self):
         _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        self.publish_to_host(out2, "1.1.0")
         gh = self.shared(out2)
         with self.validator() as runs:
-            self.assertTrue(gr.publish_feed(self.cfg, "1.1.0", out2, gh=gh, log=lambda *_: None))
+            self.assertTrue(gr.publish_feed(self.cfg, "1.1.0", out2, gh=gh, log=lambda *_: None, opener=self.served))
         ids = sorted(p["content_id"] for p in json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())["packs"])
         self.assertEqual(len(ids), 5)
         self.assertEqual(runs, [(pr.CATALOG_MANIFEST, pr.FEED, [], ids)])
+        self.assertEqual(len(gh.feed_uploads()), 1)
+
+    def test_feed_only_aborts_when_a_public_pack_is_missing(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        self.publish_to_host(out2, "1.1.0")
+        gh = self.shared(out2)
+        before = gh.catalog[pr.FEED] = pr.json_bytes(shared_feed_now())
+        (pack,) = out2.glob("pack-*.7z")
+        del self.served.assets[pr.asset_url(self.cfg, "1.1.0", pack.name)]
+        with self.assertRaisesRegex(gr.PublishFailed, "pack layouts is not available for the shared feed"):
+            gr.publish_feed(self.cfg, "1.1.0", out2, gh=gh, log=lambda *_: None, opener=self.served)
+        self.assertEqual(gh.feed_uploads(), [])
+        self.assertEqual(gh.catalog, {pr.FEED: before})
+
+    def test_normal_publish_rechecks_new_and_reused_packs_after_the_release_goes_public(self):
+        _, out2 = self.two_releases({**DATA, "global/tiles/act1/town.ds1": b"x"})
+        self.cfg["catalog"].update(feed_url=FEED_URL, feed_repo=FEED_REPO, feed_tag=FEED_TAG)
+        sums = out2 / "SHA256SUMS"
+        sums.write_text("".join(line + "\n" for line in sums.read_text("utf-8").splitlines()
+                                if not line.endswith("  " + pr.FEED)), encoding="utf-8")
+        man = json.loads((out2 / pr.CATALOG_MANIFEST).read_bytes())
+        core_url = next(p["archive"]["url"] for p in man["packs"] if p["name"] == "core")
+        before = pr.json_bytes(shared_feed_now())
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                host = Served()
+                host.assets.update(self.served.assets)
+                gh = SharedPackGh(feed=before)
+                checks = []
+
+                def opener(req, timeout):
+                    checks.append((gh.public, req.full_url.rsplit("/", 1)[-1]))
+                    if gh.public:
+                        self.assertEqual(gh.feed, before)
+                        for name, data in gh.uploaded.items():
+                            host.assets[pr.asset_url(self.cfg, "1.1.0", name)] = data
+                        if missing:
+                            host.assets.pop(core_url, None)
+                    return host(req, timeout)
+
+                if missing:
+                    with self.assertRaisesRegex(gr.PublishFailed, "pack core is not available for the shared feed"):
+                        self.publish(out2, "1.1.0", gh, opener=opener)
+                    self.assertEqual(gh.feed_uploads(), [])
+                    self.assertEqual(gh.catalog, {pr.FEED: before})
+                else:
+                    self.publish(out2, "1.1.0", gh, opener=opener)
+                    self.assertEqual(len(gh.feed_uploads()), 1)
+                    self.assertIn(b"mymod-1.1.0", gh.feed)
+                self.assertTrue(gh.public)
+                self.assertEqual(checks[:2], [(False, "v1.0.0"), (True, "v1.0.0")])
+                if not missing:
+                    self.assertEqual(checks[2:], [(True, "v1.1.0")])
 
     def test_a_launcher_minimum_below_packs_is_not_put_in_the_shared_feed(self):
         _, text, out = self.main("1.0.0")
