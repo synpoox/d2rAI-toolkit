@@ -623,11 +623,34 @@ Run the Python scripts below from `<toolkit>/testing/` or use their full paths.
 |---|---|
 | Choose and lock one allowed slot | `game_slots.py status`, then `game_slots.py lock <N> <lane> --wait 0` |
 | Check ownership before installing or stopping | `game_slots.py check <N> <lane>` |
+| Back up the slot's mod | [Rename it in place](#back-up-a-slots-mod-by-renaming-it) before installing a test build. |
 | Install built mod | `slot_install.py --slot <N> <project>`. For plugin-only use `powershell -ExecutionPolicy Bypass -File <toolkit>/tools/install_plugins.ps1 -Game <N> -Project <mod> -Plugins <name>`. For releases see [Test what players get](#test-what-players-get). |
 | Verify savepath | `game_checks.py --module stock_checks run slot-savepath --slot <N>`. `--module` precedes `run`. Plain `modkit install` writes the project save path, not the slot's. |
 | Start and control | `game_ctl.py --slot <N> start`, then `game_ctl.py --slot <N> console "<line>"` (one line at a time). |
 | Smoke check of loader output | `game_checks.py run loader-reports --slot <N>`: asserts `checks.expected_plugins`, reads 1.4.0 monitor reports; exit codes of the game are in `exit-codes.json` (from `game_ctl stop`) and in `results.json` of a run that stopped the game. |
 | Stop and return the slot | `game_ctl.py --slot <N> stop`, restore any [DS1 pin](#pin-a-ds1-variant) or release install, `game_slots.py unlock <N> <lane>`, then `game_slots.py status`. `stop` exits 2 and keeps the lock when a process of the slot survives. |
+
+#### Back up a slot's mod by renaming it
+
+With the slot locked by your lane and its game closed:
+
+1. Rename `<slot>\mods\<Mod>` to an unused sibling in the same `mods` folder, such as `<Mod>.pre-test-<time>`.
+2. Install the test build at `<slot>\mods\<Mod>`.
+3. After testing, with the game closed, rename the test build to an unused sibling (`<Mod>.test-<time>`), then
+   rename the original back to `<Mod>`.
+
+Only rename. Never write over an existing folder, never move the mod to Temp or a central backup folder, and never
+copy and delete. If a rename fails, stop: report where the original, the test build and `<Mod>` are, and change nothing
+more. Leave slot paths, junctions (also those inside the mod) and shared caches as they are; a rename keeps a junction
+pointing where it did. `release_install.py` follows these rules on its own.
+
+```powershell
+$t = Get-Date -Format yyyyMMdd-HHmmss; $mods = '<slot>\mods'
+Rename-Item "$mods\<Mod>" "<Mod>.pre-test-$t" -ErrorAction Stop   # fails, never overwrites, if the name is taken
+# ... install the test build, test, stop the game ...
+Rename-Item "$mods\<Mod>" "<Mod>.test-$t" -ErrorAction Stop
+Rename-Item "$mods\<Mod>.pre-test-$t" '<Mod>' -ErrorAction Stop
+```
 
 After reaching the menu with the full plugin set, use the following scan or its shell equivalent.
 New disabled parts count as findings even when the named check passes. Existing hooks can obscure the
@@ -687,8 +710,8 @@ MODKIT_RUN=my-lane python testing/game_slots.py unlock 2 my-lane   # PowerShell:
 | Command | What it does |
 |---|---|
 | `check` | Reads `channels/<channel>.json` and the manifest, verifies the manifest's sha256 and fields. Changes nothing. Needs no slot. |
-| `install --slot N` | Needs the slot lock held by `MODKIT_RUN` and no game running in the slot. Downloads **everything first** and verifies every sha256, then moves the slot's mod folder aside (`<slot>.release-backup`), puts the release in its place, points `modinfo` at the slot's own save folder, and writes the release's launch keys plus `release.extra_launch_args` (default `-w`, windowed, so it can be captured) into the slot's loader config. A failure before the swap changes nothing. |
-| `restore --slot N` | Puts the backed-up mod folder and loader config back. |
+| `install --slot N` | Needs the slot lock held by `MODKIT_RUN` and no game running in the slot. Downloads **everything first** and verifies every sha256, then renames the slot's mod folder to an unused sibling (`mods/<Mod>.pre-release-<time>`), puts the release in its place, points `modinfo` at the slot's own save folder, and writes the release's launch keys plus `release.extra_launch_args` (default `-w`, windowed, so it can be captured) into the slot's loader config. A failure before the swap changes nothing. |
+| `restore --slot N` | Renames the release aside (`mods/<Mod>.release-test-<time>`), renames the original back, and puts the loader config back. A failed rename stops and says where each folder is. Delete the `release-test` folder yourself when you no longer need it. |
 | `status --slot N` | Shows what is installed (`release-install.json` in `<runs.dir>/release-install-sN/`). |
 
 Options: `--channel C` (default `release.channel`), `--site S` (`https://host/path/`, `dir:<folder>` or `file:///folder`;
@@ -849,7 +872,8 @@ What went wrong in real test runs.
 | `the game window is minimized or has no size` | The window was minimized. The tool restores it without taking focus; try again. |
 | A screenshot is black | The game was still loading, or the window is on a monitor that was switched off. Wait with `wait_for` on a non-blank screen. |
 | `modkit install` says the game is running | It refuses while any `D2R.exe` or `D2RLoader.exe` runs on the machine, in any slot. Stop the games, install, start again. |
-| `<slot>.release-backup exists but there is no install record` | A release install was interrupted. Look at the folder; remove it by hand if it holds nothing you need. |
+| `restore` says the install is older and kept its backup in `<slot>.release-backup` | Installed before backups were renamed in place. With the game closed, rename the release in `mods/<Mod>` aside, move `<slot>.release-backup/<Mod>` back, then delete `release-install.json` from the state folder. |
+| `could not rename ...` | A release install or restore stopped at a rename. The message says where the original, the release and `<Mod>` are; nothing else changed. Close whatever holds the folder open, then rerun. |
 | `the manifest does not match the channel's sha256` | A half-published release or a cache. Wait a minute and retry; see [release.md](./release.md). |
 | A check passes on your install and players crash | Your install is not the release package. Use `release_install.py` and run the check again. |
 | Crash in a slot | Keep the loader log and the crash file from `logs.crash_dir`. Your plugin's own log may stop silently when the game dies. `no-new-crash-files` catches it. |

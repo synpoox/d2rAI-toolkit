@@ -17,10 +17,11 @@ The site (release.site_url or --site) is the same static layout the downloader r
 --site can be https://host/path/, dir:<folder> or file:///folder (a local copy, for tests without a network).
 
 install: needs the slot lock held by MODKIT_RUN, never touches slot 1, refuses while a game runs in the slot. It
-downloads and verifies everything first (every sha256) before it changes the slot, then moves the slot's mod folder
-aside (<slot>.release-backup), puts the release in its place, points modinfo at the slot's own save folder and writes
+downloads and verifies everything first (every sha256) before it changes the slot, then renames the slot's mod folder
+to a unique sibling in the same mods folder (<Mod>.pre-release-<time>), puts the release in its place, points modinfo at the slot's own save folder and writes
 the release's launch keys (+ release.extra_launch_args) into the slot's loader config. Only that slot's mod folder is
-replaced. `restore` puts the backup back. --harness-dll copies a harness-enabled build of a plugin over the release's
+replaced. `restore` renames the release aside (<Mod>.release-test-<time>) and renames the original back. Backups are
+only ever renamed in place: never copied, moved elsewhere or written over; a failed rename stops and says what is where. --harness-dll copies a harness-enabled build of a plugin over the release's
 (release builds usually compile the harness out); the release's own file is kept in the state folder.
 
 method: archive = one 7z (needs 7-Zip), objects = file by file (pure Python), auto = archive when 7-Zip is found.
@@ -269,17 +270,27 @@ def state_file(cfg: tc.Config, n: int) -> str:
     return os.path.join(cfg.install_state_dir(n), "release-install.json")
 
 
-def backup_dir(cfg: tc.Config, n: int) -> str:
-    return os.path.normpath(cfg.slot_dir(n)) + ".release-backup"
+def rename_aside(path: str, tag: str) -> str:
+    """Rename `path` to an unused sibling `<name>.<tag>-<time>` in the same parent and return it. Only a rename: a
+    junction stays a junction and nothing inside is copied, so a failure raises before anything moved."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for i in range(100):
+        dest = f"{path}.{tag}-{stamp}" + (f"-{i}" if i else "")
+        if os.path.lexists(dest):
+            continue
+        try:
+            os.rename(path, dest)  # Windows never replaces an existing folder
+        except FileExistsError:
+            continue
+        except OSError as e:
+            raise ReleaseError(f"could not rename {path} to {dest} ({e}); nothing moved, {path} is where it was") from None
+        return dest
+    raise ReleaseError(f"no free name beside {path} for {tag}; nothing moved")
 
 
-def drop_folder(path: str) -> None:
-    """Delete a folder. A link or junction is unlinked only: rmtree skips it silently, and the move that follows
-    would then write into its target, which is someone else's folder."""
-    if os.path.islink(path) or os.path.isjunction(path):
-        os.unlink(path)
-    else:
-        shutil.rmtree(path, ignore_errors=True)
+def read_state(sf: str) -> dict:
+    with open(sf, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def check_slot(cfg: tc.Config, n: int, owner: str | None = None, env: dict | None = None) -> int:
@@ -350,7 +361,7 @@ def install(cfg: tc.Config, n: int, channel: str | None = None, site_spec: str |
     site = Site(site_spec or cfg["release"]["site_url"])
     ch, man = load_release(cfg, site, channel)
     log(f"release {man.get('version')} on channel {channel}")
-    state, bak, mod = cfg.install_state_dir(n), backup_dir(cfg, n), cfg.mod_dir(n)
+    state, mod = cfg.install_state_dir(n), cfg.mod_dir(n)
     os.makedirs(state, exist_ok=True)
     # everything is downloaded and verified before the slot changes: a failure here changes nothing
     staged = stage_release(cfg, site, man, os.path.join(state, "stage"), method, seven, log)
@@ -361,21 +372,23 @@ def install(cfg: tc.Config, n: int, channel: str | None = None, site_spec: str |
     sf = state_file(cfg, n)
     cfg_toml = cfg.loader_config_path(n)
     if os.path.exists(sf):
+        backup = read_state(sf).get("backup")
         log("the slot already holds a release install: its backup stays, the release is installed again")
-        drop_folder(mod)
+        if os.path.lexists(mod):
+            log(f"the earlier release is now {rename_aside(mod, 'release-test')}")
     else:
-        if os.path.exists(bak):
-            raise ReleaseError(f"{bak} exists but there is no install record: check what it holds, then delete it yourself")
-        os.makedirs(bak)
-        if os.path.isdir(mod):
-            shutil.move(mod, os.path.join(bak, cfg.mod_folder()))
+        backup = rename_aside(mod, "pre-release") if os.path.lexists(mod) else None
+        if backup:
+            log(f"the slot's mod folder is now {backup}")
+        with open(sf, "w", encoding="utf-8") as f:  # from here on `restore` can undo it, even if the install fails
+            json.dump({"backup": backup}, f)
         if os.path.isfile(cfg_toml):
-            shutil.copy2(cfg_toml, os.path.join(bak, "loader-config.bak"))
+            shutil.copy2(cfg_toml, os.path.join(state, "loader-config.bak"))
     os.makedirs(slot_mods, exist_ok=True)
-    shutil.move(staged, mod)
+    shutil.move(staged, mod)  # the new release only; the backup above is never moved this way
     shutil.rmtree(os.path.join(state, "stage"), ignore_errors=True)
     changes: dict = {"version": man.get("version"), "channel": channel, "site": site.spec,
-                     "at": time.strftime("%Y-%m-%d %H:%M:%S"), "plugins": []}
+                     "at": time.strftime("%Y-%m-%d %H:%M:%S"), "backup": backup, "plugins": []}
     for dll in harness_dlls or []:
         if not os.path.isfile(dll):
             raise ReleaseError(f"--harness-dll {dll}: no such file")
@@ -406,17 +419,29 @@ def install(cfg: tc.Config, n: int, channel: str | None = None, site_spec: str |
 
 def restore(cfg: tc.Config, n: int, owner: str | None = None, log=print) -> None:
     n = check_slot(cfg, n, owner)
-    sf, bak, mod = state_file(cfg, n), backup_dir(cfg, n), cfg.mod_dir(n)
+    sf, mod = state_file(cfg, n), cfg.mod_dir(n)
     if not os.path.exists(sf):
         raise ReleaseError(f"slot {n} holds no release install (no {sf})")
-    drop_folder(mod)
-    kept = os.path.join(bak, cfg.mod_folder())
-    if os.path.isdir(kept):
-        shutil.move(kept, mod)
-    toml_bak = os.path.join(bak, "loader-config.bak")
+    state = read_state(sf)
+    if "backup" not in state:
+        raise ReleaseError(f"{sf} is from an older install that kept its backup in "
+                           f"{os.path.normpath(cfg.slot_dir(n))}.release-backup: put that folder back by hand")
+    backup = state["backup"]
+    if backup and not os.path.lexists(backup):
+        raise ReleaseError(f"the backup {backup} is gone; {mod} still holds the release")
+    aside = rename_aside(mod, "release-test") if os.path.lexists(mod) else None
+    if aside:
+        log(f"the release is now {aside}")
+    if backup:
+        try:
+            os.rename(backup, mod)
+        except OSError as e:
+            raise ReleaseError(f"could not rename {backup} back to {mod} ({e}): the original is still at {backup}, "
+                               f"nothing is at {mod}, the release is at {aside}") from None
+    toml_bak = os.path.join(cfg.install_state_dir(n), "loader-config.bak")
     if os.path.isfile(toml_bak):
         shutil.copy2(toml_bak, cfg.loader_config_path(n))
-    shutil.rmtree(bak, ignore_errors=True)
+        os.remove(toml_bak)
     os.remove(sf)
     log(f"slot {n}: the previous mod folder and loader config are back")
 
