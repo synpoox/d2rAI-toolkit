@@ -15,7 +15,8 @@
 # Strays are MOVED to a backup folder, never deleted: files in the mod's plugin folder that are not ours, and copies of
 # OUR DLL names in the game-wide <Game>\d2rloader\plugins (they would load with every mod and hook twice). Ours are the
 # -Plugins and mod.json plugins, their <name>-off.txt toggles and <name>.* data files, and anything named in -Keep.
-# -KeepExtras leaves other files alone. The backup folder is -BackupDir, else $env:MODKIT_BACKUPS, else
+# The mod's plugin folder is swept only with -Data (a full install): without it, the mod's other plugins (mod.json
+# plugins and release companions) stay as they are. -KeepExtras leaves other files alone. The backup folder is -BackupDir, else $env:MODKIT_BACKUPS, else
 # ~\.d2r-modkit\stray-plugins (outside the slot and the repo; tests always pass -BackupDir). -NoValidate builds past validation errors.
 param(
     [Parameter(Mandatory)] [string]$Game,
@@ -126,7 +127,7 @@ function Test-Ours($f) {
     return $false
 }
 $strays = @()
-if (-not $KeepExtras) {
+if ($Data -and -not $KeepExtras) {   # a partial install updates only the named DLLs (#403)
     $strays += @(Get-ChildItem -LiteralPath $pluginDir -Force | Where-Object { -not (Test-Ours $_) })
 }
 if (Test-Path -LiteralPath $globalDir) {   # a copy of our DLLs game-wide would load with every mod and hook twice
