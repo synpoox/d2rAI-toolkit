@@ -271,6 +271,15 @@ class ApproveSheets(unittest.TestCase):
                 self.assertIn("not a readable image", str(e.exception))
                 self.assertFalse((self.w / run.MARKER).exists())
         self.png("hold.png")
+        (self.w / "concept" / "hold.png").unlink()
+        Image.effect_noise((64, 64), 40).convert("RGB").save(self.w / "concept" / "hold.jpg")
+        jpg = (self.w / "concept" / "hold.jpg").read_bytes()
+        (self.w / "concept" / "hold.jpg").write_bytes(jpg[:-10])   # verify() alone accepts this one
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("hold.jpg", str(e.exception))
+        self.assertFalse((self.w / run.MARKER).exists())
+        (self.w / "concept" / "hold.jpg").write_bytes(jpg)
         run.approve(self.w)   # front.png is not a required sheet: only hold and readability are opened
         self.assertIsNone(run.Work(self.w).approval())
 

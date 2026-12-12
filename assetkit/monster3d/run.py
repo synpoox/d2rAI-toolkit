@@ -411,6 +411,8 @@ def unreadable_sheet(w: Work):
             try:
                 with Image.open(p) as im:
                     im.verify()
+                with Image.open(p) as im:   # verify() passes some truncated JPEGs: decode it all too
+                    im.load()
             except (OSError, SyntaxError, ValueError) as e:   # Pillow reports a broken image as any of these
                 return p, e
     return None
