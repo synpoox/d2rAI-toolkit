@@ -62,27 +62,25 @@ class InstallPluginsTests(unittest.TestCase):
              "-BackupDir", str(self.backup), *extra],
             capture_output=True, text=True, env=env)
 
-    def test_installs_mod_scoped_and_quarantines_strays_without_deleting(self):
-        (self.plugins / "stray.dll").write_bytes(b"stray")
-        (self.plugins / "keepme.txt").write_text("keep")
-        (self.plugins / "one-off.txt").write_text("")      # D2RLoader's per-plugin toggle
-        (self.plugins / "one.log").write_text("log")       # the plugin's own data file
+    def test_partial_install_leaves_the_mods_other_plugins_byte_for_byte(self):  # #403
+        (self.project / "mod.json").write_text(json.dumps({"name": "MyMod", "plugins": ["core-events.dll", "core-rules.dll"]}))
+        others = {"core-events.dll": b"events", "core-rules.dll": b"rules", "companion.dll": b"companion",
+                  "companion.toml": b"cfg", "stray.dll": b"stray"}
+        for n, data in others.items():
+            (self.plugins / n).write_bytes(data)
         (self.global_plugins / "one.dll").write_bytes(b"old")   # our DLL game-wide: would load with every mod
         (self.global_plugins / "foreign.dll").write_bytes(b"foreign")  # not ours: not this script's business
-        r = self.run_script("-Keep", "keepme.txt")
+        r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.plugins / "one.dll").read_bytes(), b"one")
         self.assertEqual((self.plugins / "two.dll").read_bytes(), b"two")
-        self.assertFalse((self.plugins / "stray.dll").exists())
-        for kept in ("keepme.txt", "one-off.txt", "one.log"):
-            self.assertTrue((self.plugins / kept).exists(), kept)
+        for n, data in others.items():
+            self.assertEqual((self.plugins / n).read_bytes(), data, n)
         self.assertFalse((self.global_plugins / "one.dll").exists())
         self.assertTrue((self.global_plugins / "foreign.dll").exists())
         self.assertFalse((self.game / "d2rloader" / "plugins" / "two.dll").exists())
-        moved = list(self.backup.rglob("stray.dll"))
-        self.assertEqual(len(moved), 1)
-        self.assertEqual(moved[0].read_bytes(), b"stray")
         self.assertEqual(list(self.backup.rglob("one.dll"))[0].read_bytes(), b"old")  # moved, not deleted
+        self.assertEqual(list(self.backup.rglob("*.dll")), list(self.backup.rglob("one.dll")))
 
     def test_stale_plugin_not_in_mod_json_is_replaced(self):
         (self.plugins / "one.dll").write_bytes(b"stale")   # left by an earlier run; mod.json does not list "one"
