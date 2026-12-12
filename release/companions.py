@@ -56,6 +56,7 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
@@ -413,7 +414,17 @@ def prune_dropped(mod_dir: Path, now: set[str], protect: set[str] = frozenset())
             target.unlink()
             gone.append(rel)
     record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(json.dumps(sorted(now), indent=1), encoding="utf-8")
+    temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=record.parent,
+                                            prefix=f"{record.name}.", suffix=".tmp", delete=False)
+    temporary_path = Path(temporary.name)
+    try:
+        with temporary:
+            json.dump(sorted(now), temporary, indent=1)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, record)
+    finally:
+        temporary_path.unlink(missing_ok=True)
     return gone
 
 

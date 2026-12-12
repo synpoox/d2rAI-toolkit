@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "release"))
 import companions  # noqa: E402
@@ -343,6 +344,47 @@ class CompanionTests(unittest.TestCase):
             (mod / companions.RECORD).unlink()
             self.assertEqual(companions.overlay(root, mod, prune=True), [])
             self.assertTrue((plugins / "x.dll").is_file())
+
+    def test_failed_record_write_leaves_existing_record_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = Path(tmp)
+            record = mod / companions.RECORD
+            companions.prune_dropped(mod, {"old.dll"})
+            original = record.read_bytes()
+
+            def partial_write(paths, stream, **kwargs):
+                stream.write('["partial')
+                raise OSError("write failed")
+
+            with patch.object(companions.json, "dump", side_effect=partial_write):
+                with self.assertRaisesRegex(OSError, "write failed"):
+                    companions.prune_dropped(mod, {"new.dll"})
+
+            self.assertEqual(record.read_bytes(), original)
+            self.assertEqual(list(record.parent.iterdir()), [record])
+
+    def test_failed_record_replace_preserves_the_original_until_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = Path(tmp)
+            record = mod / companions.RECORD
+            companions.prune_dropped(mod, {"old.dll"})
+            original = record.read_bytes()
+
+            def failed_replace(source, destination):
+                self.assertEqual(destination, record)
+                self.assertEqual(source.parent, record.parent)
+                self.assertEqual(json.loads(source.read_text("utf-8")), ["new.dll"])
+                self.assertEqual(record.read_bytes(), original)
+                raise OSError("replace failed")
+
+            with patch.object(companions.os, "replace", side_effect=failed_replace):
+                with self.assertRaisesRegex(OSError, "replace failed"):
+                    companions.prune_dropped(mod, {"new.dll"})
+
+            self.assertEqual(record.read_bytes(), original)
+            self.assertEqual(list(record.parent.iterdir()), [record])
+            companions.prune_dropped(mod, {"new.dll"})
+            self.assertEqual(json.loads(record.read_text("utf-8")), ["new.dll"])
 
     def retired_setup(self, tmp: str):
         zipped = make_zip({"d2rloader/plugins/x.dll": b"dll", "Other.mpq/data/sfx/a.flac": b"a"})

@@ -512,8 +512,13 @@ uses. The record knows only what an install copied: other files, and everything 
 left alone, except the top-level `retired` list. It names the files former companions put in the mod folder
 (`"d2rloader/plugins/old.dll"`, `"d2rloader/config/<plugin id>.toml"`); `install` moves each one present that the
 manifest no longer gives to a backup outside the game (`--backup-dir`, else `MODKIT_BACKUPS`, else
-`~/.d2r-modkit/stray-plugins`). Neither step ever acts on a path through a junction or symlink; with `retired`, a mod folder or backup folder that is itself a link is refused before anything moves. Players who update through the launcher or the downloader are pruned by
-them, from the previous release's file list. Bump one companion per change, after a coexistence check in a test slot. `fetch` never commits anything:
+`~/.d2r-modkit/stray-plugins`). Neither step ever acts on a path through a junction or symlink; with `retired`, a mod
+folder or backup folder that is itself a link is refused before anything moves. The launcher prunes removed
+companions using the previous release's file list. During an update, the
+[downloader](./downloader.md#install-update-and-repair) deletes local files, including former companions, whose paths
+are absent from the incoming manifest's `files` and `preserve` lists. D2RLoader logs and crashes and the downloader's
+marker and download folder are excluded from this pruning. Bump one companion per change, after a coexistence check
+in a test slot. `fetch` never commits anything:
 `generated/` stays out of the repository. The [release stager](#changelog-fragments-and-the-stager) installs the same
 companions into the staged folder.
 
