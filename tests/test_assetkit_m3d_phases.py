@@ -14,6 +14,7 @@ except ImportError as _e:
     raise unittest.SkipTest("assetkit needs numpy, Pillow and scipy: %s" % _e)
 
 from assetkit.monster3d import gen, phases, run
+from PIL import Image
 
 
 class Wiring(unittest.TestCase):
@@ -81,7 +82,7 @@ class Runs(unittest.TestCase):
         (self.w / "concept").mkdir()
         (self.w / "concept" / "front.png").write_bytes(b"sheet")
         for n in ("hold.png", "readability.png"):            # the approval covers hold and readability (#562)
-            (self.w / "concept" / n).write_bytes(n.encode())
+            Image.new("RGB", (1, 1)).save(self.w / "concept" / n)   # and they must open as images (#579)
         run.approve(self.w)
         self.saved = run.PHASES[:]
         by = {p.name: p for p in run.PHASES}

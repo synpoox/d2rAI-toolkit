@@ -117,7 +117,8 @@ run, kept for doing one step alone.
   fails the spec; nothing is invented.
 - `concept` waits until the owner approves the sheets in `concept/*` and the orchestrator runs `author approve <work dir>`, which writes
   `concept.approved` (the sha256 of the sheets). Every later phase refuses without a matching marker, so a changed sheet
-  needs a new approval. This is the only owner stop.
+  needs a new approval. This is the only owner stop. It refuses, naming the file, when a required `hold*` or
+  `readability*` sheet does not open as an image (an empty or partial write).
 - Legacy `canvas` (`w,h`), `anchor` (`x,y`) and `palette` are read from optional brief keys; without them the author
   tool's own defaults apply. `BaseW` must be set in `monstats2`.
 - `rig_ignore` (brief key, e.g. `rig_ignore: spirit, bendy, ref`; `monster.json` gets the list) lists bone-name words the rig fit leaves out: a second rig in

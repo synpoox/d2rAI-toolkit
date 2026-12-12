@@ -15,6 +15,7 @@ except ImportError as _e:
     raise unittest.SkipTest("the refine phase needs numpy and Pillow: %s" % _e)
 
 from assetkit.monster3d import meshmath, refine, run
+from PIL import Image
 
 TET_V = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], np.float32)
 TET_F = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], np.int32)
@@ -27,7 +28,7 @@ class RefinePhase(unittest.TestCase):
         (self.w / "concept").mkdir()
         (self.w / "concept" / "front.png").write_bytes(b"sheet")
         for n in ("hold.png", "readability.png"):            # the approval covers hold and readability (#562)
-            (self.w / "concept" / n).write_bytes(n.encode())
+            Image.new("RGB", (1, 1)).save(self.w / "concept" / n)   # and they must open as images (#579)
         (self.w / "body.glb").write_bytes(b"glb")
         self.spec(2.0)
         run.approve(self.w)

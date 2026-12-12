@@ -12,6 +12,7 @@ except ImportError as _e:
 
 from assetkit.formats import cof
 from assetkit.monster3d import run
+from PIL import Image
 
 CALLS = []
 
@@ -32,7 +33,7 @@ class Runner(unittest.TestCase):
         (self.w / "concept").mkdir()
         (self.w / "concept" / "front.png").write_bytes(b"sheet1")
         for n in ("hold.png", "readability.png"):            # the approval covers hold and readability (#562)
-            (self.w / "concept" / n).write_bytes(n.encode())
+            Image.new("RGB", (1, 1)).save(self.w / "concept" / n)   # and they must open as images (#579)
         (self.w / "in.txt").write_text("a")
         self.saved = run.PHASES[:]
         run.PHASES[:] = [run.Phase("concept", lambda w: w.sheets(), lambda w: [], lambda w: w.approval(), None, False),
@@ -217,22 +218,25 @@ class ApproveSheets(unittest.TestCase):
     def tearDown(self):
         self.t.cleanup()
 
+    def png(self, name):
+        Image.new("RGB", (4, 4)).save(self.w / "concept" / name)
+
     def test_refuses_without_hold_and_readability(self):
         with self.assertRaises(SystemExit) as e:
             run.approve(self.w)
         self.assertIn("hold or readability", str(e.exception))
         self.assertFalse((self.w / run.MARKER).exists())
-        (self.w / "concept" / "hold.png").write_bytes(b"h")
+        self.png("hold.png")
         with self.assertRaises(SystemExit) as e:
             run.approve(self.w)
         self.assertIn("readability", str(e.exception))
-        (self.w / "concept" / "readability.png").write_bytes(b"r")
+        self.png("readability.png")
         run.approve(self.w)
         self.assertIsNone(run.Work(self.w).approval())
 
     def test_holds_nothing_needs_only_readability(self):
         (self.w / "brief.md").write_text("name: x\nholds: nothing\n")
-        (self.w / "concept" / "readability.png").write_bytes(b"r")
+        self.png("readability.png")
         run.approve(self.w)
         self.assertIsNone(run.Work(self.w).approval())
 
@@ -251,9 +255,38 @@ class ApproveSheets(unittest.TestCase):
         self.assertIn("readability", str(e.exception))
         self.assertNotIn("hold or", str(e.exception))
 
+    def test_refuses_a_required_sheet_that_is_not_an_image(self):  # #579
+        self.png("hold.png")
+        self.png("readability.png")
+        good = (self.w / "concept" / "readability.png").read_bytes()
+        for name, data in (("readability.png", b""), ("readability.png", b"not a png"), ("hold.png", good[:40]),
+                           ("hold.png", good[:-12] + b"\0" * 12)):
+            with self.subTest(name=name, size=len(data)):
+                self.png("hold.png")
+                self.png("readability.png")
+                (self.w / "concept" / name).write_bytes(data)
+                with self.assertRaises(SystemExit) as e:
+                    run.approve(self.w)
+                self.assertIn(name, str(e.exception))
+                self.assertIn("not a readable image", str(e.exception))
+                self.assertFalse((self.w / run.MARKER).exists())
+        self.png("hold.png")
+        (self.w / "concept" / "hold.png").unlink()
+        Image.effect_noise((64, 64), 40).convert("RGB").save(self.w / "concept" / "hold.jpg")
+        jpg = (self.w / "concept" / "hold.jpg").read_bytes()
+        (self.w / "concept" / "hold.jpg").write_bytes(jpg[:-10])   # verify() alone accepts this one
+        with self.assertRaises(SystemExit) as e:
+            run.approve(self.w)
+        self.assertIn("hold.jpg", str(e.exception))
+        self.assertFalse((self.w / run.MARKER).exists())
+        (self.w / "concept" / "hold.jpg").write_bytes(jpg)
+        run.approve(self.w)   # front.png is not a required sheet: only hold and readability are opened
+        self.assertIsNone(run.Work(self.w).approval())
+
     def test_new_sheets_are_in_the_hash(self):
-        for n in ("hold.png", "readability.png", "pose_a1.png"):
-            (self.w / "concept" / n).write_bytes(n.encode())
+        self.png("hold.png")
+        self.png("readability.png")
+        (self.w / "concept" / "pose_a1.png").write_bytes(b"pose")
         run.approve(self.w)
         (self.w / "concept" / "pose_a1.png").write_bytes(b"changed")
         self.assertIsNotNone(run.Work(self.w).approval())

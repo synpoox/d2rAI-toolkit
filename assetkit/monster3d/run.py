@@ -394,9 +394,28 @@ def missing_sheets(w: Work) -> list:
     game) unless the brief says `holds: nothing`, and `readability*` (the front view at game height on a dark ground
     next to a native monster of the same family)."""
     names = [p.name.lower() for p in w.sheets() if p.suffix.lower() in IMAGE_EXT]   # not the .png.json provenance
+    return [n for n in _needed(w) if not any(x.startswith(n) for x in names)]
+
+
+def _needed(w: Work) -> list:
     holds = brief_keys(w.dir / "brief.md").get("holds", "").strip().lower()
-    need = ([] if holds in HOLDS_NOTHING else ["hold"]) + ["readability"]
-    return [n for n in need if not any(x.startswith(n) for x in names)]
+    return ([] if holds in HOLDS_NOTHING else ["hold"]) + ["readability"]
+
+
+def unreadable_sheet(w: Work):
+    """The first required sheet (see missing_sheets) that does not open as an image, such as an empty or partial write."""
+    from PIL import Image
+    need = _needed(w)
+    for p in w.sheets():
+        if p.suffix.lower() in IMAGE_EXT and any(p.name.lower().startswith(n) for n in need):
+            try:
+                with Image.open(p) as im:
+                    im.verify()
+                with Image.open(p) as im:   # verify() passes some truncated JPEGs: decode it all too
+                    im.load()
+            except (OSError, SyntaxError, ValueError) as e:   # Pillow reports a broken image as any of these
+                return p, e
+    return None
 
 
 def approve(work: Path) -> None:
@@ -407,6 +426,8 @@ def approve(work: Path) -> None:
         raise SystemExit("approve: %s has no %s sheet: the approval must cover them (docs/monster-authoring.md, "
                          "the concept set); a monster that holds nothing says `holds: nothing` in brief.md"
                          % (w.dir / "concept", " or ".join(miss)))
+    if bad := unreadable_sheet(w):
+        raise SystemExit("approve: %s is not a readable image (%s): regenerate it" % bad)
     (w.dir / MARKER).write_text(w.concept_hash() + "\n", encoding="utf-8")
     print("approved %d sheet(s): %s" % (len(w.sheets()), w.concept_hash()[:12]))
 
