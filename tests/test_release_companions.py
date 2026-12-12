@@ -234,18 +234,27 @@ class CompanionTests(unittest.TestCase):
             for dst in ("d2rloader/config/d2rloader.toml", "D2RLoader/Config/D2RLoader.TOML",
                         "d2rloader\\config\\d2rloader.toml", "./d2rloader//config/d2rloader.toml",
                         "D2RLOADER\\config/D2RLoader.toml", "d2rloader/config/d2rloader.toml.",
-                        "d2rloader /config. /d2rloader.toml . "):
+                        "d2rloader /config. /d2rloader.toml . ", "d2rloader/config/D2RLOA~1.TOM",
+                        "D2RLOA~1/CONFIG/d2rloader.toml"):   # 8.3 aliases open the same file on Windows
                 manifest["companions"][0]["files"] = {"x.toml": dst}
                 self.write_manifest(root, manifest)
                 with self.assertRaisesRegex(companions.CompanionError, "d2rloader.toml", msg=dst):
                     companions.load_manifest(root)
-            manifest["companions"][0]["files"] = {"x.toml": "d2rloader/config/x.toml"}   # a plugin's own config
-            self.write_manifest(root, manifest)
-            companions.load_manifest(root)
+            for ok in ("d2rloader/config/x.toml", "d2rloader/config/sub/d2rloader.toml"):   # a plugin's own config
+                manifest["companions"][0]["files"] = {"x.toml": ok}
+                self.write_manifest(root, manifest)
+                companions.load_manifest(root)
             manifest["companions"][0]["files"] = {"cfg/": "d2rloader/config/"}   # a folder mapping reaches it at fetch
             self.write_manifest(root, manifest)
             blob = make_zip({"cfg/D2RLoader.toml": b"theirs"})
             self.project_manifest_sha(root, blob)
+            with self.assertRaisesRegex(companions.CompanionError, "d2rloader.toml"):
+                companions.fetch(root, download=lambda *a: blob)
+            manifest["companions"][0]["files"] = {"cfg/": "d2rloader/plugins/"}
+            self.write_manifest(root, manifest)
+            self.project_manifest_sha(root, blob)
+            (root / "companions" / "config").mkdir()
+            (root / "companions" / "config" / "D2RLOA~1.TOM").write_text("x")   # an 8.3 alias as a config file
             with self.assertRaisesRegex(companions.CompanionError, "d2rloader.toml"):
                 companions.fetch(root, download=lambda *a: blob)
 

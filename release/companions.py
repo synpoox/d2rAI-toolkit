@@ -88,9 +88,12 @@ def _norm(p: str) -> str:
 
 
 def _is_loader_toml(rel: str) -> bool:
-    """True when a mod-folder path is the player's loader config, whatever its casing or separators."""
-    # Windows drops trailing dots and spaces from each name: "d2rloader.toml." is the same file
-    return tuple(x.rstrip(". ").lower() for x in PurePosixPath(_norm(rel)).parts) == ("d2rloader", "config", "d2rloader.toml")
+    """True when a mod-folder path is, or may be on Windows, the player's loader config, whatever its casing or separators."""
+    parts = PurePosixPath(_norm(rel)).parts
+    # Windows drops trailing dots and spaces from each name ("d2rloader.toml." is the same file) and also opens a
+    # name by its 8.3 alias ("D2RLOA~1.TOM"): treat any "~<digit>" name in that place as the file
+    return len(parts) == 3 and all(x.rstrip(". ").lower() == n or re.search(r"~\d", x)
+                                   for x, n in zip(parts, ("d2rloader", "config", "d2rloader.toml")))
 
 
 def _safe_rel(dst, what: str, msg: str = "must be a relative path inside the folder") -> None:
@@ -308,9 +311,9 @@ def _fetch_into(dest: Path, root: Path, data: dict, download: Callable[..., byte
         p = root / spec
         files = sorted(f for f in p.rglob("*") if f.is_file()) if spec.endswith("/") else ([p] if p.is_file() else [])
         for f in files:
-            if f.name.lower() == "d2rloader.toml" and (f.parent == p or not spec.endswith("/")):
-                raise CompanionError(f"{spec}: d2rloader.toml cannot be a config file; use \"loader_settings\" to merge into it")
             rel = f.relative_to(p).as_posix() if spec.endswith("/") else f.name  # a folder keeps its subfolders
+            if _is_loader_toml(f"d2rloader/config/{rel}"):
+                raise CompanionError(f"{spec}: d2rloader.toml cannot be a config file; use \"loader_settings\" to merge into it")
             (config / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, config / rel)
             written.append(f"d2rloader/config/{rel}")
