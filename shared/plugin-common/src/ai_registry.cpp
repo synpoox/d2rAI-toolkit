@@ -14,13 +14,19 @@ namespace {
 using d2r::At;
 
 struct Row {
-	int32_t row = -1;
-	ThinkFn vanilla = nullptr;
+	std::atomic<int32_t> row {-1};
+	std::atomic<ThinkFn> vanilla {nullptr};
 	int32_t classes[MaxClasses] {};
 	ThinkFn thinks[MaxClasses] {};
-	int count = 0;
+	std::atomic<int> count {0};  // Publishes the initialized class and think entries to Dispatch.
+
+	void Clear() noexcept {
+		row.store(-1);
+		count.store(0);
+		vanilla.store(nullptr);
+	}
 };
-// Filled at install, before the game runs a think; read-only after
+// Registration runs serially at install. A live trampoline can dispatch while another class is added.
 Row g_rows[MaxRows];
 std::atomic<BeforeThinkFn> g_before {nullptr};
 
@@ -63,7 +69,8 @@ void Dispatch(int k, d2r::Game* game, d2r::Unit* unit, uint8_t* tick) noexcept {
 	const Row& r = g_rows[k];
 	if (unit != nullptr && At<int32_t>(unit, d2r::rva::UnitType) == d2r::rva::UnitMonster) {
 		const int32_t classId = At<int32_t>(unit, d2r::rva::UnitClassId);
-		for (int i = 0; i < r.count; ++i) {
+		const int count = r.count.load();
+		for (int i = 0; i < count; ++i) {
 			if (r.classes[i] == classId) {
 				if (const BeforeThinkFn before = g_before.load(); before != nullptr) {
 					before(unit, classId);
@@ -73,7 +80,7 @@ void Dispatch(int k, d2r::Game* game, d2r::Unit* unit, uint8_t* tick) noexcept {
 			}
 		}
 	}
-	r.vanilla(game, unit, tick);
+	r.vanilla.load()(game, unit, tick);
 }
 
 auto RegisterWithTable(SlotWriter write, void* user, uint64_t tableRva, int32_t monaiRow, uint64_t d2rThink,
@@ -82,29 +89,34 @@ auto RegisterWithTable(SlotWriter write, void* user, uint64_t tableRva, int32_t 
 		return false;
 	}
 	int k = 0;
-	while (k < MaxRows && g_rows[k].row != monaiRow && g_rows[k].row >= 0) {
-		++k;
+	for (; k < MaxRows; ++k) {
+		const int32_t row = g_rows[k].row.load();
+		if (row == monaiRow || row < 0) {
+			break;
+		}
 	}
 	if (k == MaxRows) {
 		plog::Warn("ai registry: no free row for monai %d", monaiRow);
 		return false;
 	}
 	Row& r = g_rows[k];
-	if (r.row < 0) {
-		// D2R's think is the expected value: a slot another plugin changed refuses the write
-		if (!write(Slot(tableRva, monaiRow), d2rThink, Trampolines[k], user)) {
-			plog::Warn("ai registry: monai %d think not swapped (the slot is not D2R's think)", monaiRow);
-			return false;
-		}
-		r.row = monaiRow;
-		r.vanilla = vanilla;
-	}
-	if (r.count == MaxClasses) {
+	const int count = r.count.load();
+	if (count == MaxClasses) {
 		return false;
 	}
-	r.classes[r.count] = classId;
-	r.thinks[r.count] = think;
-	++r.count;
+	if (count == 0) {
+		r.vanilla.store(vanilla);
+		r.row.store(monaiRow);
+	}
+	r.classes[count] = classId;
+	r.thinks[count] = think;
+	r.count.store(count + 1);
+	// The trampoline can run as soon as the slot changes. A refused write leaves it unpublished.
+	if (count == 0 && !write(Slot(tableRva, monaiRow), d2rThink, Trampolines[k], user)) {
+		r.Clear();
+		plog::Warn("ai registry: monai %d think not swapped (the slot is not D2R's think)", monaiRow);
+		return false;
+	}
 	plog::Info("ai registry: monai %d class %d -> registered think", monaiRow, classId);
 	return true;
 }
@@ -154,8 +166,8 @@ auto Register(const D2RL::PluginContext* context, int32_t monaiRow, uint64_t d2r
 
 auto Vanilla(int32_t monaiRow) noexcept -> ThinkFn {
 	for (const Row& r : g_rows) {
-		if (r.row == monaiRow) {
-			return r.vanilla;
+		if (r.row.load() == monaiRow) {
+			return r.vanilla.load();
 		}
 	}
 	return nullptr;
@@ -164,7 +176,7 @@ auto Vanilla(int32_t monaiRow) noexcept -> ThinkFn {
 void ResetForTest() noexcept {
 	g_before.store(nullptr);
 	for (Row& r : g_rows) {
-		r = Row {};
+		r.Clear();
 	}
 }
 
