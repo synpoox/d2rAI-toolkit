@@ -500,7 +500,7 @@ folder. Options per entry, for what only some companions need:
 
 The project's own settings for a companion (a filter file, plugin configs) are listed in the manifest's top-level
 `config` (default `["companions/config/"]`; a folder entry copies its subfolders too, e.g. `config/filter/*.json`) and replace the zip's defaults; `install` also overwrites a player's edits to
-those files in `d2rloader/config/`. `d2rloader.toml` is refused there: use `loader_settings`, which merges. The
+those files in `d2rloader/config/`. `d2rloader.toml` is refused there and as a companion's `files` target, in any casing, separators, trailing dots or spaces, or as an 8.3 alias (`D2RLOA~1.TOM`): use `loader_settings`, which merges. The
 top-level `project_files` (`{"companions/x/settings.txt": "{mod}.mpq/data/global/excel/x/settings.txt"}`) copies project
 files to other places in the mod folder (`{mod}` is its name) when `install` or the stager overlays the companions; a
 missing source file is an error. A top-level
