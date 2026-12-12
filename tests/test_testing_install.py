@@ -378,6 +378,33 @@ class InstallTests(SiteBase):
         self.assertEqual(Path(self.cfg.mod_dir(2), "dev-only.txt").read_text(), "developer install")
         self.assertIn('default_mod = "Other"', Path(self.cfg.loader_config_path(2)).read_text())
 
+    def test_a_failed_cleanup_after_restore_leaves_the_slot_restored(self):
+        build_site(self.site_dir)
+        self.prepare_slot()
+        self.install()
+        real = os.remove
+        def fail_bak(p):
+            if p.endswith("loader-config.bak"):
+                raise PermissionError("locked")
+            return real(p)
+        with mock.patch.object(ri.os, "remove", fail_bak):
+            ri.restore(self.cfg, 2, owner="lane-a", log=self.log.append)
+        self.assertEqual(Path(self.cfg.mod_dir(2), "dev-only.txt").read_text(), "developer install")
+        self.assertFalse(os.path.exists(ri.state_file(self.cfg, 2)))
+        self.install()  # a fresh install backs up the original again
+        [bak] = self.aside("pre-release")
+        self.assertEqual((bak / "dev-only.txt").read_text(), "developer install")
+
+    def test_reinstall_refuses_when_the_recorded_backup_is_gone(self):
+        build_site(self.site_dir)
+        self.prepare_slot()
+        self.install()
+        [bak] = self.aside("pre-release")
+        os.rename(bak, Path(self.dir, "moved-away"))
+        with self.assertRaisesRegex(ri.ReleaseError, "is gone"):
+            self.install()
+        self.assertEqual(self.aside("release-test"), [])
+
     def test_rename_aside_never_takes_an_existing_name(self):
         parent = Path(self.dir, "p")
         (parent / "M").mkdir(parents=True)

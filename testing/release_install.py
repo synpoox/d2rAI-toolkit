@@ -381,6 +381,8 @@ def install(cfg: tc.Config, n: int, channel: str | None = None, site_spec: str |
     cfg_toml = cfg.loader_config_path(n)
     if os.path.exists(sf):
         backup = recorded_backup(cfg, n, sf)
+        if backup and not os.path.lexists(backup):
+            raise ReleaseError(f"the recorded backup {backup} is gone: {mod} may be the original now; check it by hand")
         log("the slot already holds a release install: its backup stays, the release is installed again")
         if os.path.lexists(mod):
             log(f"the earlier release is now {rename_aside(mod, 'release-test')}")
@@ -390,8 +392,11 @@ def install(cfg: tc.Config, n: int, channel: str | None = None, site_spec: str |
             log(f"the slot's mod folder is now {backup}")
         with open(sf, "w", encoding="utf-8") as f:  # from here on `restore` can undo it, even if the install fails
             json.dump({"backup": backup}, f)
+        toml_bak = os.path.join(state, "loader-config.bak")
         if os.path.isfile(cfg_toml):
-            shutil.copy2(cfg_toml, os.path.join(state, "loader-config.bak"))
+            shutil.copy2(cfg_toml, toml_bak)
+        elif os.path.exists(toml_bak):
+            os.remove(toml_bak)  # a leftover of an earlier restore
     os.makedirs(slot_mods, exist_ok=True)
     shutil.move(staged, mod)  # the new release only; the backup above is never moved this way
     shutil.rmtree(os.path.join(state, "stage"), ignore_errors=True)
@@ -445,9 +450,11 @@ def restore(cfg: tc.Config, n: int, owner: str | None = None, log=print) -> None
         except OSError as e:
             raise ReleaseError(f"could not rename {backup} back to {mod} ({e}): the original is still at {backup}, "
                                f"nothing is at {mod}, the release is at {aside}") from None
-    if os.path.isfile(toml_bak):
+    os.remove(sf)  # the restore is done; what follows is only tidying
+    try:
         os.remove(toml_bak)
-    os.remove(sf)
+    except OSError:
+        pass  # a leftover copy is replaced or removed by the next install
     log(f"slot {n}: the previous mod folder and loader config are back")
 
 
