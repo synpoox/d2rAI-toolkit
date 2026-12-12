@@ -354,6 +354,19 @@ class WorldTest(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 edit._guard(Path(tmp) / "elsewhere.ds1", wc.root)
 
+    def test_palette_from_pal_else_act(self):
+        for pal, want in (("3", 4), ("", 2)):
+            with tempfile.TemporaryDirectory() as tmp:
+                mod = Path(tmp) / "mod"
+                (mod / "excel").mkdir(parents=True)
+                (mod / "excel" / "levels.txt").write_text("Name\tId\tAct\tPal\tLevelType\nTest\t7\t1\t%s\t2\n" % pal)
+                (mod / "excel" / "lvlprest.txt").write_text("Name\tLevelId\tFile1\nRoom\t7\troom.ds1\n")
+                (mod / "excel" / "lvltypes.txt").write_text("Name\tId\nT\t2\n")
+                (mod / "tiles").mkdir()
+                (mod / "tiles" / "room.ds1").write_bytes(small_map()[0].pack())
+                src = world.MapSource("room", "mod", world.Roots(mod, Path(tmp) / "d2r", casc=False))
+                self.assertEqual(src.act, want)
+
     def test_preset_edits(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "wc"
