@@ -311,8 +311,9 @@ class MapSource:
         return out
 
     def _act(self) -> int:
-        acts = [num(self.tables.levels[lv["level"]].get("Act")) + 1 for lv in self.levels
-                if lv["level"] in self.tables.levels]
+        rows = [self.tables.levels[lv["level"]] for lv in self.levels if lv["level"] in self.tables.levels]
+        # the game picks the palette by Pal, which a mod level may set apart from Act (both 0-based)
+        acts = [num(r.get("Pal") or r.get("Act")) + 1 for r in rows]
         a = acts[0] if acts else self.ds.act + 1
         return max(1, min(5, a))
 
