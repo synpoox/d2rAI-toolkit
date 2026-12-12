@@ -198,9 +198,19 @@ class HdTests(unittest.TestCase):
                                {"weapons": "bow1"})
         self.assertEqual(files["items.json"][-1], {"ne1": {"asset": "bow1"}})
 
-    def test_a_four_letter_code_needs_bit_0x20_in_its_last_letter(self):
-        with self.assertRaisesRegex(I.IdError, "bit 0x20"):
-            items.hd_items(self.hd, self.src("abcD|axe|inv_axe"), self.d2r, [], [])
+    def test_a_four_character_code_keeps_its_own_entry_beside_its_three_character_prefix(self):
+        files = items.hd_items(self.hd, self.src("hax|axe|inv_axe", "haxD|axe|mine"), self.d2r, [], [],
+                               {"mine": "src/mine"})
+        self.assertEqual(files["items.json"], [{"hax": {"asset": "axe1"}}, {"bow": {"asset": "bow1"}},
+                                               {"haxD": {"asset": "src/mine"}}])
+
+    def test_one_code_with_two_pictures_is_refused_not_overwritten(self):
+        d2r = {"weapons": self.d2r["weapons"], "armor": table("code|type|invfile", "cap|helm|inv_cap")}
+        write(self.hd / "items.json", json.dumps([{"hax": {"asset": "axe1"}}, {"cap": {"asset": "cap1"}}]))
+        for other in ("theirs", "inv_cap"):  # another source picture, or none
+            src = {**self.src("ne1x|axe|mine"), "armor": table("code|type|invfile", f"ne1x|helm|{other}")}
+            with self.assertRaisesRegex(I.IdError, "ne1x: items.json has one entry per code"):
+                items.hd_items(self.hd, src, d2r, [], [], {"mine": "src/mine", "theirs": "src/theirs"})
 
     def test_other_table_pictures_are_copied_into_the_borrowing_table(self):
         hd = self.root / "hd"

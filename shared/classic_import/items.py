@@ -204,6 +204,8 @@ def hd_items(hd_dir: Path, src: dict[str, I.Table], d2r: dict[str, I.Table],
     first (neutral_model: table -> an asset to use instead, when D2R has it in that table). A source stack
     (a code of the base's three letters plus `s`) with the base's flippyfile draws the base's model, and an item
     whose flippyfile a D2R item has draws that item's model, ahead of the type's.
+    items.json is keyed by the whole code: D2R's own loader keeps only its first 3 characters plus a space, but
+    D2RLoader 1.4.x keeps 4-character codes, so a mod with them needs that loader.
     borrowed gets {(table, asset): its D2R table} for each other-table picture: D2R looks an asset up in the
     item's own table's folder, so borrow_pictures copies it there. A unique or set item shows the
     D2R row it was merged onto, else its base item.
@@ -214,6 +216,7 @@ def hd_items(hd_dir: Path, src: dict[str, I.Table], d2r: dict[str, I.Table],
     models = {} if models is None else models
     borrowed = {} if borrowed is None else borrowed
     files = {f: _entries(hd_dir / f) for f in ("items.json", "uniques.json", "sets.json")}
+    pictured: dict[str, str | None] = {}  # source code -> its own picture
     asset = {k: v["asset"] for e in files["items.json"] for k, v in e.items()}
     inv_of = {t: {r[tab.header.index("invfile")]: asset[r[tab.key]] for r in tab.rows if r[tab.key] in asset}
               for t, tab in d2r.items()}  # each table's by_inv
@@ -239,9 +242,10 @@ def hd_items(hd_dir: Path, src: dict[str, I.Table], d2r: dict[str, I.Table],
         for r in ptab.rows:
             code = r[ptab.key]
             base = code[:3] if code.endswith("s") and flippy_of.get(code[:3]) == flippy_of.get(code) else code
-            if len(code) == 4 and not ord(code[3]) & 0x20:  # the UI sets bit 0x20 of the key's 4th byte
-                raise I.IdError(f"{t} {code}: the UI keys items.json by {code[:3]}{chr(ord(code[3]) | 0x20)}, "
-                                "so this code would draw no picture; give it a 4th character with bit 0x20 set")
+            own = pictures.get(r[pi].lower())
+            if code and pictured.setdefault(code, own) != own:  # one items.json key, two source rows
+                raise I.IdError(f"{t} {code}: items.json has one entry per code, and another source row with this "
+                                f"code has a different picture ({pictured[code]} against {own})")
             if code and r[pi].lower() in pictures:
                 models.setdefault(pictures[r[pi].lower()],
                                   asset.get(code) or asset.get(base) or by_inv.get(r[pi])
