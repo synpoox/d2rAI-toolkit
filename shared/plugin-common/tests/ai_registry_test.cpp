@@ -59,6 +59,22 @@ int main() {
 	Check(!RegisterWith(&Write, &w, 3, 0x5b1ca0, &D2rThink, 5, nullptr), "a null think is refused");
 	Check(w.count == 0, "refused registrations write no slot");
 
+	const auto writeAndDispatch = [](uint64_t, uint64_t, ThinkFn trampoline, void*) noexcept -> bool {
+		const bool hasVanilla = Vanilla(3) == &D2rThink;
+		Check(hasVanilla, "the row exposes D2R's think before publishing the trampoline");
+		if (hasVanilla) {
+			FakeUnit registered(d2r::rva::UnitMonster, 5), other(d2r::rva::UnitMonster, 7);
+			trampoline(nullptr, registered.unit(), nullptr);
+			trampoline(nullptr, other.unit(), nullptr);
+		}
+		return true;
+	};
+	Check(RegisterWith(writeAndDispatch, nullptr, 3, 0x5b1ca0, &D2rThink, 5, &PortA),
+	      "registration succeeds when the writer immediately calls the trampoline");
+	Check(g_calls[0] == 1 && g_calls[1] == 1, "the first registration is ready for immediate dispatch");
+	g_calls[0] = g_calls[1] = 0;
+	ResetForTest();
+
 	Check(RegisterWith(&Write, &w, 3, 0x5b1ca0, &D2rThink, 5, &PortA), "first registration on a row succeeds");
 	Check(w.count == 1 && w.slot == d2r::rva::AiTable + 3u * d2r::rva::AiRowSize && w.expected == 0x5b1ca0,
 	      "it writes the row's slot, expecting D2R's think");
@@ -79,6 +95,12 @@ int main() {
 	Check(!RegisterWith(&Write, &w, 9, 0x5c8d40, &D2rThink, 5, &PortA), "a slot that is not D2R's think refuses the write");
 	Check(Vanilla(9) == nullptr, "a refused row is not registered");
 	w.accept = true;
+	Check(RegisterWith(&Write, &w, 9, 0x5c8d40, &D2rThink, 6, &PortB), "a refused row can be retried");
+	Check(w.count == 3, "the retry patches the slot again");
+	g_calls[0] = g_calls[1] = g_calls[2] = 0;
+	Run(1, a.unit());
+	Run(1, b.unit());
+	Check(g_calls[0] == 1 && g_calls[1] == 0 && g_calls[2] == 1, "the retry dispatches only the accepted class");
 
 	ResetForTest();
 	bool full = true;
