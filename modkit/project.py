@@ -46,10 +46,10 @@ class Build:
         self.jsons: dict[str, object] = {}
         self.blobs: dict[str, bytes] = {}
         self.icons: dict[str, hd.IconStrip] = {}
-        self.strings = Strings(self.base)
         self.log: list[str] = []
         self.warnings: list[str] = []
         self._copied: set[str] = set()
+        self.strings = Strings(self.base, self._source_text, self._copied)
 
     # ---- file access (cached; written by finish())
     def table(self, name: str, bank: str = "excel") -> Table:
