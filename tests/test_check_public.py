@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 import zlib
@@ -90,6 +91,18 @@ class GenericCheckTests(unittest.TestCase):
     def test_email_is_masked(self):
         _, detail, _ = cp.generic_line_hits("secretname@gmail.com")[0]
         self.assertNotIn("secretname", detail)
+
+    def test_long_letter_run_is_fast_and_still_checked(self):
+        run = b"ndZ4" * 50_000                                    # flat-colour sprite pixels (#302)
+        blob = b"\x00" + run + b"@nodot " + run + b" someone@gmail.com " + TERM.encode()
+        sc = scanner()
+        start = time.perf_counter()
+        sc.scan_bytes("a.sprite", blob)
+        self.assertLess(time.perf_counter() - start, 5)           # minutes when quadratic
+        self.assertEqual(sorted(kinds(sc)), ["email", "private-term"])
+
+    def test_email_right_after_an_exempt_one(self):
+        self.assertEqual(self.hits("a@noreply.example_b@gmail.com"), ["email"])
 
     def test_ipv4(self):
         self.assertEqual(self.hits("host 10.1.2.3 up"), ["ip-address"])

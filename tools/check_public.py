@@ -92,7 +92,9 @@ def load_terms(path: Path) -> list[str] | None:
 _PLACEHOLDER_USERS = {"public", "default", "all users", "user", "username", "you", "yourname", "your-name",
                       "name", "me", "<user>", "%username%", "$user", "{user}", "example", "foo", "someone"}
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+)")
+# The "@domain" part is optional so a run with no address is consumed once; requiring it retries from every character
+# of the run, which takes hours on the letter runs in binary art (#302).
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+(?:@([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+))?")
 IPV4_RE = re.compile(r"(?<![\d.])((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})(?![\d]|\.\d)")
 WINPATH_RE = re.compile(r"\b[A-Za-z]:[\\/]+Users[\\/]+([^\\/\s\"'<>|*?:]+)", re.IGNORECASE)
 HOMEPATH_RE = re.compile(r"(?<![\w.~-])/(?:home|Users)/([A-Za-z0-9._-]+)")
@@ -126,7 +128,7 @@ def generic_line_hits(text: str, binary: bool = False) -> list[tuple[str, str, s
     out: list[tuple[str, str, str]] = []
     for m in EMAIL_RE.finditer(text):
         domain = m.group(1)
-        if "noreply" in m.group(0).lower() or _is_example_domain(domain):
+        if domain is None or "noreply" in m.group(0).lower() or _is_example_domain(domain):
             continue
         # "name@2x.png"-style file names and decorators are not addresses
         if re.search(r"\.(png|jpe?g|gif|webp|svg|css|js|json|txt|md)$", domain, re.IGNORECASE):
