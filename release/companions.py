@@ -458,6 +458,11 @@ def overlay(root: Path, mod_dir: Path, manifest: Path | None = None, prune: bool
     src = root / "generated" / "companions"
     if not src.is_dir():
         raise CompanionError(f"{src} missing: run companions.py fetch")
+    # The loader config is three components deep. Follow directory links at that depth, as copytree does.
+    for cached in src.glob("*/*/*"):
+        rel = cached.relative_to(src).as_posix()
+        if _is_loader_toml(rel) and cached.is_file():
+            raise CompanionError(f"{cached} would overwrite d2rloader.toml; run companions.py fetch")
     shutil.copytree(src, mod_dir, dirs_exist_ok=True)
     data = load_manifest(root, manifest)
     for rel, dst in data.get("project_files", {}).items():

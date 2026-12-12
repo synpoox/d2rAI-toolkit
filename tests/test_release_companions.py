@@ -481,6 +481,28 @@ class CompanionTests(unittest.TestCase):
             self.assertEqual(list(elsewhere.iterdir()), [])
             self.assertFalse((backup / "d2rloader" / "config").exists())
 
+    def test_overlay_rejects_cached_loader_config_before_copying(self):
+        for cached_path in ("d2rloader/config/d2rloader.toml", "D2RLoader/Config/D2RLoader.TOML",
+                            "d2rloader/config/D2RLOA~1.TOM"):
+            with self.subTest(cached_path=cached_path), tempfile.TemporaryDirectory() as tmp:
+                root = self.project(Path(tmp), b"")
+                cache = root / "generated" / "companions"
+                cached_config = cache / cached_path
+                cached_config.parent.mkdir(parents=True)
+                cached_config.write_bytes(b"[loader]\r\nfrom_cache = true\r\n")
+                (cache / "extra.txt").write_bytes(b"cached extra file")
+                mod = root / "game" / "mods" / "Mod"
+                installed_config = mod / "d2rloader" / "config" / "d2rloader.toml"
+                installed_config.parent.mkdir(parents=True)
+                original = b"[loader]\r\nplayer_setting = true\r\n"
+                installed_config.write_bytes(original)
+
+                with self.assertRaisesRegex(companions.CompanionError, r"would overwrite d2rloader\.toml"):
+                    companions.overlay(root, mod)
+
+                self.assertEqual(installed_config.read_bytes(), original)
+                self.assertFalse((mod / "extra.txt").exists())
+
     def test_overlay_copies_project_files_into_the_mod_folder(self):
         zipped = make_zip({"d2rloader/plugins/x.dll": b"dll", "Other.mpq/data/sfx/a.flac": b"a"})
         with tempfile.TemporaryDirectory() as tmp:
