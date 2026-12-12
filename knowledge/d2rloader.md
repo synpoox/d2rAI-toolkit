@@ -127,7 +127,10 @@ The SDK is newer than this loader (the release notes pair loader 1.3.1 with SDK 
 - Transmute reaches a UI message listener as target `HoradricCubePanelMessage`, command `Convert` (build 93847). The
   listener can return `Consume` and do its own work on the game thread.
 - The `UniqueItems` row (Rotw bank, build 93847) is 348 bytes, with 12 property slots from offset 152, each
-  `int32 id, par, min, max` (empty id -1). `id` is the Properties.txt `*Id` that `PropertySpec` takes.
+  `int32 id, par, min, max` (empty id -1). `id` is the Properties.txt row index that `PropertySpec` takes: count from 0,
+  skipping the `Expansion` row ([tables.md](tables.md#indexed-vs-keyed-tables)). It is not the `*Id` comment column,
+  which the engine does not read (the PluginSDK README and `item.h` still say `*Id`). The two match in vanilla and can
+  differ once a mod edits the table, so resolve ids by `code` from the table at load time instead of hard-coding them.
 - Without `getItemDetails`, a rolled value needs `editNativeItem` (`NativeHooks` flag) and a native stat read.
 - Inventory item info has real seeds and item level on the game thread only; on the UI thread they read 0 and 1.
 - `executeTransaction` can rebuild a unique from its own seeds with an added `PropertySpec`; the property survives

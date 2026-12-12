@@ -4,7 +4,7 @@
 
 [project]
 repo = "owner/mod-repo"          # required: GitHub "owner/name"; agents verify it before creating issues
-default_branch = "main"          # the skill says `main` where this applies
+default_branch = "main"          # development branch agents branch from, e.g. "main" or "next"; unset = "main"
 glossary = "GLOSSARY.md"         # domain vocabulary file ("" if none)
 adr_dir = "docs/adr"             # architecture decisions ("" if none)
 
