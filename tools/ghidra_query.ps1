@@ -18,6 +18,9 @@
 #          means the home folder; any other relative path is taken relative to -Work.
 #          -Program picks the program inside the project (default: the entry's "program";
 #          for D2R the newest dump). Names are case-insensitive.
+# Decompile output: <Work>\decomp for D2RLoader programs, <Work>\decomp\<program> otherwise.
+# The wrapper sets MODKIT_GHIDRA_OUT to <Work>\decomp for scripts, overriding any inherited value;
+# copied projects' original executable paths are never used for output.
 # -Log:    the full Ghidra output file (default <Work>\query-logs\<script>-<time>-<pid>.log, one per run, so agents
 #          querying at the same time never overwrite each other's output; logs older than a day are deleted).
 # Ghidra lets one process open a project at a time: a query that finds it locked waits and retries (up to
@@ -34,6 +37,8 @@ param([Parameter(Mandatory = $true, Position = 0)][string]$Script,
 $ErrorActionPreference = 'Stop'
 if (-not $Ghidra) { $Ghidra = if ($env:MODKIT_GHIDRA) { $env:MODKIT_GHIDRA } else { (@(Get-ChildItem "C:\ghidra*", "C:\ghidra\ghidra*" -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName "support\analyzeHeadless.bat") } | Sort-Object Name -Descending | ForEach-Object FullName) + "C:\ghidra")[0] } }
 if (-not $Work) { $Work = if ($env:MODKIT_GHIDRA_WORK) { $env:MODKIT_GHIDRA_WORK } else { "C:\ghidra-work" } }
+$Work = [IO.Path]::GetFullPath($Work)
+$env:MODKIT_GHIDRA_OUT = Join-Path $Work 'decomp'
 $headless = Join-Path $Ghidra "support\analyzeHeadless.bat"
 # Keep settings (and the OSGi script cache) in the work dir: the default roaming folder can fail in Felix.
 $env:_JAVA_OPTIONS = "-Dapplication.settingsdir=$(Join-Path $Work 'settings')"

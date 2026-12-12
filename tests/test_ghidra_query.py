@@ -45,6 +45,16 @@ class GhidraQueryConfigTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("not listed", r.stdout + r.stderr)
 
+    def test_output_directory_uses_work_even_with_inherited_output(self):
+        (self.ghidra / "support" / "analyzeHeadless.bat").write_text(
+            '@echo Stub.java^> OUTPUT=%MODKIT_GHIDRA_OUT%\r\n')
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"MODKIT_GHIDRA_OUT": str(self.tmp / "other run")}):
+            r = self.run_query("-Project", "mine")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("OUTPUT=" + str(self.work / "decomp"), r.stdout)
+        self.assertNotIn(str(self.tmp / "other run"), r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
