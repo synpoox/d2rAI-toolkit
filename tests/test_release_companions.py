@@ -233,7 +233,8 @@ class CompanionTests(unittest.TestCase):
             manifest = json.loads((root / "companions" / "manifest.json").read_text())
             for dst in ("d2rloader/config/d2rloader.toml", "D2RLoader/Config/D2RLoader.TOML",
                         "d2rloader\\config\\d2rloader.toml", "./d2rloader//config/d2rloader.toml",
-                        "D2RLOADER\\config/D2RLoader.toml"):
+                        "D2RLOADER\\config/D2RLoader.toml", "d2rloader/config/d2rloader.toml.",
+                        "d2rloader /config. /d2rloader.toml . "):
                 manifest["companions"][0]["files"] = {"x.toml": dst}
                 self.write_manifest(root, manifest)
                 with self.assertRaisesRegex(companions.CompanionError, "d2rloader.toml", msg=dst):

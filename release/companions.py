@@ -89,7 +89,8 @@ def _norm(p: str) -> str:
 
 def _is_loader_toml(rel: str) -> bool:
     """True when a mod-folder path is the player's loader config, whatever its casing or separators."""
-    return tuple(x.lower() for x in PurePosixPath(_norm(rel)).parts) == ("d2rloader", "config", "d2rloader.toml")
+    # Windows drops trailing dots and spaces from each name: "d2rloader.toml." is the same file
+    return tuple(x.rstrip(". ").lower() for x in PurePosixPath(_norm(rel)).parts) == ("d2rloader", "config", "d2rloader.toml")
 
 
 def _safe_rel(dst, what: str, msg: str = "must be a relative path inside the folder") -> None:
