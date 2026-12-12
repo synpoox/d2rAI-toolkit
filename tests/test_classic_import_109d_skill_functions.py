@@ -71,6 +71,12 @@ class SkillFunctionTableTests(unittest.TestCase):
             want = "different" if "different" in verdicts else "unresolved" if "unresolved" in verdicts else "same"
             self.assertEqual({r["record_verdict"] for r in rows}, {want}, str(key))
 
+    def test_record_totals(self):
+        records = {(r["kind"], r["id"]): r["record_verdict"] for r in self.rows}
+        totals = Counter((kind, verdict) for (kind, _), verdict in records.items())
+        self.assertEqual([totals["skill", v] for v in ("same", "different", "unresolved")], [115, 156, 48])
+        self.assertEqual([totals["missile", v] for v in ("same", "different", "unresolved")], [525, 11, 108])
+
     def test_evidence_holds_no_python_list_text(self):
         self.assertFalse(any("['" in r["evidence"] or "']" in r["evidence"] for r in self.rows))
 

@@ -114,15 +114,19 @@ pair got a score (the share of mapped helpers both call). Pairs now known to be 
 
 Result, per skill (319) and missile (644), after the source's re-read of the first-pass unresolved skills: skills 115
 same (39 of them with no function on either build), 156 different, 48 not settled; missiles 525 same, 11 different,
-108 unresolved. "Different" is structural (code on one
-build only, a loader thunk, or read by hand) and means "check", not a proven change of effect. **A low score does not
-show a difference**: a score under 0.4 was checked on three pairs and two did the same thing with the missile taken
-from `cltmissile` instead of a constant. "Unresolved" pairs were not read. A skill counts as "same" only when every one of its pairs was read by hand.
+108 unresolved. "Different" is structural (code on one build only, a loader thunk, or read by hand) and means "check",
+not a proven change of effect. **A low score does not show a difference**: a score under 0.4 was checked on three pairs
+and two did the same thing with the missile taken from `cltmissile` instead of a constant.
+
+The verdicts are not all hand-verified. Of the 115 same skills, 4 come from the re-read, where a skill is "same" only if
+every pair was read by hand; the other 111 are first-pass verdicts (helper score 0.7 or more, or a hand read). Missile
+verdicts are all first-pass. A later pass in the source re-read the score-based "same" skill pairs and moved many to
+different or not settled (skills 55 / 190 / 74); neither the counts above nor the TSV include it, so read both bodies
+before relying on a "same".
 
 Every skill and missile pair, with both names, addresses, D2R index and verdict, is in
-`shared/classic_import/data/109d-skill-functions.tsv`; this file does not repeat the per-skill list. That TSV is still
-the first pass (111 same, 60 different, 148 unresolved); the re-read verdicts above are not in it yet, and a follow-up
-issue will refresh it. Until then, treat its `unresolved` rows as possibly `differs` or `same`.
+`shared/classic_import/data/109d-skill-functions.tsv`; this file does not repeat the per-skill list. A `#NN` in its
+`evidence` column is an issue of the source project, not of this repo.
 
 Not compared: `auraeventfunc`, `srvstopfunc` / `cltstopfunc` (Whirlwind only), `pSrvDmgFunc`, item spells. A "code on
 one build only" verdict usually means D2R added a generic start or client function (Throw's `srvstfunc` 65, Bone
@@ -138,14 +142,16 @@ Wall's `cltstfunc` 22) or drives from data a client effect 1.09d coded.
   otherwise hits once.
 - **State 0xc timer.** 6 in 1.09d (`0x6fac46e0`), 7 in D2R (`0x220be0`).
 - **Recurring D2R-only steps.** `0x553e60` and `0x575de0` add owner and skill tagging stats (0x15e, 0x15f, 0xca) and a
-  skill-count gate; `0x2b05d0` clamps the curse radius (offset -3, minimum 2).
+  step gated on record +0xa4/+0xac (a later read of `0x553e60` for Bone Armor, skill 68, found no explicit skill-count
+  gate); `0x2b05d0` clamps the curse radius (offset -3, minimum 2).
 
 ## Monster AI
 
 - **1.09d `D2Game.dll`:** the AI table is at RVA `0xebac8`, 266 records of 16 bytes `{kind, init fn, think fn, next}`,
   absolute 32-bit pointers. A special-state table sits at `0xecb68`. The reader is `0xa38e0` (sets the think function;
-  falls back to `0x9a0d0` / `0x9a3ad0` when the entry is empty; `0x9a3ad0` is as recorded, lies outside the DLL's image range, and is unchecked). The assert files are `AiThink.cpp`, `AiGeneral.cpp`,
-  `AiTatics.cpp`, `AiUtil.cpp`, `AiBaal.cpp`.
+  falls back to `0x9a0d0` / `0x9a3ad0` when the entry is empty; `0x9a3ad0` is as recorded, lies outside the DLL's image
+  range, and is unchecked). The assert files are `AiThink.cpp`, `AiGeneral.cpp`, `AiTatics.cpp`, `AiUtil.cpp`,
+  `AiBaal.cpp`.
 - **1.09d has no `AI` column; the `BaseId` column picks the AI.** The monstats loader (D2Common `0x1ad40`) reads
   `BaseId` as an int into record `+0x168`, which indexes the table above. `BaseId` takes exactly 266 values (0-265),
   the table length. It is **not** a monstats row number, so a converter must not recode it as one; keep D2R's `AI`
