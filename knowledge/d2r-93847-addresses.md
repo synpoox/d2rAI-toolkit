@@ -292,7 +292,7 @@ frame), +0x30 step counter (Fire Wall's).
 
 | RVA | Signature | Meaning |
 |---|---|---|
-| `0x314110` | (dataFlag, classId) -> record | items record (armor/weapons/misc): +0x80 code (a dword, but the engine keys items by its first 3 characters), +0x94 i32 pSpell, +0xa4 calc1-3, +0x144 i8 spellicon (layout as classic 1.13c up to +0x94) |
+| `0x314110` | (dataFlag, classId) -> record | items record (armor/weapons/misc): +0x80 code (a dword, but D2R alone keys items by its first 3 characters; D2RLoader 1.4.x supports 4), +0x94 i32 pSpell, +0xa4 calc1-3, +0x144 i8 spellicon (layout as classic 1.13c up to +0x94) |
 | `0x373890` | (item, itemtype) -> nonzero | item is of type |
 | `0x36cf60` | (item) -> quality | item data +0 |
 | `0x36cfe0` | (item) -> u8 | item data +0x55: page (0 inventory, 3 cube, 4 stash) |
@@ -656,7 +656,7 @@ function (bytes in the header, checked before the patch); **D** data: a variable
 | `0x3e3f20` | CubeRecipeCount | (dataFlag) -> cubemain row count | Returns cubemain row count | R |
 | `0x4061e0` | GameKey | (u16 id) -> key, 0 for an empty slot | Returns key, 0 for an empty slot | R |
 | `0x4062f0` | GameById | (key) -> game or null | Returns game or null | R |
-| `0x40fc39` | SpawnCheatKey | - | The 'cheat spawn' handler 0x40f670 builds its item-code key the same way (0x40fc39-0x40fc6e: the first 3 characters, spaces after a short code, a space in byte 3), then compares it with each item record's code (+0x80), so a 4-character code spawns nothing. On entry r8 holds the lowered code and cl its first character; 0x40fc6e is the compare loop. D2R's bytes are SpawnCheatKeyD2R. | P |
+| `0x40fc39` | SpawnCheatKey | - | The 'cheat spawn' handler 0x40f670 builds its item-code key the same way (0x40fc39-0x40fc6e: the first 3 characters, spaces after a short code, a space in byte 3), then compares it with each item record's code (+0x80), so in D2R alone a 4-character code spawns nothing (D2RLoader 1.4.x reads all 4). On entry r8 holds the lowered code and cl its first character; 0x40fc6e is the compare loop. D2R's bytes are SpawnCheatKeyD2R. | P |
 | `0x4242b0` | UnitWeapon | (unit) -> weapon item the server attacks with, or null | Returns weapon item the server attacks with, or null | R |
 | `0x4251e0` | PlayerCount | (game) -> players, at least the /players setting | Returns players, at least the /players setting | R |
 | `0x42d700` | HitRecoveryGate | - | Mode-change gate for a player in get-hit, block or knockback (modes 4, 9, 0x13), called by 0x42bfb0 (game, unit, requested mode, flag byte) -> 0 allow, 1 refuse, 4 buffer | H |
