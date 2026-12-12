@@ -30,7 +30,7 @@ never moved or deleted.
 Manifest "game" (top level, and per entry to override): the D2R major.minor the companions were built for, such as
 "3.3". `install` compares it with major.minor of the Version in <game>/.build.info (never a build number) and refuses
 on a mismatch; when the version cannot be read (the Steam install has no .build.info) it warns and goes on.
-The manifest's "config" may not list d2rloader.toml (use `loader_settings`, which merges instead of replacing).
+The manifest's "config" may not list d2rloader.toml, nor may a companion's "files" map to it (use `loader_settings`, which merges instead of replacing).
 The manifest's "project_files" ({project file: path in the installed mod folder}) copies project files into the mod
 folder at `install` and at release staging; "{mod}" in the target is the mod folder's name. For example a settings
 file a companion reads from a data folder: {"companions/x/settings.txt": "{mod}.mpq/data/global/excel/x/settings.txt"}.
@@ -85,6 +85,11 @@ def github_download(repo: str | None, ref: str | None, asset: str, raw: bool = F
 
 def _norm(p: str) -> str:
     return p.replace("\\", "/")
+
+
+def _is_loader_toml(rel: str) -> bool:
+    """True when a mod-folder path is the player's loader config, whatever its casing or separators."""
+    return tuple(x.lower() for x in PurePosixPath(_norm(rel)).parts) == ("d2rloader", "config", "d2rloader.toml")
 
 
 def _safe_rel(dst, what: str, msg: str = "must be a relative path inside the folder") -> None:
@@ -217,6 +222,8 @@ def load_manifest(root: Path, manifest: Path | None = None) -> dict:
             raise CompanionError(f"{name}: needs an \"asset\"")
         for dst in c["files"].values():
             _safe_rel(dst, f"{name}: {dst!r}", "must be a relative path inside the mod folder")
+            if _is_loader_toml(dst):
+                raise CompanionError(f"{name}: {dst!r} would overwrite d2rloader.toml; use \"loader_settings\" to merge into it")
         tables = c.get("filter_tables", [])
         if not isinstance(tables, list) or not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_]+", t) for t in tables):
             raise CompanionError(f"{name}: filter_tables must be a list of table names (letters, digits, _)")
@@ -288,6 +295,8 @@ def _fetch_into(dest: Path, root: Path, data: dict, download: Callable[..., byte
                         target = _inside(dest, rel, n)
                     except CompanionError:
                         raise CompanionError(f"{c['asset']}: {n} would leave the mod folder") from None
+                    if _is_loader_toml(rel):   # a folder mapping can reach it too
+                        raise CompanionError(f"{c['asset']}: {n} would overwrite d2rloader.toml")
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(zf.read(n))
                     written.append(rel)

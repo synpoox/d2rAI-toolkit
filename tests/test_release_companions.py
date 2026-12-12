@@ -227,6 +227,27 @@ class CompanionTests(unittest.TestCase):
             with self.assertRaisesRegex(companions.CompanionError, "d2rloader.toml"):
                 companions.fetch(root, download=lambda *a: blob)
 
+    def test_files_cannot_map_to_d2rloader_toml(self):  # #654
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.project(Path(tmp), b"zip")
+            manifest = json.loads((root / "companions" / "manifest.json").read_text())
+            for dst in ("d2rloader/config/d2rloader.toml", "D2RLoader/Config/D2RLoader.TOML",
+                        "d2rloader\\config\\d2rloader.toml", "./d2rloader//config/d2rloader.toml",
+                        "D2RLOADER\\config/D2RLoader.toml"):
+                manifest["companions"][0]["files"] = {"x.toml": dst}
+                self.write_manifest(root, manifest)
+                with self.assertRaisesRegex(companions.CompanionError, "d2rloader.toml", msg=dst):
+                    companions.load_manifest(root)
+            manifest["companions"][0]["files"] = {"x.toml": "d2rloader/config/x.toml"}   # a plugin's own config
+            self.write_manifest(root, manifest)
+            companions.load_manifest(root)
+            manifest["companions"][0]["files"] = {"cfg/": "d2rloader/config/"}   # a folder mapping reaches it at fetch
+            self.write_manifest(root, manifest)
+            blob = make_zip({"cfg/D2RLoader.toml": b"theirs"})
+            self.project_manifest_sha(root, blob)
+            with self.assertRaisesRegex(companions.CompanionError, "d2rloader.toml"):
+                companions.fetch(root, download=lambda *a: blob)
+
     def test_game_version_check(self):
         info = "Branch!STRING:0|Active!DEC:1|Version!STRING:0\nus|0|2.9.11111.0\nus|1|3.3.93847.0\n"
         manifest = {"game": "3.3", "companions": [{"name": "A"}, {"name": "B", "game": "3.4"}]}
